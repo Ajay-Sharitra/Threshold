@@ -1,8 +1,10 @@
 import React from 'react';
 import {
+  Brain,
   ChevronDown,
   ChevronUp,
   Compass,
+  Cpu,
   Eye,
   EyeOff,
   Flashlight,
@@ -25,10 +27,13 @@ interface CamcorderHudProps {
   hud: HudSnapshot;
   settings: EngineSettings;
   dockOpen: boolean;
+  visualizerOpen: boolean;
   onToggleDock: () => void;
+  onToggleVisualizer: () => void;
   onUpdateSettings: (partial: Partial<EngineSettings>) => void;
   onTriggerAnomaly: () => void;
   onShiftLayout: () => void;
+  onSynthesizeLevel: () => void;
   onInteract: () => void;
   onEnterFirstPerson: () => void;
 }
@@ -54,7 +59,7 @@ const NEXT_MONSTER_MODE: Record<MonsterMode, MonsterMode> = {
 };
 
 const MONSTER_MODE_LABEL: Record<MonsterMode, string> = {
-  stalking: 'Entity: Stalk',
+  stalking: 'Entity: Predator',
   distant: 'Entity: Far Only',
   off: 'Entity: Off',
 };
@@ -70,10 +75,13 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
   hud,
   settings,
   dockOpen,
+  visualizerOpen,
   onToggleDock,
+  onToggleVisualizer,
   onUpdateSettings,
   onTriggerAnomaly,
   onShiftLayout,
+  onSynthesizeLevel,
   onInteract,
   onEnterFirstPerson,
 }) => {
@@ -156,6 +164,11 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
               Hostile Adaptation · {hud.adaptedBiomeLabel}
             </div>
           )}
+          {hud.neuralSteps > 0 && (
+            <div className="font-vhs text-xs text-[#c6b5f5]/85">
+              Neural Predict {hud.neuralAccuracyPct}% · Next: {hud.neuralPredictedMove}
+            </div>
+          )}
         </div>
 
         {/* Active Anomaly Readout (top center, appears only during real-time 3D horror events) */}
@@ -189,10 +202,16 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
         </div>
       )}
 
-      {/* Unsettling Diegetic Subtitle / Prop Inspection Message */}
+      {/* Unsettling Diegetic Subtitle / Prop Inspection Message (shifts crimson on trauma slip!) */}
       {hud.inspectMessage && (
         <div className="pointer-events-none fixed bottom-22 left-1/2 z-25 -translate-x-1/2 max-w-xl px-4 text-center">
-          <p className="font-vhs rounded-md border border-white/12 bg-[#0c0d10]/88 px-4 py-2 text-xs leading-relaxed text-[#ece8dc]">
+          <p
+            className={`font-vhs rounded-md border px-4 py-2 text-xs leading-relaxed ${
+              hud.inspectIsTrauma
+                ? 'border-red-500/45 bg-[#16090a]/92 text-[#ffb4a8]'
+                : 'border-white/12 bg-[#0c0d10]/88 text-[#ece8dc]'
+            }`}
+          >
             {hud.inspectMessage}
           </p>
         </div>
@@ -202,7 +221,7 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
       {!hud.pointerLocked && (
         <div className="pointer-events-none fixed left-8 bottom-7 z-20 hidden lg:block">
           <p className="font-vhs text-xs text-white/55">
-            WASD move · Shift sprint · Space interact/portal · E horror event · R crush/shift · F light
+            WASD move · Space portal · V AI mind · G new AI level · E event · R distort · F light
           </p>
         </div>
       )}
@@ -394,6 +413,30 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Distort</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onSynthesizeLevel}
+              className="flex items-center gap-1.5 rounded-lg border border-violet-400/40 bg-violet-500/16 px-2.5 py-1 text-xs font-medium text-violet-200 hover:bg-violet-500/26 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Synthesize a brand-new counter-engineered level from the neural AI (G)"
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              <span>AI Level</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleVisualizer}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                visualizerOpen
+                  ? 'border-rose-400 bg-rose-500/30 text-white'
+                  : 'border-rose-400/45 bg-rose-500/16 text-rose-200 hover:bg-rose-500/28'
+              }`}
+              title="Open Enemy AI Mind Visualizer & Troubleshooter (auto-walks player) (V)"
+            >
+              <Brain className="h-3.5 w-3.5" />
+              <span>AI Mind</span>
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BiomeType } from './types';
+import { BiomeType, SynthesizedLevelBlueprint } from './types';
 import { MaterialLibrary } from './textures';
 import { SeededRandom } from './prng';
 
@@ -154,6 +154,7 @@ export function buildThresholdPortalDoor(
     supermarket: mats.supermarketWall,
     emerald: mats.glassBlockRainbow,
     house: mats.houseWallpaper,
+    neural: mats.emeraldDarkWall,
   };
   const destTintMap: Record<BiomeType, number> = {
     poolrooms: 0x5ab8b8,
@@ -166,6 +167,7 @@ export function buildThresholdPortalDoor(
     supermarket: 0xdcc068,
     emerald: 0x22ff7a,
     house: 0x946a45,
+    neural: 0x9c74ff,
   };
 
   // Recessed interior reveal plane (actual texture of the other dimension + dim atmospheric light strip)
@@ -2219,5 +2221,871 @@ export function buildSnowyMallDrift(mats: MaterialLibrary, geo: PropGeometryCach
   }
   return group;
 }
+
+/**
+ * Playrooms Interactive Colorful Talking Bunny (`enem_AI.md` comfort-zone anchor):
+ * At erosion=0 it is a cheerful pastel-pink & sky-blue plush bunny sitting by the playhouse.
+ * As the Predator erodes the Playrooms along the smooth Sigmoid curve (0 -> 1), its colors wash
+ * subtly toward bruised gray-beige, one ear droops, its head tilts coldly, and its stitched eyes
+ * turn into hollow dark voids — still unmistakably the playroom bunny, yet deeply unnerving.
+ */
+export function buildPlayroomPlushBunny(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  erosion01: number,
+): THREE.Group {
+  const group = new THREE.Group();
+  const e = THREE.MathUtils.clamp(erosion01, 0, 1);
+  addContactShadow(group, mats, geo, 0.95, 0.95);
+
+  // Smooth sigmoid-driven color drift: bright joyful pastel -> bruised faded domestic gray-rose
+  const bodyColor = new THREE.Color(0xf49ec0).lerp(new THREE.Color(0x7c6a68), e * 0.78);
+  const innerEarColor = new THREE.Color(0xffd2e6).lerp(new THREE.Color(0x523638), e * 0.85);
+  const bowColor = new THREE.Color(0x4bc0f0).lerp(new THREE.Color(0x4a2a2a), e * 0.88);
+  const eyeColor = new THREE.Color(0x28344a).lerp(new THREE.Color(0x050304), e);
+
+  const furMat = new THREE.MeshStandardMaterial({
+    color: bodyColor,
+    roughness: 0.88 + e * 0.08,
+    metalness: 0.02,
+  });
+  const innerMat = new THREE.MeshStandardMaterial({
+    color: innerEarColor,
+    roughness: 0.85,
+  });
+  const bowMat = new THREE.MeshStandardMaterial({
+    color: bowColor,
+    roughness: 0.55,
+  });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: eyeColor,
+    roughness: 0.14,
+    metalness: 0.25,
+  });
+  const disposableMats: THREE.Material[] = [furMat, innerMat, bowMat, eyeMat];
+
+  // Seated chubby plush torso
+  const torso = new THREE.Mesh(geo.sphere, furMat);
+  torso.scale.set(0.46, 0.54, 0.42);
+  torso.position.set(0, 0.34, 0);
+  torso.castShadow = true;
+  torso.receiveShadow = true;
+  group.add(torso);
+
+  // Soft pastel tummy patch + small plastic voice-box speaker grille
+  const belly = new THREE.Mesh(geo.sphere, innerMat);
+  belly.scale.set(0.3, 0.36, 0.16);
+  belly.position.set(0, 0.33, 0.16);
+  group.add(belly);
+
+  const speaker = new THREE.Mesh(geo.cyl8, mats.darkSteel);
+  speaker.rotation.x = Math.PI * 0.5;
+  speaker.scale.set(0.08, 0.02, 0.08);
+  speaker.position.set(0, 0.32, 0.245);
+  group.add(speaker);
+
+  // Seated legs & arms
+  for (const side of [-1, 1]) {
+    const foot = new THREE.Mesh(geo.sphere, furMat);
+    foot.scale.set(0.18, 0.14, 0.28);
+    foot.position.set(side * 0.18, 0.1, 0.22);
+    foot.castShadow = true;
+    group.add(foot);
+
+    const arm = new THREE.Mesh(geo.sphere, furMat);
+    arm.scale.set(0.14, 0.26, 0.14);
+    arm.position.set(side * 0.25, 0.42, 0.08);
+    arm.rotation.z = side * (0.35 - e * 0.25);
+    arm.castShadow = true;
+    group.add(arm);
+  }
+
+  // Cheerful bow tie (shifts to bruised crimson/brown with erosion)
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(geo.cone, bowMat);
+    wing.scale.set(0.09, 0.14, 0.06);
+    wing.position.set(side * 0.075, 0.58, 0.19);
+    wing.rotation.z = side * Math.PI * 0.5;
+    group.add(wing);
+  }
+
+  // Head pivot (tilts gradually into an eerie staring angle as sigmoid erosion rises)
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 0.72, 0.02);
+  headPivot.rotation.set(e * 0.14, 0, e * 0.26);
+
+  const head = new THREE.Mesh(geo.sphere, furMat);
+  head.scale.set(0.4, 0.38, 0.38);
+  head.castShadow = true;
+  head.receiveShadow = true;
+  headPivot.add(head);
+
+  // Twin long plush ears — right ear droops noticeably as the Predator corrupts the playplace
+  for (const side of [-1, 1]) {
+    const earPivot = new THREE.Group();
+    earPivot.position.set(side * 0.11, 0.18, -0.02);
+    earPivot.rotation.z = side === 1 ? -0.14 - e * 0.72 : 0.12 + e * 0.08;
+    earPivot.rotation.x = side === 1 ? e * 0.35 : -0.05;
+
+    const earOuter = new THREE.Mesh(geo.sphere, furMat);
+    earOuter.scale.set(0.11, 0.44, 0.08);
+    earOuter.position.y = 0.22;
+    earOuter.castShadow = true;
+    earPivot.add(earOuter);
+
+    const earInner = new THREE.Mesh(geo.sphere, innerMat);
+    earInner.scale.set(0.065, 0.34, 0.04);
+    earInner.position.set(0, 0.21, 0.032);
+    earPivot.add(earInner);
+    headPivot.add(earPivot);
+  }
+
+  // Button eyes (expand slightly and darken into glassy voids as erosion deepens)
+  const eyeScale = 0.044 + e * 0.016;
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(geo.sphere, eyeMat);
+    eye.scale.set(eyeScale, eyeScale, eyeScale * 0.65);
+    eye.position.set(side * 0.095, 0.03, 0.175);
+    headPivot.add(eye);
+  }
+
+  // Nose & stitched smile bar
+  const nose = new THREE.Mesh(geo.sphere, innerMat);
+  nose.scale.set(0.055, 0.038, 0.04);
+  nose.position.set(0, -0.02, 0.195);
+  headPivot.add(nose);
+
+  const smile = new THREE.Mesh(geo.box, eyeMat);
+  smile.scale.set(0.09 + e * 0.07, 0.014, 0.014);
+  smile.position.set(0, -0.075, 0.188);
+  headPivot.add(smile);
+
+  group.add(headPivot);
+  group.userData.headPivot = headPivot;
+  group.userData.disposableMats = disposableMats;
+  return group;
+}
+
+/**
+ * Interactive Comfort Anchor Props for other biomes (Arcade Cabinet, House Mantel Radio, Pool Intercom)
+ * so every level the player turns into a comfort zone has a familiar voice that gradually turns hostile!
+ */
+export function buildComfortVoiceProp(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  kind: 'arcade_cab' | 'radio' | 'intercom',
+  erosion01: number,
+): THREE.Group {
+  const group = new THREE.Group();
+  const e = THREE.MathUtils.clamp(erosion01, 0, 1);
+
+  if (kind === 'arcade_cab') {
+    addContactShadow(group, mats, geo, 0.95, 0.95);
+    const body = new THREE.Mesh(geo.box, mats.arcadeTerracotta);
+    body.scale.set(0.76, 1.72, 0.72);
+    body.position.set(0, 0.86, 0);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    const screenCol = new THREE.Color(0x52d4ff).lerp(new THREE.Color(0xd42228), e * 0.85);
+    const screenMat = mats.createFluorescentMaterial(screenCol.getHex(), 1.5 - e * 0.4);
+    const screen = new THREE.Mesh(geo.plane, screenMat);
+    screen.scale.set(0.58, 0.44, 1);
+    screen.position.set(0, 1.24, 0.37);
+    screen.rotation.x = -0.18;
+    group.add(screen);
+
+    const deck = new THREE.Mesh(geo.box, mats.darkSteel);
+    deck.scale.set(0.78, 0.12, 0.36);
+    deck.position.set(0, 0.92, 0.44);
+    group.add(deck);
+
+    const marquee = new THREE.Mesh(geo.plane, screenMat);
+    marquee.scale.set(0.66, 0.18, 1);
+    marquee.position.set(0, 1.62, 0.37);
+    group.add(marquee);
+
+    group.userData.disposableMat = screenMat;
+  } else if (kind === 'radio') {
+    const casing = new THREE.Mesh(geo.box, mats.warmWood);
+    casing.scale.set(0.46, 0.28, 0.24);
+    casing.position.set(0, 0.56, 0);
+    casing.castShadow = true;
+    group.add(casing);
+
+    const dialCol = new THREE.Color(0xffc978).lerp(new THREE.Color(0xff3824), e * 0.85);
+    const dialMat = mats.createFluorescentMaterial(dialCol.getHex(), 1.2);
+    const dial = new THREE.Mesh(geo.plane, dialMat);
+    dial.scale.set(0.28, 0.08, 1);
+    dial.position.set(0, 0.61, 0.125);
+    group.add(dial);
+
+    const stand = new THREE.Mesh(geo.box, mats.warmWood);
+    stand.scale.set(0.56, 0.42, 0.34);
+    stand.position.set(0, 0.21, 0);
+    group.add(stand);
+
+    group.userData.disposableMat = dialMat;
+  } else {
+    // Wall/pedestal metallic intercom box (Poolrooms / School / Supermarket)
+    const pole = new THREE.Mesh(geo.cyl8, mats.brushedAluminum);
+    pole.scale.set(0.06, 1.28, 0.06);
+    pole.position.set(0, 0.64, 0);
+    group.add(pole);
+
+    const box = new THREE.Mesh(geo.box, mats.darkSteel);
+    box.scale.set(0.28, 0.36, 0.14);
+    box.position.set(0, 1.32, 0);
+    box.castShadow = true;
+    group.add(box);
+
+    const ledCol = new THREE.Color(0x4cf098).lerp(new THREE.Color(0xff2a20), e);
+    const ledMat = mats.createFluorescentMaterial(ledCol.getHex(), 1.8);
+    const led = new THREE.Mesh(geo.sphere, ledMat);
+    led.scale.set(0.036, 0.036, 0.036);
+    led.position.set(0.07, 1.42, 0.08);
+    group.add(led);
+    group.userData.disposableMat = ledMat;
+  }
+
+  return group;
+}
+
+/**
+ * Predator Trauma-Bleed Intrusive Setpiece (`enem_AI.md` Hard Rules #4 & #5):
+ * Subtly projects elements from the player's AVOIDED level into their COMFORT ZONE as erosion rises!
+ * Example: When Playrooms is the comfort zone & House is avoided, an out-of-place dark household
+ * dining chair, crooked painting, and cracked door frame intrude onto the bright green playplace turf.
+ */
+export function buildTraumaBleedProp(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  bleedBiome: BiomeType,
+  erosion01: number,
+): THREE.Group {
+  const group = new THREE.Group();
+  const e = THREE.MathUtils.clamp(erosion01, 0, 1);
+
+  if (bleedBiome === 'house') {
+    // Out-of-place dark oak domestic chair angled harshly toward the player + crooked fallen frame
+    const chair = new THREE.Group();
+    const seat = new THREE.Mesh(geo.box, mats.warmWood);
+    seat.scale.set(0.48, 0.055, 0.48);
+    seat.position.y = 0.46;
+    seat.castShadow = true;
+    chair.add(seat);
+
+    const back = new THREE.Mesh(geo.box, mats.warmWood);
+    back.scale.set(0.48, 0.6, 0.055);
+    back.position.set(0, 0.78, -0.22);
+    back.castShadow = true;
+    chair.add(back);
+
+    for (const lx of [-0.2, 0.2]) {
+      for (const lz of [-0.2, 0.2]) {
+        const leg = new THREE.Mesh(geo.box, mats.warmWood);
+        leg.scale.set(0.05, 0.46, 0.05);
+        leg.position.set(lx, 0.23, lz);
+        chair.add(leg);
+      }
+    }
+    if (e > 0.62) {
+      // At deeper erosion, chair lies knocked on its side as if shoved in anger!
+      chair.rotation.set(0, 0.45, Math.PI * 0.48);
+      chair.position.set(0, 0.24, 0);
+    }
+    group.add(chair);
+
+    // Fallen cracked family painting face-up on the floor beside the chair
+    const frame = new THREE.Mesh(geo.box, mats.warmWood);
+    frame.scale.set(0.72, 0.04, 0.56);
+    frame.position.set(0.78, 0.025, 0.42);
+    frame.rotation.y = 0.65;
+    group.add(frame);
+
+    const art = new THREE.Mesh(geo.plane, mats.housePainting);
+    art.rotation.x = -Math.PI * 0.5;
+    art.rotation.z = -0.65;
+    art.scale.set(0.62, 0.46, 1);
+    art.position.set(0.78, 0.05, 0.42);
+    group.add(art);
+  } else if (bleedBiome === 'school') {
+    // Out-of-place corrupted reprimand easel chalkboard standing alone
+    const easel = new THREE.Mesh(geo.box, mats.chalkboardCorrupted);
+    easel.scale.set(1.2, 0.92, 0.06);
+    easel.position.set(0, 1.35, 0);
+    easel.castShadow = true;
+    group.add(easel);
+    for (const sx of [-0.46, 0.46]) {
+      const leg = new THREE.Mesh(geo.box, mats.warmWood);
+      leg.scale.set(0.06, 1.75, 0.06);
+      leg.position.set(sx, 0.88, 0);
+      group.add(leg);
+    }
+  } else if (bleedBiome === 'emerald') {
+    // Stark dark corridor beacon standing anomalously on the floor casting sickly green glow
+    const post = new THREE.Mesh(geo.box, mats.darkSteel);
+    post.scale.set(0.42, 0.72, 0.22);
+    post.position.set(0, 0.36, 0);
+    post.castShadow = true;
+    group.add(post);
+
+    const glow = new THREE.Mesh(geo.plane, mats.emeraldBaseboardLight);
+    glow.scale.set(0.32, 0.22, 1);
+    glow.position.set(0, 0.44, 0.116);
+    group.add(glow);
+  } else {
+    // Crooked NO EXIT sign + static CRT monitor staring silently
+    const tv = buildCrtTelevision(mats, geo);
+    group.add(tv);
+  }
+
+  return group;
+}
+
+/**
+ * Surreal, Disorienting Architectural Props for Neural AI-Synthesized Levels:
+ * Every theme violates spatial intuition (unattached floating doorways, upside-down ceiling chairs,
+ * cyclopean monoliths with glowing slits, watching mannequins, misaligned desks, uncanny effigies).
+ */
+export function buildNeuralSurrealProp(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  spec: SynthesizedLevelBlueprint,
+  accentMat: THREE.MeshStandardMaterial,
+  rng: SeededRandom,
+  ceilingHeight: number,
+): THREE.Group {
+  const group = new THREE.Group();
+  const spawnedMannequins: THREE.Group[] = [];
+
+  if (spec.propTheme === 'floating_doors') {
+    // Free-standing unattached doorway suspended slightly off the floor with no wall around it!
+    const hoverY = rng.range(0.18, 0.55);
+    const frameGroup = new THREE.Group();
+    frameGroup.position.y = hoverY;
+    frameGroup.rotation.z = rng.range(-0.07, 0.07);
+
+    for (const sx of [-0.6, 0.6]) {
+      const jamb = new THREE.Mesh(geo.box, mats.darkSteel);
+      jamb.scale.set(0.11, 2.3, 0.16);
+      jamb.position.set(sx, 1.15, 0);
+      jamb.castShadow = true;
+      frameGroup.add(jamb);
+    }
+    const lintel = new THREE.Mesh(geo.box, mats.darkSteel);
+    lintel.scale.set(1.32, 0.12, 0.18);
+    lintel.position.set(0, 2.3, 0);
+    frameGroup.add(lintel);
+
+    // Thin glowing neural hairline outlining the impossible void doorway
+    const strip = new THREE.Mesh(geo.box, accentMat);
+    strip.scale.set(1.1, 0.035, 0.04);
+    strip.position.set(0, 2.21, 0);
+    frameGroup.add(strip);
+
+    const ajarLeaf = new THREE.Mesh(geo.box, mats.doorWoodPanel);
+    ajarLeaf.scale.set(1.08, 2.2, 0.06);
+    ajarLeaf.position.set(-0.04, 1.12, 0.28);
+    ajarLeaf.rotation.y = rng.range(0.35, 1.1);
+    ajarLeaf.castShadow = true;
+    frameGroup.add(ajarLeaf);
+
+    group.add(frameGroup);
+    addContactShadow(group, mats, geo, 1.4, 0.7);
+  } else if (spec.propTheme === 'inverted_chairs') {
+    // Uncanny wooden chairs bolted UPSIDE DOWN to the ceiling directly overhead!
+    for (let i = 0; i < 2; i++) {
+      const chair = new THREE.Group();
+      const seat = new THREE.Mesh(geo.box, mats.warmWood);
+      seat.scale.set(0.48, 0.055, 0.48);
+      seat.position.y = 0.46;
+      chair.add(seat);
+
+      const back = new THREE.Mesh(geo.box, mats.warmWood);
+      back.scale.set(0.48, 0.62, 0.055);
+      back.position.set(0, 0.78, -0.22);
+      chair.add(back);
+
+      for (const lx of [-0.2, 0.2]) {
+        for (const lz of [-0.2, 0.2]) {
+          const leg = new THREE.Mesh(geo.box, mats.warmWood);
+          leg.scale.set(0.05, 0.46, 0.05);
+          leg.position.set(lx, 0.23, lz);
+          chair.add(leg);
+        }
+      }
+
+      // Flip completely upside down and anchor to the ceiling!
+      chair.rotation.x = Math.PI;
+      chair.rotation.y = rng.range(0, Math.PI * 2);
+      chair.position.set(
+        (i === 0 ? -0.9 : 0.9) + rng.range(-0.35, 0.35),
+        Math.min(ceilingHeight - 0.02, 5.2),
+        rng.range(-1.1, 1.1),
+      );
+      group.add(chair);
+    }
+    // Single tilted chair on the floor staring at the player
+    const floorChair = new THREE.Mesh(geo.box, mats.warmWood);
+    floorChair.scale.set(0.5, 0.5, 0.5);
+    floorChair.position.set(0, 0.25, 0);
+    floorChair.rotation.set(0.18, rng.range(0, Math.PI), 0.14);
+    floorChair.castShadow = true;
+    group.add(floorChair);
+  } else if (spec.propTheme === 'monolith_pillars') {
+    // Tall dark cyclopean monolith slab with a razor-thin vertical emissive seam
+    const h = Math.min(ceilingHeight - 0.15, rng.range(2.8, 7.6));
+    const slab = new THREE.Mesh(geo.box, mats.darkSteel);
+    slab.scale.set(0.95, h, 0.36);
+    slab.position.set(0, h * 0.5, 0);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    group.add(slab);
+
+    const slit = new THREE.Mesh(geo.box, accentMat);
+    slit.scale.set(0.05, h * 0.86, 0.38);
+    slit.position.set(0, h * 0.5, 0);
+    group.add(slit);
+    addContactShadow(group, mats, geo, 1.35, 0.85);
+  } else if (spec.propTheme === 'watching_mannequins') {
+    for (const [mx, mz] of [[-0.65, -0.35], [0.65, 0.45]] as const) {
+      const m = buildCreepyMannequin(mats, geo, rng);
+      m.position.set(mx, 0, mz);
+      m.rotation.y = rng.range(0, Math.PI * 2);
+      group.add(m);
+      spawnedMannequins.push(m);
+    }
+  } else if (spec.propTheme === 'plush_effigies') {
+    // Unsettling oversized plush bunny seated on a stark brutalist plinth under harsh contrast
+    const plinth = new THREE.Mesh(geo.box, mats.darkSteel);
+    plinth.scale.set(1.1, 0.85, 1.1);
+    plinth.position.set(0, 0.425, 0);
+    plinth.castShadow = true;
+    group.add(plinth);
+
+    const bunny = buildPlayroomPlushBunny(mats, geo, Math.min(1, spec.disorientationFactor));
+    bunny.position.set(0, 0.85, 0);
+    bunny.scale.setScalar(1.35);
+    group.add(bunny);
+
+    const ring = new THREE.Mesh(geo.box, accentMat);
+    ring.scale.set(1.16, 0.04, 1.16);
+    ring.position.set(0, 0.84, 0);
+    group.add(ring);
+  } else {
+    // endless_desks: crooked office desk + static CRT television angled weirdly
+    const desk = new THREE.Mesh(geo.box, mats.warmWood);
+    desk.scale.set(1.45, 0.08, 0.78);
+    desk.position.set(0, 0.74, 0);
+    desk.castShadow = true;
+    group.add(desk);
+
+    for (const lx of [-0.64, 0.64]) {
+      for (const lz of [-0.32, 0.32]) {
+        const leg = new THREE.Mesh(geo.box, mats.darkSteel);
+        leg.scale.set(0.055, 0.74, 0.055);
+        leg.position.set(lx, 0.37, lz);
+        group.add(leg);
+      }
+    }
+
+    const tv = buildCrtTelevision(mats, geo);
+    tv.position.set(0, 0.78, 0);
+    tv.scale.setScalar(0.68);
+    tv.rotation.y = rng.range(-0.6, 0.6);
+    group.add(tv);
+    addContactShadow(group, mats, geo, 1.65, 0.95);
+  }
+
+  group.userData.mannequins = spawnedMannequins;
+  return group;
+}
+
+export type DoorwayStyle = 'house' | 'school' | 'office' | 'industrial' | 'arcade' | 'library' | 'neural';
+
+/**
+ * REAL Carved Walk-Through Interior Doorway Wall (eliminates flat blatant box walls!):
+ * Builds solid left & right wall piers, upper header/transom wall, molded 3D door jambs,
+ * baseboards, optional wired-glass transom (School), and a physically ajar 3D door leaf
+ * swung cleanly out of the walking centerline!
+ */
+export function buildWalkthroughDoorwayWall(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  wallMat: THREE.Material,
+  wallSpan: number,
+  height: number,
+  wallThickness: number,
+  openingWidth: number,
+  doorHeight: number,
+  style: DoorwayStyle,
+  rng: SeededRandom,
+  accentMat?: THREE.Material,
+): THREE.Group {
+  const group = new THREE.Group();
+  const safeOpenW = Math.min(wallSpan - 1.2, Math.max(1.55, openingWidth));
+  const safeDoorH = Math.min(height - 0.28, Math.max(2.15, doorHeight));
+  const pierW = (wallSpan - safeOpenW) * 0.5;
+  const pierCenterX = safeOpenW * 0.5 + pierW * 0.5;
+
+  const trimMat =
+    style === 'house'
+      ? mats.houseTrimWhite
+      : style === 'library'
+        ? mats.warmWood
+        : style === 'arcade'
+          ? mats.arcadeTerracotta
+          : style === 'neural' && accentMat
+            ? mats.darkSteel
+            : mats.darkSteel;
+
+  const baseboardMat =
+    style === 'house' ? mats.houseTrimWhite : style === 'library' ? mats.warmWood : mats.baseboard;
+
+  // 1. Left & Right Solid Wall Piers framing the real doorway opening
+  for (const side of [-1, 1]) {
+    const pier = new THREE.Mesh(geo.box, wallMat);
+    pier.scale.set(pierW, height - 0.01, wallThickness);
+    pier.position.set(side * pierCenterX, (height - 0.01) * 0.5, 0);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    group.add(pier);
+
+    // Molded floor baseboard on both faces of each pier
+    const bb = new THREE.Mesh(geo.box, baseboardMat);
+    bb.scale.set(pierW + 0.01, 0.14, wallThickness + 0.045);
+    bb.position.set(side * pierCenterX, 0.07, 0);
+    group.add(bb);
+
+    // Crown molding or upper frieze trim for House & Library
+    if (style === 'house' || style === 'library') {
+      const crown = new THREE.Mesh(geo.box, trimMat);
+      crown.scale.set(pierW + 0.01, 0.11, wallThickness + 0.055);
+      crown.position.set(side * pierCenterX, height - 0.06, 0);
+      group.add(crown);
+    }
+
+    // Solid 3D door jamb casing flanking the opening
+    const jamb = new THREE.Mesh(geo.box, trimMat);
+    jamb.scale.set(0.11, safeDoorH + 0.06, wallThickness + 0.08);
+    jamb.position.set(side * (safeOpenW * 0.5 - 0.03), safeDoorH * 0.5, 0);
+    jamb.castShadow = true;
+    group.add(jamb);
+  }
+
+  // 2. Upper Header / Transom Wall spanning seamlessly from door lintel to ceiling
+  const headerH = height - safeDoorH;
+  if (headerH > 0.04) {
+    const header = new THREE.Mesh(geo.box, wallMat);
+    header.scale.set(safeOpenW + 0.06, headerH, wallThickness);
+    header.position.set(0, safeDoorH + headerH * 0.5, 0);
+    header.castShadow = true;
+    header.receiveShadow = true;
+    group.add(header);
+  }
+
+  // Molded lintel header trim across top of doorway
+  const lintel = new THREE.Mesh(geo.box, trimMat);
+  lintel.scale.set(safeOpenW + 0.24, 0.12, wallThickness + 0.09);
+  lintel.position.set(0, safeDoorH + 0.04, 0);
+  group.add(lintel);
+
+  // School transom window glass above classroom doorway
+  if (style === 'school' && headerH > 0.55) {
+    const transom = new THREE.Mesh(geo.box, mats.storefrontGlass);
+    transom.scale.set(safeOpenW - 0.14, Math.min(0.42, headerH - 0.18), wallThickness + 0.03);
+    transom.position.set(0, safeDoorH + 0.3, 0);
+    group.add(transom);
+  }
+
+  // Neural or Arcade glowing doorway header accent bar
+  if ((style === 'neural' || style === 'arcade') && accentMat) {
+    const glowBar = new THREE.Mesh(geo.box, accentMat);
+    glowBar.scale.set(safeOpenW + 0.08, 0.045, wallThickness + 0.11);
+    glowBar.position.set(0, safeDoorH + 0.12, 0);
+    group.add(glowBar);
+  }
+
+  // Ground threshold sill strip
+  const sill = new THREE.Mesh(geo.box, style === 'house' ? mats.warmWood : mats.darkSteel);
+  sill.scale.set(safeOpenW, 0.024, wallThickness + 0.06);
+  sill.position.set(0, 0.012, 0);
+  group.add(sill);
+
+  // 3. Physically swung-open 3D door leaf (hinged cleanly against one jamb so player walks straight through!)
+  if (style !== 'arcade' && rng.chance(0.76)) {
+    const swingSide = rng.chance(0.5) ? -1 : 1;
+    const doorW = Math.min(1.06, safeOpenW * 0.56);
+    const doorPivot = new THREE.Group();
+    doorPivot.position.set(swingSide * (safeOpenW * 0.5 - 0.06), 0, wallThickness * 0.45);
+    // Open wide (95..125 degrees) so it adds realistic architectural silhouettes without blocking movement!
+    doorPivot.rotation.y = swingSide * (Math.PI * 0.56 + rng.range(0.05, 0.24));
+
+    const leafMat =
+      style === 'industrial' ? mats.darkSteel : style === 'school' ? mats.warmWood : mats.doorWoodPanel;
+    const leaf = new THREE.Mesh(geo.box, leafMat);
+    leaf.scale.set(doorW, safeDoorH - 0.05, 0.055);
+    leaf.position.set(-swingSide * (doorW * 0.5), (safeDoorH - 0.05) * 0.5, 0);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    doorPivot.add(leaf);
+
+    const knob = new THREE.Mesh(geo.box, mats.brassHardware);
+    knob.scale.set(0.11, 0.032, 0.09);
+    knob.position.set(-swingSide * (doorW - 0.13), 1.02, 0);
+    doorPivot.add(knob);
+    group.add(doorPivot);
+  }
+
+  return group;
+}
+
+/**
+ * REAL Carved Wide Architectural Archway Wall (Poolrooms Roman arches, Mall atrium arches,
+ * Playrooms rounded portals, Neural monolithic arches).
+ */
+export function buildArchitecturalArchwayWall(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  wallMat: THREE.Material,
+  accentMat: THREE.Material,
+  wallSpan: number,
+  height: number,
+  wallThickness: number,
+  openingWidth: number,
+  springHeight: number,
+): THREE.Group {
+  const group = new THREE.Group();
+  const safeOpenW = Math.min(wallSpan - 1.2, Math.max(2.5, openingWidth));
+  const pierW = (wallSpan - safeOpenW) * 0.5;
+  const pierX = safeOpenW * 0.5 + pierW * 0.5;
+  const safeSpring = Math.min(height - 1.15, Math.max(2.1, springHeight));
+  const archRise = Math.min(1.35, (height - safeSpring) * 0.62);
+
+  // Left & right thick structural piers
+  for (const side of [-1, 1]) {
+    const pier = new THREE.Mesh(geo.box, wallMat);
+    pier.scale.set(pierW, height - 0.01, wallThickness + 0.14);
+    pier.position.set(side * pierX, (height - 0.01) * 0.5, 0);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    group.add(pier);
+
+    // Architectural capital collar at arch springing point
+    const cap = new THREE.Mesh(geo.box, accentMat);
+    cap.scale.set(pierW + 0.14, 0.18, wallThickness + 0.24);
+    cap.position.set(side * pierX, safeSpring, 0);
+    group.add(cap);
+  }
+
+  // Segmented curved arch voussoirs spanning the opening
+  const segments = 7;
+  const radiusX = safeOpenW * 0.5;
+  for (let i = 0; i < segments; i++) {
+    const a = ((i + 0.5) / segments) * Math.PI;
+    const vx = Math.cos(a) * radiusX;
+    const vy = safeSpring + Math.sin(a) * archRise;
+    const seg = new THREE.Mesh(geo.box, wallMat);
+    seg.scale.set((safeOpenW / segments) * 1.28, 0.42, wallThickness + 0.1);
+    seg.position.set(vx, vy, 0);
+    seg.rotation.z = Math.atan2(Math.cos(a) * archRise, -Math.sin(a) * radiusX);
+    seg.castShadow = true;
+    seg.receiveShadow = true;
+    group.add(seg);
+  }
+
+  // Upper spandrel wall sealing the arch cleanly into the ceiling
+  const topY = safeSpring + archRise * 0.85;
+  const spandrelH = height - topY;
+  if (spandrelH > 0.05) {
+    const spandrel = new THREE.Mesh(geo.box, wallMat);
+    spandrel.scale.set(safeOpenW + 0.2, spandrelH, wallThickness);
+    spandrel.position.set(0, topY + spandrelH * 0.5, 0);
+    spandrel.receiveShadow = true;
+    group.add(spandrel);
+  }
+
+  return group;
+}
+
+/**
+ * Biome-Specific 3D Overhead Ceiling Architecture (trusses, ducts, coffered beams,
+ * barrel ribs, dropped soffits) so NO two levels share flat plain square ceilings!
+ */
+export function buildCeilingArchitecture(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  biome: BiomeType,
+  height: number,
+  cellSize: number,
+  accentMat?: THREE.Material,
+): THREE.Group | null {
+  const group = new THREE.Group();
+
+  if (biome === 'supermarket') {
+    // Exposed dark steel industrial roof trusses + overhead silver galvanized HVAC duct!
+    for (const tz of [-2.4, 2.4]) {
+      const chord = new THREE.Mesh(geo.box, mats.darkSteel);
+      chord.scale.set(cellSize - 0.1, 0.22, 0.14);
+      chord.position.set(0, height - 0.26, tz);
+      group.add(chord);
+    }
+    const duct = new THREE.Mesh(geo.box, mats.brushedAluminum);
+    duct.scale.set(0.62, 0.34, cellSize - 0.06);
+    duct.position.set(-2.3, height - 0.46, 0);
+    group.add(duct);
+    return group;
+  }
+
+  if (biome === 'library') {
+    // Deep warm timber coffered ceiling beams crossing in an architectural grid
+    for (const bx of [-3.6, 0, 3.6]) {
+      const beam = new THREE.Mesh(geo.box, mats.warmWood);
+      beam.scale.set(0.26, 0.34, cellSize - 0.05);
+      beam.position.set(bx, height - 0.17, 0);
+      group.add(beam);
+    }
+    const cross = new THREE.Mesh(geo.box, mats.warmWood);
+    cross.scale.set(cellSize - 0.05, 0.3, 0.26);
+    cross.position.set(0, height - 0.15, 0);
+    group.add(cross);
+    return group;
+  }
+
+  if (biome === 'poolrooms' && height > 6) {
+    // Soaring tiled transverse cathedral ribs spanning the 11.5m pool vault
+    for (const rz of [-3.5, 3.5]) {
+      const rib = new THREE.Mesh(geo.box, mats.poolTileWhite);
+      rib.scale.set(cellSize - 0.1, 0.72, 0.48);
+      rib.position.set(0, height - 0.36, rz);
+      group.add(rib);
+    }
+    return group;
+  }
+
+  if (biome === 'backrooms') {
+    // Dropped office bulkhead beam breaking the monotony of the acoustic grid
+    const soffit = new THREE.Mesh(geo.box, mats.hallwayWall);
+    soffit.scale.set(cellSize - 0.08, 0.42, 0.56);
+    soffit.position.set(0, height - 0.21, -2.6);
+    group.add(soffit);
+    return group;
+  }
+
+  if (biome === 'school') {
+    // Institutional corridor ceiling bulkhead & metallic conduit pipes
+    const bulk = new THREE.Mesh(geo.box, mats.schoolWall);
+    bulk.scale.set(0.45, 0.28, cellSize - 0.08);
+    bulk.position.set(0, height - 0.14, 0);
+    group.add(bulk);
+    const pipe = new THREE.Mesh(geo.cyl8, mats.brushedAluminum);
+    pipe.rotation.x = Math.PI * 0.5;
+    pipe.scale.set(0.07, cellSize - 0.1, 0.07);
+    pipe.position.set(1.3, height - 0.18, 0);
+    group.add(pipe);
+    return group;
+  }
+
+  if (biome === 'emerald') {
+    // Heavy brutalist dark ceiling ribs every 2.6m for claustrophobic tunnel rhythm
+    for (const rz of [-2.6, 0, 2.6]) {
+      const rib = new THREE.Mesh(geo.box, mats.darkSteel);
+      rib.scale.set(cellSize - 0.2, 0.32, 0.28);
+      rib.position.set(0, height - 0.16, rz);
+      group.add(rib);
+    }
+    return group;
+  }
+
+  if (biome === 'playrooms') {
+    // Warm timber indoor playhouse ceiling rafters
+    for (const rz of [-2.4, 2.4]) {
+      const rafter = new THREE.Mesh(geo.box, mats.playroomWoodBark);
+      rafter.scale.set(cellSize - 0.1, 0.28, 0.24);
+      rafter.position.set(0, height - 0.22, rz);
+      group.add(rafter);
+    }
+    return group;
+  }
+
+  if (biome === 'arcade') {
+    // Recessed stepped theater soffit border
+    const step = new THREE.Mesh(geo.box, mats.arcadeTerracotta);
+    step.scale.set(cellSize - 0.1, 0.26, 0.42);
+    step.position.set(0, height - 0.13, 0);
+    group.add(step);
+    return group;
+  }
+
+  if (biome === 'neural' && accentMat) {
+    // Tilted uncanny brutalist overhead slab with glowing neural seam
+    const beam = new THREE.Mesh(geo.box, mats.darkSteel);
+    beam.scale.set(cellSize - 0.2, 0.38, 0.55);
+    beam.position.set(0, height - 0.24, 0);
+    beam.rotation.y = 0.22;
+    group.add(beam);
+
+    const slit = new THREE.Mesh(geo.box, accentMat);
+    slit.scale.set(cellSize - 0.4, 0.04, 0.06);
+    slit.position.set(0, height - 0.44, 0);
+    slit.rotation.y = 0.22;
+    group.add(slit);
+    return group;
+  }
+
+  return null;
+}
+
+/**
+ * Abandoned Supermarket Tall Double-Sided Metal Shelving Gondola Aisle:
+ * Creates genuine narrow grocery store aisles with bare empty metal shelves, price strips,
+ * and scattered forgotten boxes so Supermarket never feels like an empty box!
+ */
+export function buildSupermarketShelvingAisle(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+): THREE.Group {
+  const group = new THREE.Group();
+  const len = 5.2;
+  const h = 2.35;
+
+  // Center metal pegboard spine
+  const spine = new THREE.Mesh(geo.box, mats.houseTrimWhite);
+  spine.scale.set(0.1, h, len);
+  spine.position.set(0, h * 0.5, 0);
+  spine.castShadow = true;
+  spine.receiveShadow = true;
+  group.add(spine);
+
+  // 4 tiers of bare off-white steel shelves jutting out both sides
+  for (const sy of [0.16, 0.78, 1.38, 1.98]) {
+    const shelf = new THREE.Mesh(geo.box, mats.brushedAluminum);
+    shelf.scale.set(1.06, 0.055, len - 0.06);
+    shelf.position.set(0, sy, 0);
+    shelf.castShadow = true;
+    shelf.receiveShadow = true;
+    group.add(shelf);
+  }
+
+  // Steel endcap posts + red/yellow faded aisle sign topper
+  for (const sz of [-len * 0.5, len * 0.5]) {
+    const post = new THREE.Mesh(geo.box, mats.darkSteel);
+    post.scale.set(1.08, h + 0.08, 0.09);
+    post.position.set(0, (h + 0.08) * 0.5, sz);
+    group.add(post);
+  }
+
+  const topper = new THREE.Mesh(geo.box, mats.cautionYellow);
+  topper.scale.set(0.42, 0.22, 0.06);
+  topper.position.set(0, h + 0.25, len * 0.5);
+  group.add(topper);
+
+  addContactShadow(group, mats, geo, 1.35, len + 0.35);
+  return group;
+}
+
+
 
 

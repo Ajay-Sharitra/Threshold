@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 import { SeededRandom } from './prng';
+import { SynthesizedLevelBlueprint } from './types';
+
+export interface SynthesizedMaterialPack {
+  wall: THREE.MeshStandardMaterial;
+  floor: THREE.MeshStandardMaterial;
+  ceiling: THREE.MeshStandardMaterial;
+  accent: THREE.MeshStandardMaterial;
+  dispose: () => void;
+}
 
 export interface MaterialLibrary {
   // Backrooms
@@ -134,6 +143,7 @@ export interface MaterialLibrary {
   mallSnowDrift: THREE.MeshStandardMaterial;
 
   createFluorescentMaterial: (colorHex: number, intensity?: number) => THREE.MeshStandardMaterial;
+  synthesizeLevelMaterials: (spec: SynthesizedLevelBlueprint) => SynthesizedMaterialPack;
   dispose: () => void;
 }
 
@@ -2392,6 +2402,249 @@ export function createMaterialLibrary(
     glassBlockRainbow,
     mallSnowDrift,
     createFluorescentMaterial,
+    synthesizeLevelMaterials: (spec: SynthesizedLevelBlueprint): SynthesizedMaterialPack => {
+      const localTextures: THREE.Texture[] = [];
+      const localMaterials: THREE.Material[] = [];
+      const rng = new SeededRandom(spec.seed ^ 0x5f3759df);
+      const size = 256;
+
+      const hslCss = (h: number, s: number, l: number) =>
+        `hsl(${Math.round(((h % 1) + 1) % 1 * 360)}, ${Math.round(THREE.MathUtils.clamp(s, 0, 1) * 100)}%, ${Math.round(THREE.MathUtils.clamp(l, 0, 1) * 100)}%)`;
+
+      const [wh, ws, wl] = spec.wallHsl;
+      const [fh, fs, fl] = spec.floorHsl;
+      const [ah, as, al] = spec.accentHsl;
+
+      // 1. Procedural Wall Albedo + Height -> Normal
+      const [wCanvas, wCtx] = createCanvas(size);
+      const [wHCanvas, wHCtx] = createCanvas(size);
+      wCtx.fillStyle = hslCss(wh, ws, wl);
+      wCtx.fillRect(0, 0, size, size);
+      wHCtx.fillStyle = '#808080';
+      wHCtx.fillRect(0, 0, size, size);
+
+      if (spec.wallPattern === 'vertical_stripe') {
+        const stripeW = 16 + Math.floor(rng.next() * 16);
+        for (let x = 0; x < size; x += stripeW) {
+          const alt = ((x / stripeW) | 0) % 2 === 0;
+          wCtx.fillStyle = alt ? hslCss(wh, ws * 1.15, wl * 1.12) : hslCss(wh, ws * 0.85, wl * 0.84);
+          wCtx.fillRect(x, 0, stripeW, size);
+          wHCtx.fillStyle = alt ? '#969696' : '#6c6c6c';
+          wHCtx.fillRect(x, 0, stripeW, size);
+        }
+      } else if (spec.wallPattern === 'tile_grid') {
+        const step = 32;
+        for (let y = 0; y < size; y += step) {
+          for (let x = 0; x < size; x += step) {
+            const jitter = (rng.next() - 0.5) * 0.05;
+            wCtx.fillStyle = hslCss(wh, ws, wl + jitter);
+            wCtx.fillRect(x + 1, y + 1, step - 2, step - 2);
+            wHCtx.fillStyle = '#9e9e9e';
+            wHCtx.fillRect(x + 2, y + 2, step - 4, step - 4);
+          }
+        }
+        wCtx.strokeStyle = hslCss(wh, ws * 0.5, wl * 0.45);
+        wCtx.lineWidth = 2;
+        wHCtx.strokeStyle = '#383838';
+        wHCtx.lineWidth = 2;
+        for (let p = 0; p <= size; p += step) {
+          wCtx.beginPath(); wCtx.moveTo(p, 0); wCtx.lineTo(p, size); wCtx.stroke();
+          wCtx.beginPath(); wCtx.moveTo(0, p); wCtx.lineTo(size, p); wCtx.stroke();
+          wHCtx.beginPath(); wHCtx.moveTo(p, 0); wHCtx.lineTo(p, size); wHCtx.stroke();
+          wHCtx.beginPath(); wHCtx.moveTo(0, p); wHCtx.lineTo(size, p); wHCtx.stroke();
+        }
+      } else if (spec.wallPattern === 'checker_optical') {
+        const sq = 32;
+        for (let y = 0; y < size; y += sq) {
+          for (let x = 0; x < size; x += sq) {
+            const odd = (((x / sq) | 0) + ((y / sq) | 0)) % 2 === 1;
+            wCtx.fillStyle = odd ? hslCss(wh, ws * 0.45, Math.max(0.06, wl * 0.34)) : hslCss(wh, ws * 0.9, Math.min(0.68, wl * 1.48));
+            wCtx.fillRect(x, y, sq, sq);
+            wHCtx.fillStyle = odd ? '#606060' : '#a4a4a4';
+            wHCtx.fillRect(x, y, sq, sq);
+          }
+        }
+      } else if (spec.wallPattern === 'wood_slats') {
+        const slat = 16;
+        for (let x = 0; x < size; x += slat) {
+          const shade = (rng.next() - 0.5) * 0.08;
+          wCtx.fillStyle = hslCss(wh, Math.min(0.5, ws + 0.08), wl + shade);
+          wCtx.fillRect(x + 1, 0, slat - 2, size);
+          wCtx.fillStyle = 'rgba(0,0,0,0.45)';
+          wCtx.fillRect(x, 0, 2, size);
+          wHCtx.fillStyle = '#a0a0a0';
+          wHCtx.fillRect(x + 2, 0, slat - 3, size);
+          wHCtx.fillStyle = '#303030';
+          wHCtx.fillRect(x, 0, 2, size);
+        }
+      } else if (spec.wallPattern === 'brutalist_rib') {
+        const rib = 24;
+        for (let y = 0; y < size; y += rib) {
+          const grad = wCtx.createLinearGradient(0, y, 0, y + rib);
+          grad.addColorStop(0, hslCss(wh, ws * 0.5, wl * 0.55));
+          grad.addColorStop(0.5, hslCss(wh, ws * 0.65, wl * 1.12));
+          grad.addColorStop(1, hslCss(wh, ws * 0.45, wl * 0.42));
+          wCtx.fillStyle = grad;
+          wCtx.fillRect(0, y, size, rib);
+          wHCtx.fillStyle = '#b4b4b4';
+          wHCtx.fillRect(0, y + 4, size, rib - 10);
+          wHCtx.fillStyle = '#363636';
+          wHCtx.fillRect(0, y, size, 4);
+        }
+      } else {
+        // stained_concrete
+        for (let i = 0; i < 650; i++) {
+          const px = rng.next() * size;
+          const py = rng.next() * size;
+          const rad = 2 + rng.next() * 14;
+          wCtx.fillStyle = rng.next() > 0.5 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)';
+          wCtx.beginPath();
+          wCtx.arc(px, py, rad, 0, Math.PI * 2);
+          wCtx.fill();
+          wHCtx.fillStyle = rng.next() > 0.5 ? '#6d6d6d' : '#929292';
+          wHCtx.fillRect(px, py, 3, 3);
+        }
+      }
+
+      // Subtle atmospheric grime & damp vertical streaks + vertical AO
+      for (let i = 0; i < 18; i++) {
+        const sx = rng.next() * size;
+        const sw = 4 + rng.next() * 18;
+        const g = wCtx.createLinearGradient(0, 0, 0, size);
+        g.addColorStop(0, 'rgba(0,0,0,0.22)');
+        g.addColorStop(0.45, 'rgba(0,0,0,0.04)');
+        g.addColorStop(1, 'rgba(0,0,0,0.26)');
+        wCtx.fillStyle = g;
+        wCtx.fillRect(sx, 0, sw, size);
+      }
+      bakeVerticalAO(wCtx, size, size, 0.52);
+
+      const wallMap = makeTex(wCanvas, 1.5, 1.0, aniso, true, localTextures, true);
+      const wallNorm = makeTex(heightToNormalCanvas(wHCanvas, 2.2), 1.5, 1.0, aniso, false, localTextures, true);
+      const wall = new THREE.MeshStandardMaterial({
+        map: wallMap,
+        normalMap: wallNorm,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughness: spec.wallPattern === 'tile_grid' ? 0.36 : 0.78,
+        metalness: spec.wallPattern === 'brutalist_rib' ? 0.14 : 0.04,
+      });
+      localMaterials.push(wall);
+
+      // 2. Procedural Floor Albedo + Height -> Normal
+      const [fCanvas, fCtx] = createCanvas(size);
+      const [fHCanvas, fHCtx] = createCanvas(size);
+      fCtx.fillStyle = hslCss(fh, fs, fl);
+      fCtx.fillRect(0, 0, size, size);
+      fHCtx.fillStyle = '#808080';
+      fHCtx.fillRect(0, 0, size, size);
+
+      if (spec.floorPattern === 'checker_optical') {
+        const sq = 32;
+        for (let y = 0; y < size; y += sq) {
+          for (let x = 0; x < size; x += sq) {
+            const odd = (((x / sq) | 0) + ((y / sq) | 0)) % 2 === 1;
+            fCtx.fillStyle = odd ? hslCss(fh, fs * 0.35, Math.max(0.05, fl * 0.38)) : hslCss(fh, fs * 0.7, Math.min(0.55, fl * 1.65));
+            fCtx.fillRect(x, y, sq, sq);
+            fHCtx.fillStyle = odd ? '#747474' : '#8c8c8c';
+            fHCtx.fillRect(x, y, sq, sq);
+          }
+        }
+      } else if (spec.floorPattern === 'deep_carpet') {
+        for (let i = 0; i < 2400; i++) {
+          const x = rng.next() * size;
+          const y = rng.next() * size;
+          fCtx.fillStyle = rng.next() > 0.5 ? hslCss(fh, fs * 1.15, fl * 1.25) : hslCss(fh, fs * 0.9, fl * 0.72);
+          fCtx.fillRect(x, y, 2, 2);
+          fHCtx.fillStyle = rng.next() > 0.5 ? '#9c9c9c' : '#646464';
+          fHCtx.fillRect(x, y, 2, 2);
+        }
+      } else if (spec.floorPattern === 'terrazzo_void') {
+        for (let i = 0; i < 360; i++) {
+          const x = rng.next() * size;
+          const y = rng.next() * size;
+          const r = 1.5 + rng.next() * 4.5;
+          fCtx.fillStyle = i % 5 === 0 ? hslCss(ah, as * 0.7, al * 0.85) : hslCss(fh, fs * 0.6, fl + (rng.next() - 0.3) * 0.25);
+          fCtx.beginPath();
+          fCtx.arc(x, y, r, 0, Math.PI * 2);
+          fCtx.fill();
+        }
+      } else {
+        // wet_slate / mirror_tile
+        const step = spec.floorPattern === 'mirror_tile' ? 32 : 64;
+        for (let y = 0; y < size; y += step) {
+          for (let x = 0; x < size; x += step) {
+            fCtx.fillStyle = hslCss(fh, fs, fl + (rng.next() - 0.5) * 0.04);
+            fCtx.fillRect(x + 1, y + 1, step - 2, step - 2);
+            fHCtx.fillStyle = '#929292';
+            fHCtx.fillRect(x + 2, y + 2, step - 4, step - 4);
+          }
+        }
+        fCtx.strokeStyle = 'rgba(0,0,0,0.45)';
+        fCtx.lineWidth = 2;
+        for (let p = 0; p <= size; p += step) {
+          fCtx.beginPath(); fCtx.moveTo(p, 0); fCtx.lineTo(p, size); fCtx.stroke();
+          fCtx.beginPath(); fCtx.moveTo(0, p); fCtx.lineTo(size, p); fCtx.stroke();
+        }
+      }
+
+      const floorMap = makeTex(fCanvas, 2, 2, aniso, true, localTextures);
+      const floorNorm = makeTex(heightToNormalCanvas(fHCanvas, 1.8), 2, 2, aniso, false, localTextures);
+      const floor = new THREE.MeshStandardMaterial({
+        map: floorMap,
+        normalMap: floorNorm,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughness:
+          spec.floorPattern === 'mirror_tile'
+            ? 0.14
+            : spec.floorPattern === 'wet_slate'
+              ? 0.24
+              : spec.floorPattern === 'deep_carpet'
+                ? 0.94
+                : 0.48,
+        metalness: spec.floorPattern === 'mirror_tile' ? 0.22 : 0.06,
+      });
+      localMaterials.push(floor);
+
+      // 3. Procedural Coffered Acoustic / Brutalist Ceiling
+      const [cCanvas, cCtx] = createCanvas(128);
+      cCtx.fillStyle = hslCss(wh, ws * 0.45, Math.max(0.08, wl * 0.52));
+      cCtx.fillRect(0, 0, 128, 128);
+      cCtx.strokeStyle = 'rgba(0,0,0,0.42)';
+      cCtx.lineWidth = 3;
+      cCtx.strokeRect(2, 2, 60, 60);
+      cCtx.strokeRect(66, 2, 60, 60);
+      cCtx.strokeRect(2, 66, 60, 60);
+      cCtx.strokeRect(66, 66, 60, 60);
+      const ceilMap = makeTex(cCanvas, 2, 2, aniso, true, localTextures);
+      const ceiling = new THREE.MeshStandardMaterial({
+        map: ceilMap,
+        roughness: 0.86,
+        metalness: 0.05,
+      });
+      localMaterials.push(ceiling);
+
+      // 4. Surreal Accent Trim & Emissive Beacon Material
+      const accentColor = new THREE.Color().setHSL(ah, as, al);
+      const accent = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        emissive: accentColor,
+        emissiveIntensity: 0.95,
+        roughness: 0.3,
+        metalness: 0.35,
+      });
+      localMaterials.push(accent);
+
+      return {
+        wall,
+        floor,
+        ceiling,
+        accent,
+        dispose: () => {
+          localTextures.forEach((t) => t.dispose());
+          localMaterials.forEach((m) => m.dispose());
+        },
+      };
+    },
     dispose: () => {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());

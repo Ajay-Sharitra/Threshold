@@ -5,8 +5,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiminalEngine } from './engine/LiminalEngine';
-import { EngineSettings, HudSnapshot } from './engine/types';
+import {
+  AiMindTelemetry,
+  AiOverrideCommand,
+  EngineSettings,
+  HudSnapshot,
+} from './engine/types';
 import { CamcorderHud } from './components/CamcorderHud';
+import { AiMindVisualizer } from './components/AiMindVisualizer';
 
 const INITIAL_SETTINGS: EngineSettings = {
   biomePreference: 'seamless',
@@ -29,9 +35,14 @@ const INITIAL_HUD: HudSnapshot = {
   layoutShifts: 0,
   dreadLevel: 12,
   adaptedBiomeLabel: null,
+  predatorErosionPct: 0,
+  neuralAccuracyPct: 20,
+  neuralPredictedMove: 'ADVANCE',
+  neuralSteps: 0,
   activeAnomalyLabel: null,
   interactionPrompt: null,
   inspectMessage: null,
+  inspectIsTrauma: false,
   tapeSeconds: 0,
   pointerLocked: false,
   webglFailed: false,
@@ -44,6 +55,8 @@ export default function App() {
   const [settings, setSettings] = useState<EngineSettings>(INITIAL_SETTINGS);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [dockOpen, setDockOpen] = useState(true);
+  const [visualizerOpen, setVisualizerOpen] = useState(false);
+  const [mindTelemetry, setMindTelemetry] = useState<AiMindTelemetry | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const settingsRef = useRef(settings);
@@ -58,12 +71,53 @@ export default function App() {
     });
   }, []);
 
+  const setVisualizerState = useCallback(
+    (nextOpen: boolean) => {
+      setVisualizerOpen(nextOpen);
+      if (nextOpen) {
+        updateSettings({ autoWalk: true });
+      }
+      engineRef.current?.setVisualizerOpen(nextOpen);
+      if (nextOpen && engineRef.current) {
+        setMindTelemetry(engineRef.current.getAiMindTelemetry());
+      }
+    },
+    [updateSettings],
+  );
+
+  const handleToggleVisualizer = useCallback(() => {
+    setVisualizerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        updateSettings({ autoWalk: true });
+      }
+      engineRef.current?.setVisualizerOpen(next);
+      if (next && engineRef.current) {
+        setMindTelemetry(engineRef.current.getAiMindTelemetry());
+      }
+      return next;
+    });
+  }, [updateSettings]);
+
+  const handleAiOverride = useCallback((cmd: AiOverrideCommand) => {
+    if (!engineRef.current) {
+      return { accepted: false, message: 'Engine offline.' };
+    }
+    const result = engineRef.current.dispatchAiOverride(cmd);
+    setMindTelemetry(engineRef.current.getAiMindTelemetry());
+    return result;
+  }, []);
+
   const handleTriggerAnomaly = useCallback(() => {
     engineRef.current?.triggerAnomaly();
   }, []);
 
   const handleShiftLayout = useCallback(() => {
     engineRef.current?.triggerLayoutShift();
+  }, []);
+
+  const handleSynthesizeLevel = useCallback(() => {
+    engineRef.current?.synthesizeNewNeuralLevel();
   }, []);
 
   const handleInteract = useCallback(() => {
@@ -102,13 +156,30 @@ export default function App() {
     }
   }, []);
 
-  // Global keyboard shortcuts (Space interact/portal, F light, H dock, E horror event, R distort, M audio)
+  // Poll live AI Mind telemetry at ~8Hz ONLY while the Visualizer panel is open
+  useEffect(() => {
+    if (!visualizerOpen) return;
+    const poll = () => {
+      if (engineRef.current) {
+        setMindTelemetry(engineRef.current.getAiMindTelemetry());
+      }
+    };
+    poll();
+    const id = window.setInterval(poll, 125);
+    return () => window.clearInterval(id);
+  }, [visualizerOpen]);
+
+  // Global keyboard shortcuts (Space interact/portal, V AI Mind, F light, H dock, E event, R distort, G AI level, M audio)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (e.code === 'Space') {
         e.preventDefault();
         engineRef.current?.interact();
+      } else if (e.code === 'KeyV') {
+        handleToggleVisualizer();
+      } else if (e.code === 'Escape' && visualizerOpen) {
+        setVisualizerState(false);
       } else if (e.code === 'KeyF') {
         updateSettings({ flashlightOn: !settingsRef.current.flashlightOn });
       } else if (e.code === 'KeyH') {
@@ -117,13 +188,15 @@ export default function App() {
         engineRef.current?.triggerAnomaly();
       } else if (e.code === 'KeyR') {
         engineRef.current?.triggerLayoutShift();
+      } else if (e.code === 'KeyG') {
+        engineRef.current?.synthesizeNewNeuralLevel();
       } else if (e.code === 'KeyM') {
         updateSettings({ audioEnabled: !settingsRef.current.audioEnabled });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [updateSettings]);
+  }, [updateSettings, handleToggleVisualizer, setVisualizerState, visualizerOpen]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#09090b]">
@@ -156,16 +229,29 @@ export default function App() {
         </div>
       )}
 
+      {/* Live Enemy AI Mind Visualizer & Troubleshooting Console */}
+      {!webglError && visualizerOpen && (
+        <AiMindVisualizer
+          telemetry={mindTelemetry}
+          autoWalk={settings.autoWalk}
+          onClose={() => setVisualizerState(false)}
+          onOverride={handleAiOverride}
+        />
+      )}
+
       {/* Camcorder HUD & Collapsible Bottom Dock */}
       {!webglError && (
         <CamcorderHud
           hud={hud}
           settings={settings}
           dockOpen={dockOpen}
+          visualizerOpen={visualizerOpen}
           onToggleDock={() => setDockOpen((prev) => !prev)}
+          onToggleVisualizer={handleToggleVisualizer}
           onUpdateSettings={updateSettings}
           onTriggerAnomaly={handleTriggerAnomaly}
           onShiftLayout={handleShiftLayout}
+          onSynthesizeLevel={handleSynthesizeLevel}
           onInteract={handleInteract}
           onEnterFirstPerson={handleEnterFirstPerson}
         />

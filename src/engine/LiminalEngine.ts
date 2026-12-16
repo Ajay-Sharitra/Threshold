@@ -3,7 +3,15 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { BiomeType, EngineSettings, HudSnapshot, InteractableItem, VhsPreset } from './types';
+import {
+  AiMindTelemetry,
+  AiOverrideCommand,
+  BiomeType,
+  EngineSettings,
+  HudSnapshot,
+  InteractableItem,
+  VhsPreset,
+} from './types';
 import { createMaterialLibrary, MaterialLibrary } from './textures';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
 import { AtmosphericLightingRig } from './lighting';
@@ -87,7 +95,10 @@ export class LiminalEngine {
   private currentVisitCount = 1;
   private currentInteractable: InteractableItem | null = null;
   private inspectMessage: string | null = null;
+  private inspectIsTrauma = false;
   private inspectMessageUntil = 0;
+  private readonly comfortPropUseCount = new Map<BiomeType, number>();
+  private lastSprinting = false;
 
   // Real-time 3D Threshold Door swing-open animation state
   private activeDoorTransition: {
@@ -168,9 +179,78 @@ export class LiminalEngine {
     this.audio.setVolume(initialSettings.audioVolume);
 
     this.anomalies = new AnomalyDirector(this.scene, this.mats);
+    this.anomalies.voice.setEnabled(initialSettings.audioEnabled);
+    this.anomalies.voice.setVolume(initialSettings.audioVolume);
+    this.anomalies.voice.onWhisperAudioBed = (earSide, dur, harsh) => {
+      this.camera.getWorldDirection(_forward);
+      this.audio.playBinauralWhisperBed(this.playerPos, _forward, earSide, dur, harsh, 1.0);
+    };
+
+    this.world.onRequestNeuralBlueprint = () =>
+      this.anomalies.neuralNet.synthesizeNewLevel(
+        this.anomalies.brain.pw,
+        this.anomalies.brain.primaryAvoidedBiome,
+        this.anomalies.brain.primaryComfortBiome,
+      );
+
     this.anomalies.setMonsterMode(initialSettings.monsterMode);
     this.anomalies.onPlayerCaught = () => this.handlePlayerCaught();
-    this.anomalies.onStalkerNotice = (msg) => this.showInspectMessage(msg, 4.4);
+    this.anomalies.onStalkerNotice = (msg, isTrauma = false) =>
+      this.showInspectMessage(msg, isTrauma ? 5.6 : 4.4, isTrauma);
+    this.anomalies.onDisorientationPulse = (yawSlipRad, rollRad, msg) => {
+      // Subtle non-Euclidean directional drift so the player loses their mental compass!
+      this.targetYaw += yawSlipRad;
+      this.anomalies.cameraRollTarget = rollRad;
+      this.showInspectMessage(msg, 5.2, true);
+    };
+    this.anomalies.onRequestAutoSynthesize = (spec, reason) => {
+      const { dest } = this.world.activateNeuralLevel(spec, this.playerPos);
+      this.playerPos.copy(dest);
+      this.footY = 0;
+      this.playerPos.y = EYE_HEIGHT;
+      this.velocity.set(0, 0, 0);
+      this.anomalies.glitchPulse = 0.52;
+      this.audio.playSpatialStinger(dest, 'portal');
+      this.anomalies.voice.speakWhisper(
+        `I built ${spec.name} out of your mistakes. You are not leaving.`,
+        this.elapsed,
+        { harsh: true, forceInterrupt: true },
+      );
+      this.showInspectMessage(reason, 6.2, true);
+      this.pickNextAutoWaypoint();
+      this.emitHud();
+    };
+    this.anomalies.onPredatorInfiltrate = (
+      targetBiome,
+      erosion01,
+      bleedBiome,
+      avoidedBiome,
+      tauntMessage,
+    ) => {
+      this.camera.getWorldDirection(_forward);
+      this.world.applyPredatorInfiltration(
+        targetBiome,
+        erosion01,
+        bleedBiome,
+        avoidedBiome,
+        this.playerPos,
+        _forward,
+      );
+      if (this.world.activeLevelBiome === targetBiome) {
+        this.audio.playSpatialStinger(this.playerPos, 'creak');
+        this.showInspectMessage(tauntMessage, 5.8, erosion01 > 0.45);
+      }
+    };
+
+    // Returning playthrough recognition (`enem_AI.md` Hard Rule #9: keep in memory how players play!)
+    if (this.anomalies.brain.playthroughCount > 1 && this.anomalies.brain.primaryComfortBiome) {
+      const remembered = this.world.getBiomeShortName(this.anomalies.brain.primaryComfortBiome);
+      this.showInspectMessage(
+        `Playthrough #${this.anomalies.brain.playthroughCount} · It remembers you tried to hide in ${remembered}.`,
+        6.2,
+        true,
+      );
+    }
 
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
@@ -202,8 +282,9 @@ export class LiminalEngine {
     this.startLoop();
   }
 
-  private showInspectMessage(text: string, durationSec = 5.2): void {
+  private showInspectMessage(text: string, durationSec = 5.2, isTrauma = false): void {
     this.inspectMessage = text;
+    this.inspectIsTrauma = isTrauma;
     this.inspectMessageUntil = this.elapsed + durationSec;
   }
 
@@ -243,14 +324,78 @@ export class LiminalEngine {
 
     this.audio.setEnabled(next.audioEnabled);
     this.audio.setVolume(next.audioVolume);
+    this.anomalies.voice.setEnabled(next.audioEnabled);
+    this.anomalies.voice.setVolume(next.audioVolume);
   }
 
   public unlockAudio(): void {
     this.audio.unlock();
+    this.anomalies.voice.unlock();
+  }
+
+  public setVisualizerOpen(open: boolean): void {
+    this.anomalies.visualizerOpen = open;
+    if (open) {
+      this.unlockAudio();
+      if (!this.settings.autoWalk) {
+        this.settings.autoWalk = true;
+        this.onAutoWalkChange(true);
+      }
+      if (document.pointerLockElement && document.exitPointerLock) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore
+        }
+      }
+      const greeting =
+        'I can see you staring inside my mind. Go ahead. Click your controls and see who really runs this maze.';
+      this.anomalies.lastVoiceLine = greeting;
+      this.anomalies.pushThought(
+        this.elapsed,
+        'challenge',
+        'Observer Detected In Neural Console',
+        'Auto-walk engaged. Preparing override countermeasures.',
+      );
+      this.anomalies.voice.speakWhisper(greeting, this.elapsed, {
+        harsh: true,
+        forceInterrupt: true,
+      });
+      this.showInspectMessage(greeting, 5.8, true);
+      this.emitHud();
+    }
+  }
+
+  public getAiMindTelemetry(): AiMindTelemetry {
+    return this.anomalies.buildMindTelemetry(
+      this.elapsed,
+      this.playerPos,
+      this.yaw,
+      this.world,
+    );
+  }
+
+  public dispatchAiOverride(cmd: AiOverrideCommand): { accepted: boolean; message: string } {
+    this.unlockAudio();
+    this.camera.getWorldDirection(_forward);
+    const biome =
+      this.world.getCellAtWorld(this.playerPos.x, this.playerPos.z)?.biome ?? 'backrooms';
+    const result = this.anomalies.handleUserOverride(
+      cmd,
+      this.elapsed,
+      this.playerPos,
+      this.footY,
+      _forward,
+      biome,
+      this.world,
+      this.audio,
+    );
+    this.emitHud();
+    return result;
   }
 
   public requestPointerLock(): void {
-    this.audio.unlock();
+    this.unlockAudio();
     const canvas = this.renderer.domElement;
     if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
       try {
@@ -265,7 +410,7 @@ export class LiminalEngine {
   }
 
   public interact(): void {
-    this.audio.unlock();
+    this.unlockAudio();
     if (this.activeDoorTransition || !this.currentInteractable) return;
 
     const item = this.currentInteractable;
@@ -286,6 +431,35 @@ export class LiminalEngine {
       return;
     }
 
+    if (item.kind === 'comfort_prop') {
+      const propBiome =
+        item.propBiome ??
+        this.world.getCellAtWorld(this.playerPos.x, this.playerPos.z)?.biome ??
+        'playrooms';
+      const useIdx = this.comfortPropUseCount.get(propBiome) ?? 0;
+      this.comfortPropUseCount.set(propBiome, useIdx + 1);
+
+      this.anomalies.brain.recordPropInteraction(propBiome);
+      const { text, isTraumaSlip } = this.anomalies.brain.getNextComfortPropLine(propBiome, useIdx);
+      this.audio.playComfortPropAudio(item.position, isTraumaSlip);
+      this.anomalies.voice.speakWhisper(text, this.elapsed, {
+        harsh: isTraumaSlip,
+        forceInterrupt: true,
+      });
+
+      if (isTraumaSlip) {
+        this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.52);
+        this.anomalies.cameraShake = Math.max(this.anomalies.cameraShake, 0.09);
+        this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.14);
+      } else {
+        this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.05);
+      }
+
+      this.showInspectMessage(text, isTraumaSlip ? 6.6 : 5.4, true);
+      this.emitHud();
+      return;
+    }
+
     const soundKind =
       item.kind === 'tv'
         ? 'tape'
@@ -296,14 +470,18 @@ export class LiminalEngine {
             : 'creak';
 
     this.audio.playSpatialStinger(item.position, soundKind);
+    this.anomalies.voice.speakWhisper(item.inspectText, this.elapsed, {
+      harsh: false,
+      forceInterrupt: true,
+    });
     this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.22);
-    this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.04);
-    this.showInspectMessage(item.inspectText, 5.5);
+    this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.06);
+    this.showInspectMessage(item.inspectText, 5.5, true);
     this.emitHud();
   }
 
   public triggerAnomaly(): void {
-    this.audio.unlock();
+    this.unlockAudio();
     this.camera.getWorldDirection(_forward);
     const biome = this.world.getCellAtWorld(this.playerPos.x, this.playerPos.z)?.biome ?? 'backrooms';
     this.anomalies.trigger(
@@ -319,7 +497,7 @@ export class LiminalEngine {
   }
 
   public triggerLayoutShift(): void {
-    this.audio.unlock();
+    this.unlockAudio();
     this.camera.getWorldDirection(_forward);
     const biome = this.world.getCellAtWorld(this.playerPos.x, this.playerPos.z)?.biome ?? 'backrooms';
     this.anomalies.trigger(
@@ -332,6 +510,39 @@ export class LiminalEngine {
       this.audio,
       'spatial_crush',
     );
+    this.emitHud();
+  }
+
+  /**
+   * Immediately synthesizes a brand-new, counter-engineered 3D liminal level on the go
+   * using the from-scratch Recurrent Neural Network's live learned player embedding!
+   */
+  public synthesizeNewNeuralLevel(): void {
+    this.unlockAudio();
+    const spec = this.anomalies.neuralNet.synthesizeNewLevel(
+      this.anomalies.brain.pw,
+      this.anomalies.brain.primaryAvoidedBiome,
+      this.anomalies.brain.primaryComfortBiome,
+    );
+    const { dest } = this.world.activateNeuralLevel(spec, this.playerPos);
+    this.anomalies.resetLevelDwell();
+    this.playerPos.copy(dest);
+    this.footY = 0;
+    this.playerPos.y = EYE_HEIGHT;
+    this.velocity.set(0, 0, 0);
+    this.anomalies.glitchPulse = 0.48;
+    this.audio.playSpatialStinger(dest, 'portal');
+    this.anomalies.voice.speakWhisper(
+      `Welcome to ${spec.name}. I built every doorway here to counter your ${spec.preferredTurnCounter} turns.`,
+      this.elapsed,
+      { harsh: true, forceInterrupt: true },
+    );
+    this.showInspectMessage(
+      `Neural AI synthesized ${spec.name} (${spec.ceilingHeight.toFixed(1)}m · countering ${spec.preferredTurnCounter} turns).`,
+      6.0,
+      true,
+    );
+    this.pickNextAutoWaypoint();
     this.emitHud();
   }
 
@@ -382,7 +593,7 @@ export class LiminalEngine {
       code === 'ArrowLeft' ||
       code === 'ArrowRight'
     ) {
-      this.audio.unlock();
+      this.unlockAudio();
       if (this.settings.autoWalk) {
         this.settings.autoWalk = false;
         this.onAutoWalkChange(false);
@@ -396,7 +607,7 @@ export class LiminalEngine {
 
   private readonly handleMouseDown = (e: MouseEvent): void => {
     if (e.button !== 0) return;
-    this.audio.unlock();
+    this.unlockAudio();
     this.isDragging = true;
     this.lastDragX = e.clientX;
     this.lastDragY = e.clientY;
@@ -544,6 +755,7 @@ export class LiminalEngine {
 
     const moveSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     this.lastMoveSpeed = moveSpeed;
+    this.lastSprinting = sprinting && moveSpeed > 3.8;
 
     this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 14, dt);
     this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 14, dt);
@@ -595,6 +807,8 @@ export class LiminalEngine {
 
     const activeMessage =
       this.inspectMessage && this.elapsed < this.inspectMessageUntil ? this.inspectMessage : null;
+    const erosionPct = Math.round(this.anomalies.brain.getSigmoidErosion(biomeType) * 100);
+    const nnSnap = this.anomalies.neuralNet.getSnapshot();
 
     this.onHudUpdate({
       biomeLabel: this.world.getBiomeDisplayName(biomeType),
@@ -607,9 +821,14 @@ export class LiminalEngine {
       layoutShifts: this.world.layoutShiftCount,
       dreadLevel: Math.round(this.anomalies.dread01 * 100),
       adaptedBiomeLabel: adaptedLabel,
+      predatorErosionPct: erosionPct,
+      neuralAccuracyPct: nnSnap.onlineAccuracyPct,
+      neuralPredictedMove: nnSnap.predictedMoveLabel,
+      neuralSteps: nnSnap.trainingSteps,
       activeAnomalyLabel: this.anomalies.active?.label ?? null,
       interactionPrompt: this.currentInteractable?.prompt ?? null,
       inspectMessage: activeMessage,
+      inspectIsTrauma: Boolean(activeMessage && this.inspectIsTrauma),
       tapeSeconds: Math.floor(this.elapsed),
       pointerLocked: this.pointerLocked,
       webglFailed: this.contextLost,
@@ -692,9 +911,15 @@ export class LiminalEngine {
             this.velocity.set(0, 0, 0);
             this.anomalies.glitchPulse = 0.42;
             this.audio.playSpatialStinger(dest, 'portal');
+            const doorVoice = 'That door behind you is already gone. You walked straight into another trap.';
+            this.anomalies.voice.speakWhisper(doorVoice, this.elapsed, {
+              harsh: true,
+              forceInterrupt: true,
+            });
             this.showInspectMessage(
               `Stepped through the shifting door into ${this.world.getBiomeDisplayName(actualBiome)}. The door behind you now leads somewhere else.`,
               5.8,
+              true,
             );
             this.pickNextAutoWaypoint();
             this.activeDoorTransition = null;
@@ -713,9 +938,15 @@ export class LiminalEngine {
             this.velocity.set(0, 0, 0);
             this.anomalies.glitchPulse = 0.35;
             this.audio.playSpatialStinger(tunnelWarp.dest, 'portal');
+            this.anomalies.voice.speakWhisper(
+              'You kept walking through the dark. You should have turned back.',
+              this.elapsed,
+              { harsh: true, forceInterrupt: true },
+            );
             this.showInspectMessage(
               `Emerged from the dark transition corridor into ${this.world.getBiomeDisplayName(tunnelWarp.actualBiome)}.`,
               5.5,
+              true,
             );
             this.pickNextAutoWaypoint();
             this.emitHud();
@@ -728,26 +959,34 @@ export class LiminalEngine {
         if (visitInfo.justRevisited) {
           this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.55);
           this.audio.playSpatialStinger(this.playerPos, 'creak');
-          this.showInspectMessage(
-            'You already walked through here. The signs have changed to "NO EXIT."',
-            5.0,
-          );
+          const loopLine = 'You already walked through this room. There is no exit.';
+          this.anomalies.voice.speakWhisper(loopLine, this.elapsed, {
+            harsh: true,
+            forceInterrupt: true,
+          });
+          this.showInspectMessage(loopLine, 5.2, true);
           this.emitHud();
         }
 
-        // Feed player behavior to Adaptive Horror AI (learns comfort biomes & turns them hostile!)
+        // Feed full player telemetry (Pw, Lw, path heatmap, camera paranoia checks) to Predator Brain!
         const activeBiome = visitInfo.cell?.biome ?? currentBiome;
         this.anomalies.observePlayer(
           dt,
           activeBiome,
+          this.playerPos,
+          visitInfo.cell?.cx ?? Math.round(this.playerPos.x / CELL_SIZE),
+          visitInfo.cell?.cz ?? Math.round(this.playerPos.z / CELL_SIZE),
           this.lastMoveSpeed,
+          this.lastSprinting,
+          this.settings.flashlightOn,
+          this.yaw,
           visitInfo.justRevisited,
           this.world,
         );
 
         this.camera.getWorldDirection(_forward);
 
-        // Animate Backrooms shrinking/distortion, shifting rooms, and tracking mannequins
+        // Animate Backrooms shrinking/distortion, shifting rooms, and tracking mannequins/bunnies
         this.world.animateWorld(dt, this.elapsed, this.playerPos, _forward);
 
         // Find nearest interactable prop or World-Threshold Portal Door in front of player
@@ -780,6 +1019,8 @@ export class LiminalEngine {
         );
 
         const isHostileZone = this.anomalies.adaptedHostileBiome === activeBiome;
+        const activeErosion01 = this.anomalies.brain.getSigmoidErosion(activeBiome);
+        const traumaScript = this.anomalies.brain.getTraumaScript(activeBiome);
         const allLights = this.world.getAllLights();
         const { nearestFlickeringPos, nearestLightPos } = this.lighting.update(
           dt,
@@ -792,6 +1033,9 @@ export class LiminalEngine {
           this.anomalies.active,
           isHostileZone,
           this.anomalies.blackoutActive,
+          activeErosion01,
+          traumaScript.erosionTintHex,
+          this.world.activeNeuralSpec,
         );
 
         this.audio.update(

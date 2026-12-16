@@ -6,14 +6,19 @@ import {
   InteractableItem,
   LightAnchor,
   RampZone,
+  SynthesizedLevelBlueprint,
   UpperFloorZone,
+  VisualizerCellSnapshot,
   WallCollider,
 } from './types';
 import { createSessionEntropy, hashCellUnique, SeededRandom } from './prng';
-import { MaterialLibrary } from './textures';
+import { MaterialLibrary, SynthesizedMaterialPack } from './textures';
 import {
   buildArcadeStarAlcove,
+  buildArchitecturalArchwayWall,
   buildCautionCone,
+  buildCeilingArchitecture,
+  buildComfortVoiceProp,
   buildCreepyMannequin,
   buildCrtTelevision,
   buildDirectoryKiosk,
@@ -34,6 +39,8 @@ import {
   buildMallBench,
   buildMallFountain,
   buildMallPlanter,
+  buildNeuralSurrealProp,
+  buildPlayroomPlushBunny,
   buildPlayroomSetpiece,
   buildPoolCathedralArch,
   buildPoolLadder,
@@ -43,10 +50,14 @@ import {
   buildShutteredStorefront,
   buildSnowyMallDrift,
   buildSupermarketProps,
+  buildSupermarketShelvingAisle,
   buildThresholdPortalDoor,
+  buildTraumaBleedProp,
   buildVendingMachine,
   buildWalkableEscalator,
+  buildWalkthroughDoorwayWall,
   createPropGeometryCache,
+  DoorwayStyle,
   PropGeometryCache,
 } from './props';
 
@@ -86,6 +97,7 @@ export const ALL_BIOMES: BiomeType[] = [
   'mall',
   'emerald',
   'house',
+  'neural',
 ];
 
 type HouseRoomType = 'hallway' | 'bedroom' | 'kitchen' | 'dining' | 'living' | 'stairs';
@@ -208,12 +220,30 @@ export class InfiniteLiminalWorld {
   public layoutShiftCount = 0;
   public biomePreference: BiomePreference = 'seamless';
   public hostileBiome: BiomeType | null = null;
+  public avoidedBiome: BiomeType | null = null;
+  public traumaBleedBiome: BiomeType | null = null;
+  public readonly biomeErosion: Partial<Record<BiomeType, number>> = {};
   public globalDread = 0;
   public crushIntensity = 0;
+
+  // On-the-Go Neural AI Synthesized Level State + Runtime PBR Materials
+  public activeNeuralSpec: SynthesizedLevelBlueprint | null = null;
+  private neuralMats: SynthesizedMaterialPack | null = null;
+  public onRequestNeuralBlueprint?: () => SynthesizedLevelBlueprint;
+  public preferNeuralTransitions = false;
 
   private lastCenterX = Number.NaN;
   private lastCenterZ = Number.NaN;
   private lastVisitedKey = '';
+  private worldClockSec = 0;
+  public readonly recentCellMutations = new Map<string, { timeSec: number; reason: string }>();
+
+  public markCellMutated(cx: number, cz: number, reason: string): void {
+    this.recentCellMutations.set(this.cellKey(cx, cz), {
+      timeSec: this.worldClockSec,
+      reason,
+    });
+  }
 
   constructor(mats: MaterialLibrary, isSoftwareGl: boolean) {
     this.mats = mats;
@@ -278,6 +308,8 @@ export class InfiniteLiminalWorld {
         return 'Level ! · Emerald Corridor';
       case 'house':
         return 'Level 974 · Endless House';
+      case 'neural':
+        return this.activeNeuralSpec?.name ?? 'Sector Ω · Neural Synthesis';
       default:
         return 'Level 0 · The Backrooms';
     }
@@ -303,9 +335,255 @@ export class InfiniteLiminalWorld {
         return 'Emerald Hall';
       case 'house':
         return 'House';
+      case 'neural':
+        return this.activeNeuralSpec?.shortName ?? 'AI Sector';
       default:
         return 'Backrooms';
     }
+  }
+
+  private ensureNeuralBlueprint(overrideSpec?: SynthesizedLevelBlueprint): SynthesizedLevelBlueprint {
+    const nextSpec: SynthesizedLevelBlueprint =
+      overrideSpec ??
+      this.onRequestNeuralBlueprint?.() ?? {
+        id: `nn_fallback_${Date.now()}`,
+        seed: (Date.now() & 0xfffffff) ^ 0x4a2f19,
+        generationIndex: 1,
+        name: 'SECTOR Ω-42 · Folded Labyrinth',
+        shortName: 'SECTOR Ω-42',
+        topology: 'hyper_maze',
+        ceilingHeight: 4.4,
+        openness: 0.62,
+        wallPattern: 'checker_optical',
+        floorPattern: 'wet_slate',
+        wallHsl: [0.64, 0.22, 0.3],
+        floorHsl: [0.58, 0.18, 0.16],
+        accentHsl: [0.14, 0.68, 0.52],
+        lightColorHex: 0xc8daf6,
+        fogColorHex: 0x0a0c14,
+        fogDensity: 0.032,
+        flickerChaos: 0.45,
+        disorientationFactor: 0.72,
+        hasWater: false,
+        propTheme: 'floating_doors',
+        counterTargetBiome: 'house',
+        preferredTurnCounter: 'left',
+      };
+
+    this.neuralMats?.dispose();
+    this.activeNeuralSpec = nextSpec;
+    this.neuralMats = this.mats.synthesizeLevelMaterials(nextSpec);
+    return nextSpec;
+  }
+
+  /**
+   * Immediately synthesizes & activates a BRAND-NEW unique neural level on the go!
+   * Disposes all prior geometry & previous runtime PBR textures with zero leaks.
+   */
+  public activateNeuralLevel(
+    spec: SynthesizedLevelBlueprint,
+    playerPos: THREE.Vector3,
+  ): { dest: THREE.Vector3; spec: SynthesizedLevelBlueprint } {
+    const applied = this.ensureNeuralBlueprint(spec);
+    this.lastWarpedFromBiome = this.activeLevelBiome;
+    this.activeLevelBiome = 'neural';
+    this.portalJumpSerial++;
+
+    for (const [key, cell] of this.cells.entries()) {
+      this.disposeCell(cell);
+      this.cells.delete(key);
+    }
+    this.edgeOpen.clear();
+
+    const jumpX = Math.round(playerPos.x / CELL_SIZE) + 22 + (this.portalJumpSerial % 3) * 2;
+    const jumpZ = Math.round(playerPos.z / CELL_SIZE) - 22 - (this.portalJumpSerial % 4) * 2;
+    this.originCellX = jumpX;
+    this.originCellZ = jumpZ;
+
+    // Wide open sightlines ahead so the newly synthesized architecture & distant Predator shine
+    this.edgeOpen.set(this.southEdgeKey(jumpX, jumpZ - 1), true);
+    this.edgeOpen.set(this.southEdgeKey(jumpX, jumpZ - 2), true);
+    this.edgeOpen.set(this.southEdgeKey(jumpX, jumpZ - 3), true);
+    this.edgeOpen.set(this.eastEdgeKey(jumpX, jumpZ), true);
+    this.edgeOpen.set(this.eastEdgeKey(jumpX - 1, jumpZ), true);
+
+    this.edgeOpen.set(this.southEdgeKey(jumpX, jumpZ), false);
+    this.forcedReturnDoorCellKey = this.cellKey(jumpX, jumpZ);
+
+    this.setupTransitionTunnelForRegion(jumpX, jumpZ, 'neural');
+
+    const dest = new THREE.Vector3(jumpX * CELL_SIZE, 1.66, jumpZ * CELL_SIZE + 1.2);
+    this.lastCenterX = Number.NaN;
+    this.lastCenterZ = Number.NaN;
+    this.updateAround(dest, true);
+    return { dest, spec: applied };
+  }
+
+  /**
+   * Neural AI Spatial Sabotage: silently twists or seals the exact corridor cell that the
+   * from-scratch Recurrent Neural Net predicted the player is about to turn into!
+   * Never alters the cell the player currently occupies so collision stays 100% safe.
+   */
+  public sealOrTwistPredictedCell(
+    predCx: number,
+    predCz: number,
+    playerPos: THREE.Vector3,
+    cameraForward: THREE.Vector3,
+  ): boolean {
+    const pcx = Math.round(playerPos.x / CELL_SIZE);
+    const pcz = Math.round(playerPos.z / CELL_SIZE);
+    if (predCx === pcx && predCz === pcz) return false;
+    const key = this.cellKey(predCx, predCz);
+    const targetCell = this.cells.get(key);
+    if (!targetCell || targetCell.isTransitionTunnel) return false;
+
+    const dx = predCx * CELL_SIZE - playerPos.x;
+    const dz = predCz * CELL_SIZE - playerPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 6.5 || dist > 28) return false;
+
+    // Only mutate edges connected to the predicted cell that do not enclose the player's own cell
+    const affected = new Set<string>([key]);
+    const dirs: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const dotForward = (dx * cameraForward.x + dz * cameraForward.z) / Math.max(0.01, dist);
+    let toggled = false;
+
+    for (const [ox, oz] of dirs) {
+      const nx = predCx + ox;
+      const nz = predCz + oz;
+      if (nx === pcx && nz === pcz) continue;
+      if (this.transitionTunnelCells.has(this.cellKey(nx, nz))) continue;
+      const isHoriz = ox !== 0;
+      const eKey = isHoriz
+        ? this.eastEdgeKey(Math.min(predCx, nx), predCz)
+        : this.southEdgeKey(predCx, Math.min(predCz, nz));
+      const curOpen = this.edgeOpen.get(eKey) ?? true;
+      // Flip one edge to break the player's expected path!
+      this.edgeOpen.set(eKey, !curOpen);
+      const nKey = this.cellKey(nx, nz);
+      if (this.cells.has(nKey)) affected.add(nKey);
+      toggled = true;
+      break;
+    }
+
+    if (!toggled) return false;
+
+    for (const k of affected) {
+      const oldCell = this.cells.get(k);
+      if (!oldCell || oldCell.isTransitionTunnel) continue;
+      this.cellEpochs.set(k, (this.cellEpochs.get(k) ?? 0) + 1);
+      this.disposeCell(oldCell);
+      const fresh = this.buildCell(oldCell.cx, oldCell.cz, dotForward > 0.25, true);
+      this.cells.set(k, fresh);
+      this.root.add(fresh.group);
+      this.markCellMutated(oldCell.cx, oldCell.cz, 'RNN Predicted Path Sabotage');
+    }
+
+    this.layoutShiftCount++;
+    this.rebuildPoolReflectorGeometry();
+    return true;
+  }
+
+  /**
+   * Actively rewrites a single cell (and optionally flips one safe cardinal wall edge)
+   * with visible architectural rise animation & mutation tracking for the AI Mind Visualizer!
+   * Never traps the player inside their current cell.
+   */
+  public forceRewriteCell(
+    cx: number,
+    cz: number,
+    playerPos: THREE.Vector3,
+    reason: string,
+    toggleWall = true,
+  ): boolean {
+    const key = this.cellKey(cx, cz);
+    const existing = this.cells.get(key);
+    if (!existing || existing.isTransitionTunnel) return false;
+
+    const pcx = Math.round(playerPos.x / CELL_SIZE);
+    const pcz = Math.round(playerPos.z / CELL_SIZE);
+    const affected = new Set<string>([key]);
+
+    if (
+      toggleWall &&
+      (cx !== pcx || cz !== pcz) &&
+      existing.biome !== 'supermarket' &&
+      existing.biome !== 'library' &&
+      existing.biome !== 'playrooms'
+    ) {
+      const dirs: Array<[number, number]> = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      const startIdx = Math.abs(cx * 7 + cz * 13 + this.layoutShiftCount) % dirs.length;
+      for (let i = 0; i < dirs.length; i++) {
+        const [ox, oz] = dirs[(startIdx + i) % dirs.length];
+        const nx = cx + ox;
+        const nz = cz + oz;
+        if (nx === pcx && nz === pcz) continue;
+        if (this.transitionTunnelCells.has(this.cellKey(nx, nz))) continue;
+        const isHoriz = ox !== 0;
+        const eKey = isHoriz
+          ? this.eastEdgeKey(Math.min(cx, nx), cz)
+          : this.southEdgeKey(cx, Math.min(cz, nz));
+        const curOpen = this.edgeOpen.get(eKey) ?? true;
+        this.edgeOpen.set(eKey, !curOpen);
+        const nKey = this.cellKey(nx, nz);
+        if (this.cells.has(nKey) && (nx !== pcx || nz !== pcz)) {
+          affected.add(nKey);
+        }
+        break;
+      }
+    }
+
+    for (const k of affected) {
+      const oldCell = this.cells.get(k);
+      if (!oldCell || oldCell.isTransitionTunnel) continue;
+      this.cellEpochs.set(k, (this.cellEpochs.get(k) ?? 0) + 1);
+      this.disposeCell(oldCell);
+      const fresh = this.buildCell(oldCell.cx, oldCell.cz, true, true);
+      this.cells.set(k, fresh);
+      this.root.add(fresh.group);
+      this.markCellMutated(oldCell.cx, oldCell.cz, reason);
+    }
+
+    this.layoutShiftCount++;
+    this.rebuildPoolReflectorGeometry();
+    return true;
+  }
+
+  public getVisualizerCells(centerCx: number, centerCz: number): VisualizerCellSnapshot[] {
+    const out: VisualizerCellSnapshot[] = [];
+    for (let dx = -ACTIVE_RADIUS; dx <= ACTIVE_RADIUS; dx++) {
+      for (let dz = -ACTIVE_RADIUS; dz <= ACTIVE_RADIUS; dz++) {
+        const cx = centerCx + dx;
+        const cz = centerCz + dz;
+        const key = this.cellKey(cx, cz);
+        const cell = this.cells.get(key);
+        if (!cell) continue;
+
+        const mut = this.recentCellMutations.get(key);
+        const ageSec = mut ? Math.max(0, this.worldClockSec - mut.timeSec) : undefined;
+        const activeMut = ageSec !== undefined && ageSec < 18.0;
+
+        out.push({
+          cx,
+          cz,
+          biome: cell.biome,
+          openN: this.isEdgeOpen(cx, cz, cx, cz - 1),
+          openS: this.isEdgeOpen(cx, cz, cx, cz + 1),
+          openE: this.isEdgeOpen(cx, cz, cx + 1, cz),
+          openW: this.isEdgeOpen(cx, cz, cx - 1, cz),
+          corrupted: cell.corrupted,
+          visits: this.visitCounts.get(key) ?? 0,
+          mutatedAgoSec: activeMut ? ageSec : undefined,
+          mutationReason: activeMut ? mut?.reason : undefined,
+        });
+      }
+    }
+    return out;
   }
 
   /**
@@ -320,7 +598,9 @@ export class InfiniteLiminalWorld {
 
     const candidates = ALL_BIOMES.filter((b) => b !== curBiome && b !== this.lastWarpedFromBiome);
     const nextBiome =
-      candidates[(this.portalJumpSerial + Math.abs(originX + originZ)) % candidates.length] ?? 'poolrooms';
+      this.preferNeuralTransitions && curBiome !== 'neural' && (this.portalJumpSerial % 2 === 0)
+        ? 'neural'
+        : candidates[(this.portalJumpSerial + Math.abs(originX + originZ)) % candidates.length] ?? 'poolrooms';
     const style: 'emerald' | 'glassblock' =
       (this.portalJumpSerial + originX) % 2 === 0 ? 'glassblock' : 'emerald';
 
@@ -438,6 +718,8 @@ export class InfiniteLiminalWorld {
         return MALL_HEIGHT;
       case 'poolrooms':
         return this.isPoolCathedralCell(cx, cz) ? POOL_HEIGHT : POOL_CORRIDOR_HEIGHT;
+      case 'neural':
+        return this.activeNeuralSpec?.ceilingHeight ?? 4.2;
     }
   }
 
@@ -486,6 +768,11 @@ export class InfiniteLiminalWorld {
     this.lastWarpedFromBiome = prevBiome;
     this.activeLevelBiome = actualBiome;
     this.portalJumpSerial++;
+
+    if (actualBiome === 'neural') {
+      // Every entry into a neural sector synthesizes a brand-new, never-seen architecture & textures!
+      this.ensureNeuralBlueprint();
+    }
 
     // Clear previous world cleanly so the new level is 100% pure, spacious, and seamless!
     for (const [key, cell] of this.cells.entries()) {
@@ -548,7 +835,7 @@ export class InfiniteLiminalWorld {
     };
   }
 
-  public corruptCellInPlace(cx: number, cz: number): void {
+  public corruptCellInPlace(cx: number, cz: number, reason = 'Loop Corruption'): void {
     const key = this.cellKey(cx, cz);
     const existing = this.cells.get(key);
     if (!existing || existing.isTransitionTunnel) return;
@@ -558,6 +845,7 @@ export class InfiniteLiminalWorld {
     const fresh = this.buildCell(cx, cz, false, true);
     this.cells.set(key, fresh);
     this.root.add(fresh.group);
+    this.markCellMutated(cx, cz, reason);
     this.rebuildPoolReflectorGeometry();
   }
 
@@ -576,6 +864,46 @@ export class InfiniteLiminalWorld {
       }
     }
     return count;
+  }
+
+  /**
+   * Called by the Predator's 2-minute comfort-room infiltration cycle (and revisit erosion):
+   * Updates the smooth Sigmoid erosion value for `targetBiome` and quietly mutates 2 nearby
+   * non-occupied cells in place so the player's comfort zone gradually absorbs their avoided fear!
+   */
+  public applyPredatorInfiltration(
+    targetBiome: BiomeType,
+    erosion01: number,
+    bleedBiome: BiomeType,
+    avoidedBiome: BiomeType | null,
+    playerPos: THREE.Vector3,
+    cameraForward: THREE.Vector3,
+  ): void {
+    this.biomeErosion[targetBiome] = erosion01;
+    this.hostileBiome = targetBiome;
+    this.traumaBleedBiome = bleedBiome;
+    this.avoidedBiome = avoidedBiome;
+
+    if (this.activeLevelBiome !== targetBiome) return;
+
+    const pcx = Math.round(playerPos.x / CELL_SIZE);
+    const pcz = Math.round(playerPos.z / CELL_SIZE);
+    let mutated = 0;
+    for (const cell of this.cells.values()) {
+      if (cell.isTransitionTunnel || cell.biome !== targetBiome) continue;
+      if (cell.cx === pcx && cell.cz === pcz) continue;
+      const dx = cell.cx * CELL_SIZE - playerPos.x;
+      const dz = cell.cz * CELL_SIZE - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 7 || dist > 26) continue;
+      const dot = (dx * cameraForward.x + dz * cameraForward.z) / Math.max(0.01, dist);
+      // Prefer mutating cells outside the player's direct forward view so changes feel uncanny!
+      if (dot < 0.35) {
+        this.corruptCellInPlace(cell.cx, cell.cz, 'Predator Comfort-Zone Erosion');
+        mutated++;
+        if (mutated >= 2) break;
+      }
+    }
   }
 
   private isEdgeOpen(
@@ -681,7 +1009,37 @@ export class InfiniteLiminalWorld {
       return open;
     }
 
-    // 6. Backrooms & House: authentic interconnected office halls & cozy domestic rooms
+    // 6. Neural AI-Synthesized Topologies — dynamically shaped to counter & disorient the player!
+    if (biome === 'neural') {
+      const spec = this.activeNeuralSpec;
+      const topo = spec?.topology ?? 'hyper_maze';
+      let open = true;
+      if (topo === 'impossible_atrium' || topo === 'megalith_hall') {
+        open = rng.chance(spec?.openness ?? 0.86);
+      } else if (topo === 'mirror_corridor') {
+        open = !isHorizontal ? rng.chance(0.92) : rng.chance(0.28);
+      } else if (topo === 'flooded_archive') {
+        open = rng.chance(0.76);
+      } else if (topo === 'tilted_domestic') {
+        const onAxis = isHorizontal ? cz1 % 2 === 0 : cx1 % 2 === 0;
+        open = rng.chance(onAxis ? 0.72 : 0.36);
+      } else {
+        // hyper_maze: subtly starves the player's habitual turn direction to induce disorientation!
+        const counterBias =
+          spec?.preferredTurnCounter === 'left'
+            ? isHorizontal && cx1 < this.originCellX
+              ? -0.18
+              : 0.08
+            : isHorizontal && cx1 > this.originCellX
+              ? -0.18
+              : 0.08;
+        open = rng.chance(THREE.MathUtils.clamp((spec?.openness ?? 0.58) + counterBias, 0.25, 0.9));
+      }
+      this.edgeOpen.set(key, open);
+      return open;
+    }
+
+    // 7. Backrooms & House: authentic interconnected office halls & cozy domestic rooms
     const onBackbone = isHorizontal ? cz1 % 2 === 0 : cx1 % 2 === 0;
     const openProb = biome === 'house' ? (onBackbone ? 0.78 : 0.44) : onBackbone ? 0.86 : 0.56;
     const open = rng.chance(openProb);
@@ -694,7 +1052,11 @@ export class InfiniteLiminalWorld {
 
     const poolCells: CellRecord[] = [];
     for (const cell of this.cells.values()) {
-      if (cell.biome === 'poolrooms' && !cell.isTransitionTunnel && this.isPoolCathedralCell(cell.cx, cell.cz)) {
+      if (
+        !cell.isTransitionTunnel &&
+        ((cell.biome === 'poolrooms' && this.isPoolCathedralCell(cell.cx, cell.cz)) ||
+          (cell.biome === 'neural' && this.activeNeuralSpec?.hasWater))
+      ) {
         poolCells.push(cell);
       }
     }
@@ -797,10 +1159,11 @@ export class InfiniteLiminalWorld {
 
   public animateWorld(
     dt: number,
-    _elapsed: number,
+    elapsed: number,
     playerPos: THREE.Vector3,
     cameraForward: THREE.Vector3,
   ): void {
+    this.worldClockSec = elapsed;
     const toMannequin = new THREE.Vector3();
 
     if (this.mats.poolWaterRippleOverlay.normalMap) {
@@ -851,10 +1214,13 @@ export class InfiniteLiminalWorld {
   }
 
   public setBiomePreference(pref: BiomePreference, playerPos: THREE.Vector3): void {
-    if (this.biomePreference === pref) return;
+    if (this.biomePreference === pref && pref !== 'neural') return;
     this.biomePreference = pref;
     if (pref !== 'seamless') {
       this.activeLevelBiome = pref;
+    }
+    if (pref === 'neural') {
+      this.ensureNeuralBlueprint();
     }
     this.edgeOpen.clear();
 
@@ -945,6 +1311,7 @@ export class InfiniteLiminalWorld {
       const fresh = this.buildCell(cx, cz, visibleMode, corrupted || this.globalDread > 0.55);
       this.cells.set(key, fresh);
       this.root.add(fresh.group);
+      this.markCellMutated(cx, cz, visibleMode ? 'Spatial Collapse Rewrite' : 'Non-Euclidean Shift');
       rebuilt++;
     }
 
@@ -1146,6 +1513,12 @@ export class InfiniteLiminalWorld {
     const isMall = biome === 'mall';
     const isEmerald = biome === 'emerald';
     const isHouse = biome === 'house';
+    const isNeural = biome === 'neural';
+    if (isNeural && (!this.activeNeuralSpec || !this.neuralMats)) {
+      this.ensureNeuralBlueprint();
+    }
+    const nSpec = isNeural ? this.activeNeuralSpec : null;
+    const nMats = isNeural ? this.neuralMats : null;
 
     const houseRoomType: HouseRoomType = isHouse ? this.getHouseRoomType(cx, cz) : 'hallway';
     const schoolRoomType: SchoolRoomType = isSchool ? this.getSchoolRoomType(cx, cz) : 'corridor';
@@ -1205,6 +1578,7 @@ export class InfiniteLiminalWorld {
       doorPivot?: THREE.Group,
       portalLookPos?: THREE.Vector3,
       doorKey?: string,
+      propBiome?: BiomeType,
     ) => {
       interactables.push({
         id: `${key}:${interactables.length}`,
@@ -1216,47 +1590,50 @@ export class InfiniteLiminalWorld {
         doorPivot,
         portalLookPos,
         doorKey,
+        propBiome,
       });
     };
 
     // =========================================================================
     // 1. REFERENCE-FAITHFUL FLOOR PER LEVEL
     // =========================================================================
-    const floorMat = isMall
-      ? this.mats.mallTerrazzo
-      : isPool
-        ? isPoolCathedral
-          ? this.mats.poolTileAqua
-          : this.mats.poolMosaicGreen
-        : isSchool
-          ? schoolRoomType === 'corridor'
-            ? this.mats.schoolTerrazzoRose
-            : this.mats.schoolLinoleum
-          : isArcade
-            ? isArcadeLobby
-              ? this.mats.arcadeStarCarpet
-              : this.mats.arcadeSwirlCarpet
-            : isLibrary
-              ? this.mats.libraryCarpet
-              : isPlayrooms
-                ? this.mats.playroomTurf
-                : isSupermarket
-                  ? Math.abs(cx - this.originCellX) >= 3
-                    ? this.mats.supermarketBlueCarpet
-                    : this.mats.supermarketTileFloor
-                  : isEmerald
-                    ? isGlassBlockCell
-                      ? this.mats.backroomsGrayCarpet
-                      : this.mats.emeraldGlossFloor
-                    : isHouse
-                      ? houseRoomType === 'kitchen'
-                        ? this.mats.houseKitchenFloor
-                        : this.mats.houseWoodFloor
-                      : isBackroomsRedWing
-                        ? this.mats.backroomsRedCarpet
-                        : rng.chance(0.5)
-                          ? this.mats.backroomsGrayCarpet
-                          : this.mats.hallwayCarpet;
+    const floorMat = isNeural && nMats
+      ? nMats.floor
+      : isMall
+        ? this.mats.mallTerrazzo
+        : isPool
+          ? isPoolCathedral
+            ? this.mats.poolTileAqua
+            : this.mats.poolMosaicGreen
+          : isSchool
+            ? schoolRoomType === 'corridor'
+              ? this.mats.schoolTerrazzoRose
+              : this.mats.schoolLinoleum
+            : isArcade
+              ? isArcadeLobby
+                ? this.mats.arcadeStarCarpet
+                : this.mats.arcadeSwirlCarpet
+              : isLibrary
+                ? this.mats.libraryCarpet
+                : isPlayrooms
+                  ? this.mats.playroomTurf
+                  : isSupermarket
+                    ? Math.abs(cx - this.originCellX) >= 3
+                      ? this.mats.supermarketBlueCarpet
+                      : this.mats.supermarketTileFloor
+                    : isEmerald
+                      ? isGlassBlockCell
+                        ? this.mats.backroomsGrayCarpet
+                        : this.mats.emeraldGlossFloor
+                      : isHouse
+                        ? houseRoomType === 'kitchen'
+                          ? this.mats.houseKitchenFloor
+                          : this.mats.houseWoodFloor
+                        : isBackroomsRedWing
+                          ? this.mats.backroomsRedCarpet
+                          : rng.chance(0.5)
+                            ? this.mats.backroomsGrayCarpet
+                            : this.mats.hallwayCarpet;
 
     const floor = new THREE.Mesh(this.geo.plane, floorMat);
     floor.rotation.x = -Math.PI * 0.5;
@@ -1264,7 +1641,7 @@ export class InfiniteLiminalWorld {
     floor.receiveShadow = true;
     group.add(floor);
 
-    if (isPool && isPoolCathedral) {
+    if ((isPool && isPoolCathedral) || (isNeural && nSpec?.hasWater)) {
       const rippleMat =
         this.isSoftwareGl || isHostile || corrupted
           ? isHostile || corrupted
@@ -1336,13 +1713,15 @@ export class InfiniteLiminalWorld {
         group.add(ceil);
       }
     } else {
-      const ceilMat = isArcade && !isArcadeLobby
-        ? this.mats.arcadeCheckerCeiling
-        : isEmerald
-          ? this.mats.emeraldDarkWall
-          : isHouse
-            ? this.mats.houseCeiling
-            : this.mats.acousticCeiling;
+      const ceilMat = isNeural && nMats
+        ? nMats.ceiling
+        : isArcade && !isArcadeLobby
+          ? this.mats.arcadeCheckerCeiling
+          : isEmerald
+            ? this.mats.emeraldDarkWall
+            : isHouse
+              ? this.mats.houseCeiling
+              : this.mats.acousticCeiling;
       const ceil = new THREE.Mesh(this.geo.plane, ceilMat);
       ceil.rotation.x = Math.PI * 0.5;
       ceil.scale.set(CELL_SIZE, CELL_SIZE, 1);
@@ -1350,56 +1729,71 @@ export class InfiniteLiminalWorld {
       group.add(ceil);
     }
 
+    // Biome-specific 3D overhead ceiling architecture (trusses, HVAC ducts, coffered oak beams,
+    // cathedral ribs, dropped office bulkheads, tunnel ribs, timber rafters, neural monolith slabs)
+    if (!hasSkylight && !isTransitionTunnel) {
+      const ceilArch = buildCeilingArchitecture(
+        this.mats,
+        this.geo,
+        biome,
+        height,
+        CELL_SIZE,
+        nMats?.accent,
+      );
+      if (ceilArch) group.add(ceilArch);
+    }
+
     // =========================================================================
-    // 3. ORGANIC STRUCTURAL COLUMNS (NO STIFF PILASTERS ON EVERY 8m CELL!)
+    // 3. ORGANIC STRUCTURAL COLUMNS (ELIMINATES REPETITIVE 8m GRID PILASTERS!)
     // =========================================================================
-    const isVastOpenLevel = isSupermarket || isLibrary || isPlayrooms || (isArcade && isArcadeLobby);
+    const isVastOpenLevel =
+      isSupermarket ||
+      isLibrary ||
+      isPlayrooms ||
+      (isArcade && isArcadeLobby) ||
+      (isNeural && (nSpec?.topology === 'impossible_atrium' || nSpec?.topology === 'megalith_hall'));
     if (isVastOpenLevel) {
-      // Place ONE realistic slim structural bay pillar every 2nd cell (16m spacing) instead of choppy corner boxes!
+      // Place ONE realistic slim structural bay pillar every 2nd cell (16m spacing)
       if ((cx + cz) % 2 === 0 && !(cx === this.originCellX && cz === this.originCellZ)) {
-        const colMat = isLibrary
-          ? this.mats.libraryGreenPillar
-          : isArcade
-            ? this.mats.arcadeTerracotta
-            : isPlayrooms
-              ? this.mats.houseTrimWhite
-              : this.mats.brushedAluminum;
-        const colW = isSupermarket ? 0.24 : 0.44;
+        const colMat = isNeural && nMats
+          ? nMats.wall
+          : isLibrary
+            ? this.mats.libraryGreenPillar
+            : isArcade
+              ? this.mats.arcadeTerracotta
+              : isPlayrooms
+                ? this.mats.houseTrimWhite
+                : this.mats.brushedAluminum;
+        const colW = isSupermarket ? 0.24 : isNeural ? 0.65 : 0.44;
         const col = new THREE.Mesh(isSupermarket ? this.geo.cyl12 : this.geo.box, colMat);
         col.scale.set(colW, height, colW);
-        col.position.set(3.2, height * 0.5, -3.2);
+        col.position.set(3.35, height * 0.5, -3.35);
         col.castShadow = true;
         col.receiveShadow = true;
         group.add(col);
-        addColliderLocal(3.2, -3.2, colW + 0.14, colW + 0.14);
+        addColliderLocal(3.35, -3.35, colW + 0.14, colW + 0.14);
       }
-    } else if (!isEmerald) {
-      // Only add corner pilasters on room/corridor levels where walls meet cleanly
-      const houseWallStyle =
-        houseRoomType === 'bedroom' ? this.mats.houseBedroomWall : this.mats.houseWallpaper;
-      const pilasterMat = isMall
-        ? this.mats.mallColumn
-        : isPool
-          ? isPoolCathedral
-            ? this.mats.poolTileWhite
-            : this.mats.poolBrickCream
-          : isSchool
-            ? this.mats.schoolOrangeStripeWall
-            : isArcade
-              ? this.mats.arcadeTwoToneWall
-              : isHouse
-                ? houseWallStyle
-                : this.mats.hallwayPillar;
-
-      for (const sx of [-PILASTER_POS, PILASTER_POS]) {
-        for (const sz of [-PILASTER_POS, PILASTER_POS]) {
-          const pilaster = new THREE.Mesh(this.geo.box, pilasterMat);
-          pilaster.scale.set(PILASTER_SIZE, height - 0.01, PILASTER_SIZE);
-          pilaster.position.set(sx, (height - 0.01) * 0.5, sz);
-          pilaster.castShadow = true;
-          pilaster.receiveShadow = true;
-          group.add(pilaster);
-        }
+    } else if (isMall || (isPool && isPoolCathedral)) {
+      // Only grand atrium / cathedral biomes use large structural bay columns
+      const pilasterMat = isMall ? this.mats.mallColumn : this.mats.poolTileWhite;
+      const corners = isMall
+        ? [
+            [-PILASTER_POS, -PILASTER_POS],
+            [PILASTER_POS, -PILASTER_POS],
+            [-PILASTER_POS, PILASTER_POS],
+            [PILASTER_POS, PILASTER_POS],
+          ]
+        : [
+            [-PILASTER_POS, -PILASTER_POS],
+            [PILASTER_POS, PILASTER_POS],
+          ];
+      for (const [sx, sz] of corners) {
+        const pilaster = new THREE.Mesh(this.geo.box, pilasterMat);
+        pilaster.scale.set(PILASTER_SIZE * 1.15, height - 0.01, PILASTER_SIZE * 1.15);
+        pilaster.position.set(sx, (height - 0.01) * 0.5, sz);
+        pilaster.castShadow = true;
+        pilaster.receiveShadow = true;
+        group.add(pilaster);
       }
     }
 
@@ -1409,33 +1803,35 @@ export class InfiniteLiminalWorld {
     const houseWallStyle =
       houseRoomType === 'bedroom' ? this.mats.houseBedroomWall : this.mats.houseWallpaper;
 
-    const wallMat = isEmerald
-      ? this.mats.emeraldDarkWall
-      : isMall
-        ? this.mats.mallWallPlaster
-        : isPool
-          ? isPoolCathedral
-            ? this.mats.poolTileWhite
-            : this.mats.poolBrickCream
-          : isSchool
-            ? schoolRoomType === 'corridor'
-              ? this.mats.schoolOrangeStripeWall
-              : this.mats.schoolWall
-            : isArcade
-              ? isArcadeLobby
-                ? this.mats.arcadeTerracotta
-                : this.mats.arcadeTwoToneWall
-              : isLibrary
-                ? this.mats.hallwayWall
-                : isPlayrooms
-                  ? this.mats.playroomSkyMural
-                  : isSupermarket
-                    ? this.mats.supermarketWall
-                    : isHouse
-                      ? houseWallStyle
-                      : rng.chance(0.4) || corrupted
-                        ? this.mats.hallwayWallStained
-                        : this.mats.hallwayWall;
+    const wallMat = isNeural && nMats
+      ? nMats.wall
+      : isEmerald
+        ? this.mats.emeraldDarkWall
+        : isMall
+          ? this.mats.mallWallPlaster
+          : isPool
+            ? isPoolCathedral
+              ? this.mats.poolTileWhite
+              : this.mats.poolBrickCream
+            : isSchool
+              ? schoolRoomType === 'corridor'
+                ? this.mats.schoolOrangeStripeWall
+                : this.mats.schoolWall
+              : isArcade
+                ? isArcadeLobby
+                  ? this.mats.arcadeTerracotta
+                  : this.mats.arcadeTwoToneWall
+                : isLibrary
+                  ? this.mats.hallwayWall
+                  : isPlayrooms
+                    ? this.mats.playroomSkyMural
+                    : isSupermarket
+                      ? this.mats.supermarketWall
+                      : isHouse
+                        ? houseWallStyle
+                        : rng.chance(0.4) || corrupted
+                          ? this.mats.hallwayWallStained
+                          : this.mats.hallwayWall;
 
     const dirs = [
       { dx: 0, dz: -1, rotY: 0, isXSpan: true },
@@ -1469,12 +1865,34 @@ export class InfiniteLiminalWorld {
         const thisWallMat = useGlassBlock ? this.mats.glassBlockRainbow : wallMat;
 
         const wall = new THREE.Mesh(this.geo.box, thisWallMat);
-        if (d.isXSpan) wall.scale.set(WALL_SPAN, height - 0.01, WALL_THICKNESS);
-        else wall.scale.set(WALL_THICKNESS, height - 0.01, WALL_SPAN);
+        if (d.isXSpan) wall.scale.set(WALL_SPAN + 0.06, height - 0.01, WALL_THICKNESS);
+        else wall.scale.set(WALL_THICKNESS, height - 0.01, WALL_SPAN + 0.06);
         wall.position.set(wallPosX, (height - 0.01) * 0.5, wallPosZ);
         wall.castShadow = !useGlassBlock;
         wall.receiveShadow = true;
         group.add(wall);
+
+        // Crisp architectural baseboards & crown molding on closed walls (no flat naked boxes!)
+        if (!useGlassBlock && !isPool) {
+          const bbMat = isHouse
+            ? this.mats.houseTrimWhite
+            : isLibrary
+              ? this.mats.warmWood
+              : this.mats.baseboard;
+          const bb = new THREE.Mesh(this.geo.box, bbMat);
+          if (d.isXSpan) bb.scale.set(WALL_SPAN + 0.04, 0.14, 0.04);
+          else bb.scale.set(0.04, 0.14, WALL_SPAN + 0.04);
+          bb.position.set(innerFaceX - d.dx * 0.02, 0.07, innerFaceZ - d.dz * 0.02);
+          group.add(bb);
+
+          if (isHouse || isLibrary) {
+            const crown = new THREE.Mesh(this.geo.box, isHouse ? this.mats.houseTrimWhite : this.mats.warmWood);
+            if (d.isXSpan) crown.scale.set(WALL_SPAN + 0.04, 0.11, 0.055);
+            else crown.scale.set(0.055, 0.11, WALL_SPAN + 0.04);
+            crown.position.set(innerFaceX - d.dx * 0.025, height - 0.06, innerFaceZ - d.dz * 0.025);
+            group.add(crown);
+          }
+        }
 
         addColliderLocal(
           wallPosX,
@@ -1484,7 +1902,7 @@ export class InfiniteLiminalWorld {
         );
 
         // Emerald Corridor: mount glowing green floor-level baseboard beacon lights!
-        if (isEmerald && !isGlassBlockCell && d.dz !== 0) {
+        if (isEmerald && !isGlassBlockCell && d.dx !== 0) {
           const beacon = buildEmeraldBaseboardFixture(this.mats, this.geo);
           beacon.position.set(innerFaceX, 0, innerFaceZ);
           beacon.rotation.y = d.rotY;
@@ -1540,7 +1958,7 @@ export class InfiniteLiminalWorld {
             '[SPACE] Look Outside Window',
             corrupted
               ? 'A hunched gas-masked figure stands motionless beyond the glass in the dark yard.'
-              : 'Cold midnight air outside. Dark pine trees sway under a pale moon.',
+              : 'Cold midnight air outside. Something shifted just beyond the wet glass.',
           );
           continue;
         }
@@ -1549,9 +1967,18 @@ export class InfiniteLiminalWorld {
         if (allowBiomePortal) {
           placedPortal = true;
           const otherBiomes = ALL_BIOMES.filter((b) => b !== biome && b !== this.lastWarpedFromBiome);
-          const destBiome = rng.pick(otherBiomes.length > 0 ? otherBiomes : ALL_BIOMES.filter((b) => b !== biome));
+          const erosion01 = this.biomeErosion[biome] ?? 0;
+          // Predator Rule #6: When comfort zone erosion deepens, subtly steer a door toward their AVOIDED biome!
+          const forceAvoided =
+            this.avoidedBiome &&
+            this.avoidedBiome !== biome &&
+            erosion01 > 0.32 &&
+            rng.chance(0.45);
+          const destBiome = forceAvoided
+            ? this.avoidedBiome!
+            : rng.pick(otherBiomes.length > 0 ? otherBiomes : ALL_BIOMES.filter((b) => b !== biome));
 
-          const portal = buildThresholdPortalDoor(this.mats, this.geo, destBiome, corrupted, isHouse);
+          const portal = buildThresholdPortalDoor(this.mats, this.geo, destBiome, corrupted || erosion01 > 0.5, isHouse);
           portal.position.set(innerFaceX, 0, innerFaceZ);
           portal.rotation.y = d.rotY;
           trackDisposable(portal);
@@ -1578,7 +2005,7 @@ export class InfiniteLiminalWorld {
           continue;
         }
 
-        // Level-Specific Wall Architecture
+        // Level-Specific Wall Architecture + True Corridor Narrowing Furring Walls!
         if (isSchool && schoolRoomType === 'corridor') {
           const lockers = buildRetroSchoolOrangeLockers(this.mats, this.geo, corrupted);
           lockers.position.set(innerFaceX, 0, innerFaceZ);
@@ -1610,6 +2037,35 @@ export class InfiniteLiminalWorld {
           ladder.position.set(innerFaceX, 0, innerFaceZ);
           ladder.rotation.y = d.rotY;
           group.add(ladder);
+        } else if (isHouse && houseRoomType === 'hallway' && d.dx !== 0 && !(cx === this.originCellX && cz === this.originCellZ)) {
+          // True narrowed domestic residential hallway lining (brings 8m cell down to an authentic 4.2m home corridor!)
+          const furringDepth = 1.65;
+          const furX = innerFaceX - d.dx * (furringDepth * 0.5);
+          const fur = new THREE.Mesh(this.geo.box, wallMat);
+          fur.scale.set(furringDepth, height - 0.02, CELL_SIZE - 0.14);
+          fur.position.set(furX, (height - 0.02) * 0.5, 0);
+          fur.castShadow = true;
+          fur.receiveShadow = true;
+          group.add(fur);
+          const furBb = new THREE.Mesh(this.geo.box, this.mats.houseTrimWhite);
+          furBb.scale.set(0.05, 0.14, CELL_SIZE - 0.14);
+          furBb.position.set(innerFaceX - d.dx * (furringDepth + 0.02), 0.07, 0);
+          group.add(furBb);
+          const painting = buildHouseFramedPainting(this.mats, this.geo, corrupted);
+          painting.position.set(innerFaceX - d.dx * (furringDepth + 0.03), 1.56, 0);
+          painting.rotation.y = d.rotY;
+          group.add(painting);
+          addColliderLocal(furX, 0, furringDepth + 0.08, CELL_SIZE - 0.12);
+        } else if (isEmerald && !isGlassBlockCell && d.dx !== 0 && !(cx === this.originCellX && cz === this.originCellZ)) {
+          // Claustrophobic dark bunker corridor narrowing piers along Emerald tunnel walls
+          const ribDepth = 1.45;
+          const ribX = innerFaceX - d.dx * (ribDepth * 0.5);
+          const rib = new THREE.Mesh(this.geo.box, this.mats.emeraldDarkWall);
+          rib.scale.set(ribDepth, height - 0.02, CELL_SIZE - 0.14);
+          rib.position.set(ribX, (height - 0.02) * 0.5, 0);
+          rib.receiveShadow = true;
+          group.add(rib);
+          addColliderLocal(ribX, 0, ribDepth + 0.08, CELL_SIZE - 0.12);
         } else if (isHouse && rng.chance(0.55)) {
           const painting = buildHouseFramedPainting(this.mats, this.geo, corrupted);
           painting.position.set(innerFaceX, 1.56, innerFaceZ);
@@ -1622,31 +2078,207 @@ export class InfiniteLiminalWorld {
           group.add(door);
         }
       } else {
-        // Open archways & height headers
-        if (isPool && isPoolCathedral && d.dz === -1 && (cx + cz) % 2 === 0) {
-          const arch = buildPoolCathedralArch(this.mats, this.geo, POOL_HEIGHT, 'x');
-          arch.position.set(0, 0, -CELL_SIZE * 0.5 + 0.45);
-          group.add(arch);
-        } else if (isBackrooms && rng.chance(0.32)) {
-          const header = new THREE.Mesh(this.geo.box, wallMat);
-          if (d.isXSpan) header.scale.set(WALL_SPAN, 0.52, WALL_THICKNESS);
-          else header.scale.set(WALL_THICKNESS, 0.52, WALL_SPAN);
-          header.position.set(wallPosX, height - 0.26, wallPosZ);
-          group.add(header);
-        } else if (isHouse) {
-          const header = new THREE.Mesh(this.geo.box, wallMat);
-          if (d.isXSpan) header.scale.set(WALL_SPAN, 0.52, WALL_THICKNESS);
-          else header.scale.set(WALL_THICKNESS, 0.52, WALL_SPAN);
-          header.position.set(wallPosX, HOUSE_HEIGHT - 0.26, wallPosZ);
-          group.add(header);
+        // =====================================================================
+        // OPEN EDGES -> REAL CARVED WALK-THROUGH DOORWAYS, ARCHWAYS & PARTITIONS
+        // Canonicalized strictly to North (dz=-1) and West (dx=-1) edges so NO
+        // shared doorway or archway ever duplicates or z-fights!
+        // =====================================================================
+        const ncx = cx + d.dx;
+        const ncz = cz + d.dz;
+        const isCanonicalEdge = d.dz === -1 || d.dx === -1;
+        const neighborIsTunnel = this.transitionTunnelCells.has(this.cellKey(ncx, ncz));
+
+        if (!isCanonicalEdge || isTransitionTunnel || neighborIsTunnel) continue;
+
+        const edgeX = d.isXSpan ? 0 : d.dx * (CELL_SIZE * 0.5);
+        const edgeZ = d.isXSpan ? d.dz * (CELL_SIZE * 0.5) : 0;
+        const neighborBiome = this.getBiomeAt(ncx, ncz);
+        const edgeHeight = Math.min(height, this.getCellHeightAt(ncx, ncz, neighborBiome));
+        const edgeRng = new SeededRandom(
+          hashCellUnique(this.sessionSalt + 919, cx * 5 + (d.isXSpan ? 1 : 3), cz * 5, epoch),
+        );
+
+        const addSplitOpeningColliders = (openW: number, maxY?: number) => {
+          const safeOpenW = Math.min(CELL_SIZE - 1.2, Math.max(1.65, openW));
+          const pierW = (CELL_SIZE - safeOpenW) * 0.5;
+          const pierOffset = safeOpenW * 0.5 + pierW * 0.5;
+          if (d.isXSpan) {
+            addColliderLocal(-pierOffset, edgeZ, pierW, WALL_THICKNESS + 0.14, 0, maxY);
+            addColliderLocal(pierOffset, edgeZ, pierW, WALL_THICKNESS + 0.14, 0, maxY);
+          } else {
+            addColliderLocal(edgeX, -pierOffset, WALL_THICKNESS + 0.14, pierW, 0, maxY);
+            addColliderLocal(edgeX, pierOffset, WALL_THICKNESS + 0.14, pierW, 0, maxY);
+          }
+        };
+
+        const placeDoorway = (
+          openW: number,
+          doorH: number,
+          style: DoorwayStyle,
+          accent?: THREE.Material,
+          maxY?: number,
+        ) => {
+          const dw = buildWalkthroughDoorwayWall(
+            this.mats,
+            this.geo,
+            wallMat,
+            CELL_SIZE,
+            edgeHeight,
+            WALL_THICKNESS,
+            openW,
+            doorH,
+            style,
+            edgeRng,
+            accent,
+          );
+          dw.position.set(edgeX, 0, edgeZ);
+          dw.rotation.y = d.rotY;
+          group.add(dw);
+          addSplitOpeningColliders(openW, maxY);
+        };
+
+        const placeArchway = (
+          openW: number,
+          springH: number,
+          accent: THREE.Material,
+          maxY?: number,
+        ) => {
+          const aw = buildArchitecturalArchwayWall(
+            this.mats,
+            this.geo,
+            wallMat,
+            accent,
+            CELL_SIZE,
+            edgeHeight,
+            WALL_THICKNESS + 0.08,
+            openW,
+            springH,
+          );
+          aw.position.set(edgeX, 0, edgeZ);
+          aw.rotation.y = d.rotY;
+          group.add(aw);
+          addSplitOpeningColliders(openW, maxY);
+        };
+
+        const isOriginSightline =
+          cx === this.originCellX && cz === this.originCellZ && d.dz === -1;
+
+        if (isHouse) {
+          const nRoom = this.getHouseRoomType(ncx, ncz);
+          const roomChanged = nRoom !== houseRoomType;
+          // Real residential framed doorways separating hallway, bedrooms, dining, kitchen, living room!
+          if ((roomChanged || edgeRng.chance(0.55)) && houseRoomType !== 'stairs' && nRoom !== 'stairs') {
+            placeDoorway(1.95, 2.32, 'house');
+          } else {
+            const header = new THREE.Mesh(this.geo.box, wallMat);
+            if (d.isXSpan) header.scale.set(CELL_SIZE, 0.44, WALL_THICKNESS);
+            else header.scale.set(WALL_THICKNESS, 0.44, CELL_SIZE);
+            header.position.set(edgeX, edgeHeight - 0.22, edgeZ);
+            group.add(header);
+          }
+        } else if (isSchool) {
+          const nRoom = this.getSchoolRoomType(ncx, ncz);
+          if (nRoom !== schoolRoomType) {
+            // Every Corridor <-> Classroom opening gets an authentic wired-glass-transom classroom doorway!
+            placeDoorway(2.0, 2.36, 'school');
+          } else if (schoolRoomType === 'corridor' && d.dz === -1 && Math.abs(cz) % 2 === 1) {
+            // Institutional wing frame portal along long school hallway
+            placeDoorway(3.8, 2.75, 'school');
+          }
+        } else if (isPool) {
+          const nCathedral = this.isPoolCathedralCell(ncx, ncz);
+          if (isPoolCathedral && nCathedral) {
+            if ((Math.abs(cx + cz) % 2 === 0 || edgeRng.chance(0.38)) && !isOriginSightline) {
+              placeArchway(3.9, Math.min(edgeHeight - 1.8, 4.4), this.mats.poolTileAqua);
+            } else if (d.dz === -1 && (cx + cz) % 2 === 0) {
+              const arch = buildPoolCathedralArch(this.mats, this.geo, edgeHeight, 'x');
+              arch.position.set(0, 0, -CELL_SIZE * 0.5 + 0.45);
+              group.add(arch);
+            }
+          } else {
+            // Curved cream-tiled archway galleries between pool corridors & chambers!
+            if (edgeRng.chance(0.62) || isPoolCathedral !== nCathedral) {
+              placeArchway(3.0, Math.min(edgeHeight - 1.0, 2.15), this.mats.poolTileWhite);
+            }
+          }
+        } else if (isBackrooms) {
+          const roll = edgeRng.next();
+          if (!isOriginSightline && roll < 0.44) {
+            // Authentic Backrooms office doorway wall with door jambs & swung-open office door
+            placeDoorway(2.05, 2.34, 'office');
+          } else if (!isOriginSightline && roll < 0.78) {
+            // Asymmetric protruding office partition wall (breaks the uniform 8m box look!)
+            const partW = 2.85;
+            const side = edgeRng.chance(0.5) ? -1 : 1;
+            const offset = side * (CELL_SIZE * 0.5 - partW * 0.5);
+            const part = new THREE.Mesh(this.geo.box, wallMat);
+            if (d.isXSpan) {
+              part.scale.set(partW, edgeHeight - 0.01, WALL_THICKNESS);
+              part.position.set(offset, (edgeHeight - 0.01) * 0.5, edgeZ);
+              addColliderLocal(offset, edgeZ, partW, WALL_THICKNESS + 0.14);
+            } else {
+              part.scale.set(WALL_THICKNESS, edgeHeight - 0.01, partW);
+              part.position.set(edgeX, (edgeHeight - 0.01) * 0.5, offset);
+              addColliderLocal(edgeX, offset, WALL_THICKNESS + 0.14, partW);
+            }
+            part.castShadow = true;
+            part.receiveShadow = true;
+            group.add(part);
+          }
+        } else if (isArcade) {
+          const nLobby = this.isArcadeLobbyCell(ncx, ncz);
+          if (isArcadeLobby !== nLobby || (!isArcadeLobby && d.dz === -1 && Math.abs(cz) % 2 === 1)) {
+            placeDoorway(2.6, 2.55, 'arcade', this.mats.emeraldBaseboardLight);
+          }
+        } else if (isLibrary) {
+          const nearEndHub =
+            Math.abs(cx - this.originCellX) <= 1 &&
+            cz >= this.originCellZ - 3 &&
+            cz <= this.originCellZ;
+          if (!nearEndHub && edgeRng.chance(0.32)) {
+            placeDoorway(2.45, 2.7, 'library');
+          }
+        } else if (isSupermarket) {
+          const farCross = Math.abs(cx - this.originCellX) >= 2 && d.dx === -1 && edgeRng.chance(0.35);
+          if (farCross) {
+            placeDoorway(2.7, 2.6, 'industrial');
+          }
+        } else if (isMall) {
+          const isEscalatorLane =
+            cx === this.originCellX && cz >= this.originCellZ - 3 && cz <= this.originCellZ;
+          if (!isEscalatorLane && edgeRng.chance(0.34)) {
+            placeArchway(4.4, 3.35, this.mats.mallAccentTeal, MALL_FLOOR2_Y - 0.15);
+          }
+        } else if (isEmerald) {
+          if (d.dz === -1 && Math.abs(cz) % 2 === 1) {
+            placeDoorway(2.15, 2.4, 'industrial', this.mats.emeraldBaseboardLight);
+          }
+        } else if (isPlayrooms) {
+          const nearPlayHub =
+            Math.abs(cx - this.originCellX) <= 1 &&
+            cz >= this.originCellZ - 2 &&
+            cz <= this.originCellZ;
+          if (!nearPlayHub && edgeRng.chance(0.3)) {
+            placeArchway(3.6, 2.45, this.mats.playroomPurpleSlide);
+          }
+        } else if (isNeural && nSpec && nMats) {
+          const topo = nSpec.topology;
+          if (topo === 'hyper_maze' || topo === 'tilted_domestic' || topo === 'mirror_corridor') {
+            if (!isOriginSightline && edgeRng.chance(0.62)) {
+              placeDoorway(2.05, Math.min(edgeHeight - 0.35, 2.48), 'neural', nMats.accent);
+            }
+          } else if (!isOriginSightline && edgeRng.chance(0.46)) {
+            placeArchway(3.7, Math.min(edgeHeight - 1.4, 3.6), nMats.accent);
+          }
         }
       }
     }
 
     // =========================================================================
-    // 5. ICONIC REFERENCE-FAITHFUL INTERIOR SETPIECES PER LEVEL
+    // 5. ICONIC REFERENCE-FAITHFUL INTERIOR SETPIECES + COMFORT/TRAUMA PROPS
     // =========================================================================
     const isOriginCell = cx === this.originCellX && cz === this.originCellZ;
+    const erosion01 = this.biomeErosion[biome] ?? 0;
 
     if (isLibrary) {
       // Iconic "THE END" reception hub right ahead of origin!
@@ -1658,9 +2290,14 @@ export class InfiniteLiminalWorld {
           0,
           1.2,
           0.9,
-          'tv',
-          '[SPACE] Inspect "THE END" Terminal',
-          'A beige CRT terminal sits beneath the yellow "THE END" sign. The screen reads: YOU HAVE REACHED THE END — DO NOT BELIEVE IT.',
+          'comfort_prop',
+          '[SPACE] Check "THE END" Terminal',
+          'A beige CRT terminal sits beneath the yellow "THE END" sign.',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'library',
         );
       } else if (!isOriginCell && Math.abs(cx - this.originCellX) % 2 === 1) {
         const shelves = buildLibraryBookshelfRow(this.mats, this.geo, Math.abs(cz) % 2 === 0);
@@ -1669,12 +2306,36 @@ export class InfiniteLiminalWorld {
         addColliderLocal(0, 1.85, 3.8, 0.55);
       }
     } else if (isPlayrooms) {
-      // Uncanny Indoor Kids Playplace: giant faux wood tree + playhouse + blue river + stepping stones!
+      // Uncanny Indoor Kids Playplace: giant faux wood tree + playhouse + blue river + Colorful Talking Plush Bunny!
       if (cx === this.originCellX && cz === this.originCellZ - 2) {
         const treeHouse = buildPlayroomSetpiece(this.mats, this.geo, 'tree_house', height);
         group.add(treeHouse);
         addColliderLocal(1.4, -0.6, 1.3, 1.3);
         addColliderLocal(-1.35, -0.9, 2.2, 1.9);
+
+        // Signature Playrooms Colorful Plush Bunny (`enem_AI.md`) seated right beside the playhouse!
+        const bunny = buildPlayroomPlushBunny(this.mats, this.geo, erosion01);
+        bunny.position.set(-0.15, 0, 1.25);
+        bunny.rotation.y = 0.22;
+        trackDisposable(bunny);
+        group.add(bunny);
+        // Once the Predator begins eroding the Playrooms, the bunny's head subtly tracks you when you look away!
+        if (erosion01 > 0.28) {
+          mannequins.push(bunny);
+        }
+        addInteractableLocal(
+          -0.15,
+          0.75,
+          1.25,
+          'comfort_prop',
+          '[SPACE] Listen to Plush Bunny',
+          'A bright pastel plush bunny with a small speaker stitched into its belly.',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'playrooms',
+        );
       } else if (cz === this.originCellZ - 1 && Math.abs(cx - this.originCellX) <= 2) {
         const river = buildPlayroomSetpiece(this.mats, this.geo, 'river_bridge', height);
         trackDisposable(river);
@@ -1682,15 +2343,63 @@ export class InfiniteLiminalWorld {
       } else if (!isOriginCell && (cx + cz) % 3 === 0) {
         const picnic = buildPlayroomSetpiece(this.mats, this.geo, 'picnic', height);
         group.add(picnic);
+        if ((cx * 3 + cz) % 2 === 0) {
+          const extraBunny = buildPlayroomPlushBunny(this.mats, this.geo, erosion01);
+          extraBunny.position.set(-1.35, 0.44, -0.4);
+          extraBunny.rotation.y = -0.35;
+          trackDisposable(extraBunny);
+          group.add(extraBunny);
+          if (erosion01 > 0.25) mannequins.push(extraBunny);
+          addInteractableLocal(
+            -1.35,
+            0.9,
+            -0.4,
+            'comfort_prop',
+            '[SPACE] Listen to Plush Bunny',
+            'Another plush bunny sitting perched on a green beanbag.',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            'playrooms',
+          );
+        }
       }
     } else if (isSupermarket) {
-      // Vast abandoned supermarket: lone dangling ceiling power cord + distant empty counter!
+      // Vast abandoned supermarket: lone dangling ceiling power cord + distant empty counter + twin shelving aisles!
       const isCordCell = cx === this.originCellX && cz === this.originCellZ - 2;
       const isCounterCell = cx === this.originCellX && cz === this.originCellZ - 4;
       if (isCordCell || isCounterCell) {
         const smProps = buildSupermarketProps(this.mats, this.geo, height, isCordCell, isCounterCell);
         group.add(smProps);
-        if (isCounterCell) addColliderLocal(0, -2.6, 4.8, 0.9);
+        if (isCounterCell) {
+          addColliderLocal(0, -2.6, 4.8, 0.9);
+          const intercom = buildComfortVoiceProp(this.mats, this.geo, 'intercom', erosion01);
+          intercom.position.set(1.6, 0, -1.9);
+          trackDisposable(intercom);
+          group.add(intercom);
+          addInteractableLocal(
+            1.6,
+            1.3,
+            -1.9,
+            'comfort_prop',
+            '[SPACE] Listen to Store PA',
+            'A dusty supermarket PA speaker.',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            'supermarket',
+          );
+        }
+      } else if (!isOriginCell && !(cx === this.originCellX && cz === this.originCellZ - 1)) {
+        // Real double-sided grocery shelving gondola aisles flanking a clean 3.4m walkable aisle!
+        for (const sx of [-2.4, 2.4]) {
+          const shelf = buildSupermarketShelvingAisle(this.mats, this.geo);
+          shelf.position.set(sx, 0, 0);
+          group.add(shelf);
+          addColliderLocal(sx, 0, 1.15, 5.25);
+        }
       }
     } else if (isSchool) {
       if (schoolRoomType === 'corridor' && Math.abs(cz) % 2 === 1) {
@@ -1699,13 +2408,72 @@ export class InfiniteLiminalWorld {
         labSign.scale.set(1.85, 0.42, 0.08);
         labSign.position.set(0, height - 0.58, 0);
         group.add(labSign);
+        if (cx === this.originCellX && cz === this.originCellZ - 1) {
+          const intercom = buildComfortVoiceProp(this.mats, this.geo, 'intercom', erosion01);
+          intercom.position.set(2.4, 0, -0.5);
+          intercom.rotation.y = -Math.PI * 0.5;
+          trackDisposable(intercom);
+          group.add(intercom);
+          addInteractableLocal(
+            2.4,
+            1.3,
+            -0.5,
+            'comfort_prop',
+            '[SPACE] Press Hallway Intercom',
+            'A school corridor wall intercom.',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            'school',
+          );
+        }
       } else if (schoolRoomType === 'classroom') {
-        const classroom = buildReferenceClassroomSet(this.mats, this.geo, corrupted);
+        const classroom = buildReferenceClassroomSet(this.mats, this.geo, corrupted || erosion01 > 0.48);
         trackDisposable(classroom);
         group.add(classroom);
         addColliderLocal(-1.55, 0.35, 1.75, 0.8);
         addColliderLocal(1.45, -0.45, 1.75, 0.8);
       }
+    } else if (isArcade && !isOriginCell && cx === this.originCellX && cz === this.originCellZ - 2) {
+      const cab = buildComfortVoiceProp(this.mats, this.geo, 'arcade_cab', erosion01);
+      cab.position.set(1.9, 0, -0.4);
+      cab.rotation.y = -Math.PI * 0.42;
+      trackDisposable(cab);
+      group.add(cab);
+      addColliderLocal(1.9, -0.4, 0.9, 0.9);
+      addInteractableLocal(
+        1.9,
+        1.25,
+        -0.4,
+        'comfort_prop',
+        '[SPACE] Inspect Arcade Cabinet',
+        'A softly humming 1996 arcade cabinet.',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'arcade',
+      );
+    } else if (isPool && cx === this.originCellX && cz === this.originCellZ - 1) {
+      const intercom = buildComfortVoiceProp(this.mats, this.geo, 'intercom', erosion01);
+      intercom.position.set(2.2, 0.24, -0.3);
+      intercom.rotation.y = -Math.PI * 0.5;
+      trackDisposable(intercom);
+      group.add(intercom);
+      addInteractableLocal(
+        2.2,
+        1.45,
+        -0.3,
+        'comfort_prop',
+        '[SPACE] Listen to Pool Intercom',
+        'A damp waterproof pool deck intercom.',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'poolrooms',
+      );
     } else if (isMall && !isOriginCell) {
       const featureRoll = rng.next();
       if (cx === this.originCellX && cz === this.originCellZ - 2) {
@@ -1735,7 +2503,7 @@ export class InfiniteLiminalWorld {
         group.add(planter);
         addColliderLocal(0, 0, 2.0, 2.0, 0, 2.2);
       } else if (featureRoll < 0.78) {
-        const kiosk = buildDirectoryKiosk(this.mats, this.geo, corrupted);
+        const kiosk = buildDirectoryKiosk(this.mats, this.geo, corrupted || erosion01 > 0.5);
         kiosk.position.set(1.6, 0, 0.8);
         group.add(kiosk);
         addColliderLocal(1.6, 0.8, 1.2, 0.55, 0, 2.4);
@@ -1770,7 +2538,7 @@ export class InfiniteLiminalWorld {
           y: HOUSE_FLOOR2_Y,
         });
       } else if (houseRoomType === 'bedroom') {
-        const bed = buildHouseBedroom(this.mats, this.geo, corrupted);
+        const bed = buildHouseBedroom(this.mats, this.geo, corrupted || erosion01 > 0.45);
         trackDisposable(bed);
         group.add(bed);
         addColliderLocal(0, -0.45, 1.8, 2.2);
@@ -1779,7 +2547,7 @@ export class InfiniteLiminalWorld {
         group.add(kitchen);
         addColliderLocal(0, -2.55, 3.6, 0.8);
       } else if (houseRoomType === 'dining') {
-        const dining = buildHouseDiningRoom(this.mats, this.geo, corrupted);
+        const dining = buildHouseDiningRoom(this.mats, this.geo, corrupted || erosion01 > 0.45);
         trackDisposable(dining);
         group.add(dining);
         addColliderLocal(0, 0, 2.1, 1.2);
@@ -1787,6 +2555,24 @@ export class InfiniteLiminalWorld {
         const living = buildHouseLivingRoom(this.mats, this.geo);
         group.add(living);
         addColliderLocal(0, -0.78, 2.2, 0.9);
+        const radio = buildComfortVoiceProp(this.mats, this.geo, 'radio', erosion01);
+        radio.position.set(-1.65, 0, 0.2);
+        radio.rotation.y = Math.PI * 0.4;
+        trackDisposable(radio);
+        group.add(radio);
+        addInteractableLocal(
+          -1.65,
+          0.7,
+          0.2,
+          'comfort_prop',
+          '[SPACE] Listen to Mantel Radio',
+          'A warm walnut living-room radio.',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'house',
+        );
         const tv = buildCrtTelevision(this.mats, this.geo);
         tv.position.set(0, 0, 1.65);
         tv.rotation.y = Math.PI;
@@ -1807,6 +2593,64 @@ export class InfiniteLiminalWorld {
         const cone = buildCautionCone(this.mats, this.geo);
         cone.position.set(rng.range(-1.6, 1.6), 0, rng.range(-1.6, 1.6));
         group.add(cone);
+      }
+    } else if (isNeural && nSpec && nMats && !isOriginCell) {
+      if (rng.chance(0.56)) {
+        const surreal = buildNeuralSurrealProp(this.mats, this.geo, nSpec, nMats.accent, rng, height);
+        const sx = rng.range(-1.8, 1.8);
+        const sz = rng.range(-1.8, 1.8);
+        surreal.position.set(sx, nSpec.hasWater ? 0.24 : 0, sz);
+        surreal.rotation.y = rng.range(0, Math.PI * 2);
+        trackDisposable(surreal);
+        group.add(surreal);
+        const spawnedM = surreal.userData.mannequins as THREE.Group[] | undefined;
+        if (spawnedM && spawnedM.length > 0) mannequins.push(...spawnedM);
+        if (nSpec.propTheme === 'monolith_pillars' || nSpec.propTheme === 'endless_desks' || nSpec.propTheme === 'plush_effigies') {
+          addColliderLocal(sx, sz, 1.25, 1.0);
+        }
+      }
+      if (rng.chance(0.24)) {
+        const relay = buildComfortVoiceProp(this.mats, this.geo, 'intercom', Math.max(erosion01, 0.35));
+        relay.position.set(-2.3, 0, -2.3);
+        relay.rotation.y = Math.PI * 0.25;
+        trackDisposable(relay);
+        group.add(relay);
+        addInteractableLocal(
+          -2.3,
+          1.35,
+          -2.3,
+          'comfort_prop',
+          '[SPACE] Listen to Wall Relay',
+          'A humming neural relay bolted into the synthesized wall.',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'neural',
+        );
+      }
+    }
+
+    // PREDATOR TRAUMA BLEED (`enem_AI.md` Hard Rules #4 & #5):
+    // As a comfort zone's sigmoid erosion climbs above 0.22, intrusive objects from the player's
+    // avoided fear / trauma biome subtly appear in their comfort zone (e.g., an out-of-place dark
+    // oak household dining chair & fallen family portrait right on the bright green Playrooms turf)!
+    if (
+      !isTransitionTunnel &&
+      !isOriginCell &&
+      erosion01 > 0.22 &&
+      rng.chance(Math.min(0.62, erosion01 * 0.72))
+    ) {
+      const bleedSource: BiomeType =
+        this.traumaBleedBiome ?? (isPlayrooms ? 'house' : isLibrary ? 'school' : 'house');
+      if (bleedSource !== biome) {
+        const intrusive = buildTraumaBleedProp(this.mats, this.geo, bleedSource, erosion01);
+        const bx = rng.range(-2.2, 2.2);
+        const bz = rng.range(-2.2, 2.2);
+        intrusive.position.set(bx, isPool && isPoolCathedral ? 0.24 : 0, bz);
+        intrusive.rotation.y = rng.range(0, Math.PI * 2);
+        trackDisposable(intrusive);
+        group.add(intrusive);
       }
     }
 
@@ -1885,6 +2729,43 @@ export class InfiniteLiminalWorld {
         isBroken: false,
         biome,
         emissiveMat: sconceMat,
+      });
+    } else if (isNeural && nSpec && nMats) {
+      // Surreal architectural light strips / accent slits driven directly by the Neural Blueprint!
+      const bulbHex = nSpec.lightColorHex;
+      const diffMat = this.mats.createFluorescentMaterial(bulbHex, 1.9);
+      disposableMaterials.push(diffMat);
+
+      const stripLen = nSpec.topology === 'mirror_corridor' ? CELL_SIZE - 0.8 : 2.6;
+      const strip = new THREE.Mesh(this.geo.box, diffMat);
+      strip.scale.set(0.18, 0.06, stripLen);
+      strip.position.set(0, height - 0.05, 0);
+      group.add(strip);
+
+      // Subtle glowing neural floor-edge trim strip on closed walls
+      if (closedSides.length > 0 && rng.chance(0.65)) {
+        const wd = closedSides[0];
+        const trim = new THREE.Mesh(this.geo.box, nMats.accent);
+        if (wd.isXSpan) {
+          trim.scale.set(CELL_SIZE - 0.8, 0.045, 0.045);
+          trim.position.set(0, 0.06, wd.dz * (WALL_INNER_FACE - 0.02));
+        } else {
+          trim.scale.set(0.045, 0.045, CELL_SIZE - 0.8);
+          trim.position.set(wd.dx * (WALL_INNER_FACE - 0.02), 0.06, 0);
+        }
+        group.add(trim);
+      }
+
+      lights.push({
+        position: new THREE.Vector3(wx, Math.min(height - 0.45, 6.5), wz),
+        baseColor: new THREE.Color(bulbHex),
+        baseIntensity: 20 + (1 - nSpec.flickerChaos) * 8,
+        distance: 22,
+        flickerSeed: rng.range(0, 100),
+        flickerRate: rng.chance(nSpec.flickerChaos * 0.55) ? 12 + nSpec.flickerChaos * 10 : 2.0,
+        isBroken: !isOriginCell && rng.chance(nSpec.flickerChaos * 0.16),
+        biome,
+        emissiveMat: diffMat,
       });
     } else if (!hasSkylight) {
       const bulbHex = isPool
@@ -1987,6 +2868,8 @@ export class InfiniteLiminalWorld {
   public dispose(): void {
     for (const cell of this.cells.values()) this.disposeCell(cell);
     this.cells.clear();
+    this.neuralMats?.dispose();
+    this.neuralMats = null;
     if (this.poolReflector) {
       this.root.remove(this.poolReflector);
       this.poolReflector.geometry.dispose();

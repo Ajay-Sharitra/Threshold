@@ -13,8 +13,15 @@ import { BiomeType } from './types';
 export class LiminalSpatialAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterMixBus: GainNode | null = null;
+  private masterDrive: WaveShaperNode | null = null;
+  private masterFilter: BiquadFilterNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private reverbSend: GainNode | null = null;
+  private dreadDroneGain: GainNode | null = null;
+  private dreadDroneOscA: OscillatorNode | null = null;
+  private dreadDroneOscB: OscillatorNode | null = null;
+  private staticBedGain: GainNode | null = null;
 
   private humPanner: PannerNode | null = null;
   private humGain: GainNode | null = null;
@@ -36,6 +43,7 @@ export class LiminalSpatialAudio {
   private lastPursuerStepTime = 0;
   private heartbeatAccum = 0;
   private dripAccum = 0;
+  private murmurAccum = 2.5;
   private chordTimer = 0;
   private chordIndex = 0;
 
@@ -77,6 +85,24 @@ export class LiminalSpatialAudio {
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
   }
 
+  private makeDistortionCurve(amount: number, bitGrit = 0): Float32Array<ArrayBuffer> {
+    const samples = 4096;
+    const curve = new Float32Array(new ArrayBuffer(samples * 4));
+    const deg = Math.PI / 180;
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      // Asymmetric horror clipping + optional stepped bit-crush grit
+      let y = ((3 + amount) * x * 20 * deg) / (Math.PI + amount * Math.abs(x));
+      if (x < 0) y *= 0.86;
+      if (bitGrit > 0) {
+        const steps = Math.max(4, Math.round(28 - bitGrit * 20));
+        y = Math.round(y * steps) / steps;
+      }
+      curve[i] = Math.max(-1, Math.min(1, y));
+    }
+    return curve;
+  }
+
   private initGraph(): void {
     const AudioCtx =
       window.AudioContext ||
@@ -86,34 +112,114 @@ export class LiminalSpatialAudio {
     const ctx = new AudioCtx();
     this.ctx = ctx;
 
-    const master = ctx.createGain();
-    master.gain.value = this.enabled ? this.volume * 0.78 : 0;
-    master.connect(ctx.destination);
-    this.masterGain = master;
+    // Master Horror Bus: Soft-saturating analog tape crunch + dynamic limiter + eerie dark warmth
+    const masterIn = ctx.createGain();
+    masterIn.gain.value = 1.25;
 
-    // 1. Cavernous Stereo Hall Convolution Reverb (3.4s tail)
+    const masterDrive = ctx.createWaveShaper();
+    masterDrive.curve = this.makeDistortionCurve(24, 0.25);
+    masterDrive.oversample = '2x';
+    this.masterDrive = masterDrive;
+
+    const masterFilter = ctx.createBiquadFilter();
+    masterFilter.type = 'lowpass';
+    masterFilter.frequency.value = 5400;
+    masterFilter.Q.value = 0.85;
+    this.masterFilter = masterFilter;
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -14;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 8;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.16;
+
+    const masterOut = ctx.createGain();
+    masterOut.gain.value = this.enabled ? this.volume * 0.88 : 0;
+
+    masterIn.connect(masterDrive);
+    masterDrive.connect(masterFilter);
+    masterFilter.connect(compressor);
+    compressor.connect(masterOut);
+    masterOut.connect(ctx.destination);
+
+    // Expose masterMixBus as the distortion-processed mix bus while applyMasterVolume controls masterOut
+    this.masterMixBus = masterIn;
+    this.masterGain = masterOut;
+
+    // 0. Oppressive Sub-Bass Horror Pressure Drone + Broken VHS Tape Hiss Bed (ALWAYS uneasy!)
     const sr = ctx.sampleRate;
-    const len = Math.floor(sr * 3.4);
+    const droneA = ctx.createOscillator();
+    droneA.type = 'sawtooth';
+    droneA.frequency.value = 37.5;
+    const droneB = ctx.createOscillator();
+    droneB.type = 'sawtooth';
+    droneB.frequency.value = 40.1; // Unnerving 2.6Hz slow infrasonic throb
+    const droneDist = ctx.createWaveShaper();
+    droneDist.curve = this.makeDistortionCurve(55, 0.35);
+    const droneLp = ctx.createBiquadFilter();
+    droneLp.type = 'lowpass';
+    droneLp.frequency.value = 135;
+    const droneGain = ctx.createGain();
+    droneGain.gain.value = 0.16;
+    droneA.connect(droneDist);
+    droneB.connect(droneDist);
+    droneDist.connect(droneLp);
+    droneLp.connect(droneGain);
+    droneGain.connect(masterIn);
+    droneA.start();
+    droneB.start();
+    this.dreadDroneOscA = droneA;
+    this.dreadDroneOscB = droneB;
+    this.dreadDroneGain = droneGain;
+
+    // Corrupted VHS / Dead-Radio Crackle Bed
+    const staticBuf = ctx.createBuffer(1, sr * 3, sr);
+    const sd = staticBuf.getChannelData(0);
+    for (let i = 0; i < sd.length; i++) {
+      const spike = Math.random() < 0.004 ? (Math.random() * 2 - 1) * 2.4 : 0;
+      sd[i] = (Math.random() * 2 - 1) * 0.18 + spike;
+    }
+    const staticSrc = ctx.createBufferSource();
+    staticSrc.buffer = staticBuf;
+    staticSrc.loop = true;
+    const staticBp = ctx.createBiquadFilter();
+    staticBp.type = 'bandpass';
+    staticBp.frequency.value = 2600;
+    staticBp.Q.value = 1.4;
+    const staticGain = ctx.createGain();
+    staticGain.gain.value = 0.055;
+    staticSrc.connect(staticBp);
+    staticBp.connect(staticGain);
+    staticGain.connect(masterIn);
+    staticSrc.start();
+    this.staticBedGain = staticGain;
+
+    // 1. Dark Metallic Cavernous Convolution Reverb (3.8s haunted tail)
+    const len = Math.floor(sr * 3.8);
     const impulse = ctx.createBuffer(2, len, sr);
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
-        const decay = Math.pow(1 - i / len, 2.6);
-        data[i] = (Math.random() * 2 - 1) * decay * 0.45;
+        const decay = Math.pow(1 - i / len, 2.2);
+        const metallic = Math.sin(i * (ch === 0 ? 0.037 : 0.041)) * 0.25 + 0.75;
+        data[i] = (Math.random() * 2 - 1) * decay * metallic * 0.54;
       }
     }
     const reverb = ctx.createConvolver();
     reverb.buffer = impulse;
     const wet = ctx.createGain();
-    wet.gain.value = 0.46;
+    wet.gain.value = 0.56;
     reverb.connect(wet);
-    wet.connect(master);
+    wet.connect(masterIn);
     this.reverbNode = reverb;
 
     const send = ctx.createGain();
-    send.gain.value = 0.6;
+    send.gain.value = 0.72;
     send.connect(reverb);
     this.reverbSend = send;
+
+    const master = masterIn;
 
     // 2. 3D HRTF Fluorescent Ballast Hum
     const humPanner = this.createPanner(2.5, 22, 1.4);
@@ -274,7 +380,8 @@ export class LiminalSpatialAudio {
 
     const isMall = biome === 'mall' || biome === 'supermarket';
     const isPool = biome === 'poolrooms';
-    const isEchoHall = biome === 'emerald' || biome === 'school' || biome === 'arcade';
+    const isNeural = biome === 'neural';
+    const isEchoHall = biome === 'emerald' || biome === 'school' || biome === 'arcade' || isNeural;
 
     // 1. Fluorescent Hum
     if (this.humPanner && this.humGain) {
@@ -283,7 +390,7 @@ export class LiminalSpatialAudio {
         ? 0.02
         : isPool || biome === 'house'
           ? 0.035
-          : biome === 'supermarket' || biome === 'library'
+          : biome === 'supermarket' || biome === 'library' || isNeural
             ? 0.14
             : isFlickering
               ? 0.22
@@ -293,9 +400,9 @@ export class LiminalSpatialAudio {
 
     // 2. Reverb & Ghost Mall/Arcade Muzak
     if (this.reverbSend && this.hvacGain && this.muzakGain && this.muzakPanner) {
-      const wetLevel = isPool ? 1.05 : isMall || isEchoHall ? 0.82 : biome === 'library' ? 0.55 : 0.34;
+      const wetLevel = isPool ? 1.05 : isNeural ? 0.94 : isMall || isEchoHall ? 0.82 : biome === 'library' ? 0.55 : 0.34;
       this.reverbSend.gain.setTargetAtTime(wetLevel, t, 0.35);
-      this.hvacGain.gain.setTargetAtTime(isMall || biome === 'library' ? 0.26 : 0.15, t, 0.35);
+      this.hvacGain.gain.setTargetAtTime(isMall || biome === 'library' || isNeural ? 0.25 : 0.15, t, 0.35);
       this.muzakGain.gain.setTargetAtTime(
         (biome === 'mall' || biome === 'arcade' || biome === 'playrooms') && !this.klaxonActive ? 0.032 : 0.002,
         t,
@@ -325,10 +432,10 @@ export class LiminalSpatialAudio {
       }
     }
 
-    // 5. Poolrooms & Emerald corridor echoing water drips
-    if (isPool || biome === 'emerald') {
+    // 5. Poolrooms, Emerald & Neural echoing water drips
+    if (isPool || biome === 'emerald' || isNeural) {
       this.dripAccum += dt;
-      if (this.dripAccum > (isPool ? 2.4 : 4.8)) {
+      if (this.dripAccum > (isPool ? 2.4 : isNeural ? 3.8 : 4.8)) {
         this.dripAccum = 0;
         const dripPos = new THREE.Vector3(
           camera.position.x + (Math.random() - 0.5) * 16,
@@ -339,13 +446,31 @@ export class LiminalSpatialAudio {
       }
     }
 
+    // 6. Continuous subtle distant ghostly distorted hallway murmurs so the environment NEVER feels normal
+    this.murmurAccum -= dt;
+    if (this.murmurAccum <= 0) {
+      this.murmurAccum = 3.4 + Math.random() * 3.8;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      this.playBinauralWhisperBed(camera.position, cameraForward, side, 2.1, dread01 > 0.55, 0.58);
+    }
+
+    // 7. Dynamically crank sub-bass horror drone, VHS tape crackle & dissonant detuning with dread!
+    if (this.dreadDroneGain && this.dreadDroneOscA && this.dreadDroneOscB && this.staticBedGain) {
+      const targetDrone = 0.13 + dread01 * 0.22 + (beingChased ? 0.14 : 0);
+      this.dreadDroneGain.gain.setTargetAtTime(targetDrone, t, 0.25);
+      const wobble = Math.sin(elapsed * 0.7) * 1.6 + Math.sin(elapsed * 2.9) * 0.7;
+      this.dreadDroneOscA.frequency.setTargetAtTime(36.0 + wobble - dread01 * 5.0, t, 0.15);
+      this.dreadDroneOscB.frequency.setTargetAtTime(39.2 - wobble * 0.8 + dread01 * 4.2, t, 0.15);
+      this.staticBedGain.gain.setTargetAtTime(0.045 + dread01 * 0.11 + (beingChased ? 0.08 : 0), t, 0.18);
+    }
+
     this.chordTimer += dt;
     if (this.chordTimer > 6.5) {
       this.chordTimer = 0;
       this.chordIndex = (this.chordIndex + 1) % this.ghostChords.length;
       const chord = this.ghostChords[this.chordIndex];
       this.muzakOscs.forEach((osc, idx) => {
-        osc.frequency.setTargetAtTime(chord[idx] * (0.985 - dread01 * 0.04), t, 0.8);
+        osc.frequency.setTargetAtTime(chord[idx] * (0.94 - dread01 * 0.08), t, 0.8);
       });
     }
   }
@@ -407,7 +532,7 @@ export class LiminalSpatialAudio {
       chime.stop(t + 3.7);
     }
 
-    panner.connect(this.masterGain);
+    panner.connect(this.masterMixBus ?? this.masterGain);
     panner.connect(this.reverbNode);
   }
 
@@ -452,7 +577,7 @@ export class LiminalSpatialAudio {
     ng.connect(panner);
     noise.start(t);
 
-    panner.connect(this.masterGain);
+    panner.connect(this.masterMixBus ?? this.masterGain);
     panner.connect(this.reverbNode);
   }
 
@@ -469,7 +594,7 @@ export class LiminalSpatialAudio {
       g.gain.linearRampToValueAtTime(amp * gainMul, t + offset + 0.02);
       g.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.16);
       osc.connect(g);
-      g.connect(this.masterGain);
+      g.connect(this.masterMixBus ?? this.masterGain);
       osc.start(t + offset);
       osc.stop(t + offset + 0.18);
     }
@@ -491,7 +616,7 @@ export class LiminalSpatialAudio {
     osc.connect(g);
     g.connect(panner);
     panner.connect(this.reverbNode);
-    panner.connect(this.masterGain);
+    panner.connect(this.masterMixBus ?? this.masterGain);
     osc.start(t);
     osc.stop(t + 0.08);
   }
@@ -540,7 +665,7 @@ export class LiminalSpatialAudio {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.masterMixBus ?? this.masterGain);
     if (isWater || isHard) gain.connect(this.reverbSend);
     src.start(now);
   }
@@ -569,7 +694,7 @@ export class LiminalSpatialAudio {
 
     osc.connect(g);
     g.connect(panner);
-    panner.connect(this.masterGain);
+    panner.connect(this.masterMixBus ?? this.masterGain);
     panner.connect(this.reverbNode);
     osc.start(now);
     osc.stop(now + 0.18);
@@ -600,7 +725,7 @@ export class LiminalSpatialAudio {
     osc1.connect(filter);
     filter.connect(gain);
     gain.connect(panner);
-    panner.connect(this.masterGain);
+    panner.connect(this.masterMixBus ?? this.masterGain);
     panner.connect(this.reverbNode);
     osc1.start(t);
     osc1.stop(t + 2.8);
@@ -633,7 +758,7 @@ export class LiminalSpatialAudio {
       g.gain.value = kind === 'portal' ? 0.26 : 0.18;
       src.connect(bp);
       bp.connect(g);
-      g.connect(this.masterGain);
+      g.connect(this.masterMixBus ?? this.masterGain);
       if (kind === 'portal') g.connect(this.reverbNode);
       src.start(t);
       return;
@@ -654,7 +779,7 @@ export class LiminalSpatialAudio {
         osc.start(t + offset);
         osc.stop(t + offset + 0.24);
       }
-      panner.connect(this.masterGain);
+      panner.connect(this.masterMixBus ?? this.masterGain);
       panner.connect(this.reverbNode);
       return;
     }
@@ -675,7 +800,7 @@ export class LiminalSpatialAudio {
       osc.connect(bp);
       bp.connect(g);
       g.connect(panner);
-      panner.connect(this.masterGain);
+      panner.connect(this.masterMixBus ?? this.masterGain);
       panner.connect(this.reverbNode);
       osc.start(t);
       osc.stop(t + 0.3);
@@ -702,7 +827,7 @@ export class LiminalSpatialAudio {
         osc.start(t);
         osc.stop(t + 3.1);
       }
-      panner.connect(this.masterGain);
+      panner.connect(this.masterMixBus ?? this.masterGain);
       panner.connect(this.reverbNode);
       return;
     }
@@ -716,7 +841,7 @@ export class LiminalSpatialAudio {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
     osc.connect(g);
     g.connect(panner);
-    panner.connect(this.masterGain);
+    panner.connect(this.masterMixBus ?? this.masterGain);
     osc.start(t);
     osc.stop(t + 0.25);
   }
@@ -766,8 +891,366 @@ export class LiminalSpatialAudio {
     creakOsc.start(t + 0.08);
     creakOsc.stop(t + 0.76);
 
-    panner.connect(this.masterGain);
+    panner.connect(this.masterMixBus ?? this.masterGain);
     panner.connect(this.reverbNode);
+  }
+
+  /**
+   * Audio for Comfort Zone Props (e.g. Playrooms Plush Bunny, Intercom, Radio):
+   * - Normal (4/5): Sweet, bright music-box chime triad.
+   * - Trauma Slip (1/5): Abruptly breaks into a cold, harsh low formant bark/scold + slam + tape warp!
+   */
+  public playComfortPropAudio(worldPos: THREE.Vector3, isTraumaSlip: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.reverbNode || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+
+    const t = this.ctx.currentTime;
+    const panner = this.createPanner(2, 26, 1.0);
+    this.setPannerPos(panner, worldPos.x, worldPos.y, worldPos.z);
+
+    if (!isTraumaSlip) {
+      // Gentle cheerful toy music-box triad (C6 - E6 - G6)
+      const notes = [1046.5, 1318.5, 1568.0];
+      notes.forEach((freq, i) => {
+        const osc = this.ctx!.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t + i * 0.13);
+        const g = this.ctx!.createGain();
+        g.gain.setValueAtTime(0.001, t + i * 0.13);
+        g.gain.linearRampToValueAtTime(0.11, t + i * 0.13 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + i * 0.13 + 0.42);
+        osc.connect(g);
+        g.connect(panner);
+        osc.start(t + i * 0.13);
+        osc.stop(t + i * 0.13 + 0.45);
+      });
+    } else {
+      // Sudden jarring tape-drop + harsh low scolding formant cadence + slamming domestic thud!
+      const slam = this.ctx.createOscillator();
+      slam.type = 'sine';
+      slam.frequency.setValueAtTime(112, t);
+      slam.frequency.exponentialRampToValueAtTime(28, t + 0.24);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.42, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      slam.connect(sg);
+      sg.connect(panner);
+      slam.start(t);
+      slam.stop(t + 0.3);
+
+      // Harsh rasping low vocal-tract syllables (mimicking an angry scolding cadence without speech synth)
+      const bursts = [0.06, 0.28, 0.56, 0.88];
+      for (const off of bursts) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(118 + Math.random() * 18, t + off);
+        osc.frequency.exponentialRampToValueAtTime(84, t + off + 0.16);
+
+        const formant = this.ctx.createBiquadFilter();
+        formant.type = 'bandpass';
+        formant.frequency.value = 620 + Math.random() * 240;
+        formant.Q.value = 4.2;
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, t + off);
+        g.gain.linearRampToValueAtTime(0.24, t + off + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.18);
+
+        osc.connect(formant);
+        formant.connect(g);
+        g.connect(panner);
+        osc.start(t + off);
+        osc.stop(t + off + 0.2);
+      }
+    }
+
+    panner.connect(this.masterMixBus ?? this.masterGain);
+    panner.connect(this.reverbNode);
+  }
+
+  /**
+   * Psychological Phantom Attack Feint (`enem_AI.md` Rule #6: "Never attack the player,
+   * but make them feel attacked"): Plays 4 rapid heavy footsteps rushing up right behind
+   * the player's back followed by a sharp cold exhale at their neck — then complete silence!
+   */
+  public playPhantomAttackFeint(playerPos: THREE.Vector3, cameraForward: THREE.Vector3): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.reverbNode || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+
+    const t = this.ctx.currentTime;
+    const bx = -cameraForward.x;
+    const bz = -cameraForward.z;
+    const bLen = Math.hypot(bx, bz) || 1;
+    const nx = bx / bLen;
+    const nz = bz / bLen;
+
+    const steps: Array<[number, number, number]> = [
+      [0.0, 6.2, 0.28],
+      [0.24, 4.2, 0.36],
+      [0.45, 2.5, 0.45],
+      [0.64, 1.15, 0.54],
+    ];
+
+    for (const [offset, dist, gainAmt] of steps) {
+      const panner = this.createPanner(1.5, 28, 1.1);
+      this.setPannerPos(
+        panner,
+        playerPos.x + nx * dist,
+        playerPos.y - 0.9,
+        playerPos.z + nz * dist,
+      );
+
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(125, t + offset);
+      osc.frequency.exponentialRampToValueAtTime(34, t + offset + 0.12);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(gainAmt, t + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.14);
+
+      osc.connect(g);
+      g.connect(panner);
+      panner.connect(this.masterMixBus ?? this.masterGain);
+      panner.connect(this.reverbNode);
+      osc.start(t + offset);
+      osc.stop(t + offset + 0.16);
+    }
+
+    // Sudden close rasping exhale right behind the player's collar at t = 0.78s
+    const breathLen = Math.floor(this.ctx.sampleRate * 0.42);
+    const breathBuf = this.ctx.createBuffer(1, breathLen, this.ctx.sampleRate);
+    const data = breathBuf.getChannelData(0);
+    for (let i = 0; i < breathLen; i++) {
+      const env = Math.sin((i / breathLen) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const breath = this.ctx.createBufferSource();
+    breath.buffer = breathBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 980;
+    bp.Q.value = 2.6;
+    const bg = this.ctx.createGain();
+    bg.gain.value = 0.19;
+
+    const neckPanner = this.createPanner(0.8, 14, 1.2);
+    this.setPannerPos(
+      neckPanner,
+      playerPos.x + nx * 0.7,
+      playerPos.y + 0.05,
+      playerPos.z + nz * 0.7,
+    );
+
+    breath.connect(bp);
+    bp.connect(bg);
+    bg.connect(neckPanner);
+    neckPanner.connect(this.masterGain);
+    neckPanner.connect(this.reverbNode);
+    breath.start(t + 0.78);
+  }
+
+  /**
+   * HEAVILY DISTORTED 3D HRTF DEMONIC INTERCOM / CORRUPTED TAPE VOICE BED:
+   * Combines ring-modulated guttural vocal-tract formants, heavy asymmetric WaveShaper clipping,
+   * metallic short-delay feedback echo (ghostly slapback), bit-crushed static bursts, and
+   * syllable-modulated close-ear breathing so EVERY spoken AI voice sounds deeply unnerving!
+   */
+  public playBinauralWhisperBed(
+    playerPos: THREE.Vector3,
+    cameraForward: THREE.Vector3,
+    earSide: number,
+    durationSec: number,
+    harsh: boolean,
+    gainScale = 1.0,
+  ): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.reverbNode || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+
+    const t = this.ctx.currentTime;
+    const sr = this.ctx.sampleRate;
+    const dur = Math.min(5.6, Math.max(1.4, durationSec));
+    const len = Math.floor(sr * dur);
+
+    // Position right behind the player's left or right ear (or down the hall for ambient murmurs)
+    const fLen = Math.hypot(cameraForward.x, cameraForward.z) || 1;
+    const fx = cameraForward.x / fLen;
+    const fz = cameraForward.z / fLen;
+    const rx = -fz;
+    const rz = fx;
+    const distScale = gainScale < 0.65 ? 4.2 : 0.68;
+
+    const panner = this.createPanner(0.6, 24, 1.1);
+    this.setPannerPos(
+      panner,
+      playerPos.x + rx * earSide * distScale - fx * (distScale * 0.72),
+      playerPos.y + 0.04,
+      playerPos.z + rz * earSide * distScale - fz * (distScale * 0.72),
+    );
+
+    // Heavy distortion & metallic slapback chain specifically for the Enemy AI's corrupted voice!
+    const voiceBus = this.ctx.createGain();
+    voiceBus.gain.value = (harsh ? 1.35 : 0.95) * gainScale;
+
+    const shaper = this.ctx.createWaveShaper();
+    shaper.curve = this.makeDistortionCurve(harsh ? 115 : 68, harsh ? 0.65 : 0.42);
+    shaper.oversample = '2x';
+
+    // Dead-radio / horror megaphone bandpass + eerie comb-delay slapback echo
+    const radioBp = this.ctx.createBiquadFilter();
+    radioBp.type = 'bandpass';
+    radioBp.frequency.setValueAtTime(harsh ? 920 : 1280, t);
+    radioBp.frequency.linearRampToValueAtTime(harsh ? 580 : 840, t + dur);
+    radioBp.Q.value = harsh ? 1.6 : 1.25;
+
+    const delay = this.ctx.createDelay(0.25);
+    delay.delayTime.value = harsh ? 0.068 : 0.046;
+    const fb = this.ctx.createGain();
+    fb.gain.value = harsh ? 0.46 : 0.34;
+    delay.connect(fb);
+    fb.connect(delay);
+
+    voiceBus.connect(shaper);
+    shaper.connect(radioBp);
+    radioBp.connect(panner);
+    radioBp.connect(delay);
+    delay.connect(panner);
+
+    // 1. Syllable-modulated ragged breath + bit-crushed static bursts
+    const buf = this.ctx.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    const sylFreq = harsh ? 6.4 : 4.8 + Math.random() * 1.4;
+    for (let i = 0; i < len; i++) {
+      const u = i / len;
+      const env = Math.sin(u * Math.PI);
+      const syllable = 0.22 + 0.78 * Math.pow(Math.max(0, Math.sin(u * dur * sylFreq * Math.PI)), 1.4);
+      const glitchPop = Math.random() < 0.012 ? (Math.random() * 2 - 1) * 1.9 : 0;
+      data[i] = ((Math.random() * 2 - 1) * 0.85 + glitchPop) * env * syllable;
+    }
+    const noiseSrc = this.ctx.createBufferSource();
+    noiseSrc.buffer = buf;
+
+    const f1 = this.ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.setValueAtTime(harsh ? 520 : 710, t);
+    f1.frequency.linearRampToValueAtTime(harsh ? 340 : 480, t + dur);
+    f1.Q.value = 4.2;
+
+    const f2 = this.ctx.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.frequency.setValueAtTime(harsh ? 1750 : 2250, t);
+    f2.frequency.linearRampToValueAtTime(harsh ? 1120 : 1580, t + dur);
+    f2.Q.value = 3.0;
+
+    const ng1 = this.ctx.createGain();
+    ng1.gain.value = 0.26;
+    const ng2 = this.ctx.createGain();
+    ng2.gain.value = 0.22;
+    noiseSrc.connect(f1);
+    noiseSrc.connect(f2);
+    f1.connect(ng1);
+    f2.connect(ng2);
+    ng1.connect(voiceBus);
+    ng2.connect(voiceBus);
+    noiseSrc.start(t);
+
+    // 2. Ring-Modulated Demonic Sub-Vocal Chord (eerie distorted artificial voice undertones!)
+    const ringGain = this.ctx.createGain();
+    ringGain.gain.value = 0.0;
+    const modOsc = this.ctx.createOscillator();
+    modOsc.type = 'sine';
+    modOsc.frequency.setValueAtTime(harsh ? 49 : 33, t);
+    modOsc.frequency.linearRampToValueAtTime(harsh ? 29 : 19, t + dur);
+    const modDepth = this.ctx.createGain();
+    modDepth.gain.value = harsh ? 0.24 : 0.14;
+    modOsc.connect(modDepth);
+    modDepth.connect(ringGain.gain);
+
+    for (const [baseF, ratio] of [
+      [harsh ? 86 : 112, 0.78],
+      [harsh ? 91.5 : 117, 0.84],
+      [harsh ? 168 : 215, 0.72],
+    ] as const) {
+      const carrier = this.ctx.createOscillator();
+      carrier.type = 'sawtooth';
+      carrier.frequency.setValueAtTime(baseF, t);
+      carrier.frequency.exponentialRampToValueAtTime(baseF * ratio, t + dur);
+      carrier.connect(ringGain);
+      carrier.start(t);
+      carrier.stop(t + dur + 0.06);
+    }
+
+    const vEnv = this.ctx.createGain();
+    vEnv.gain.setValueAtTime(0.001, t);
+    vEnv.gain.linearRampToValueAtTime(harsh ? 0.34 : 0.2, t + 0.14);
+    vEnv.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    ringGain.connect(vEnv);
+    vEnv.connect(voiceBus);
+
+    modOsc.start(t);
+    modOsc.stop(t + dur + 0.06);
+
+    panner.connect(this.masterMixBus ?? this.masterGain);
+    panner.connect(this.reverbNode);
+  }
+
+  /**
+   * Brutal metallic screech + sub-bass slam + corrupted modem static when the Enemy AI
+   * actively RESISTS a user override attempt in the AI Mind Visualizer!
+   */
+  public playAiResistanceGlitch(resisted: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.reverbNode || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+
+    const t = this.ctx.currentTime;
+    const dest = this.masterMixBus ?? this.masterGain;
+
+    if (!resisted) {
+      // Brief fragile digital lock-in tone when user manages to force an override
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, t);
+      osc.frequency.exponentialRampToValueAtTime(340, t + 0.18);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.22);
+      return;
+    }
+
+    // Violent distorted horror rejection screech + low impact slam!
+    const dist = this.ctx.createWaveShaper();
+    dist.curve = this.makeDistortionCurve(140, 0.8);
+
+    const slam = this.ctx.createOscillator();
+    slam.type = 'sawtooth';
+    slam.frequency.setValueAtTime(145, t);
+    slam.frequency.exponentialRampToValueAtTime(26, t + 0.42);
+
+    const screech = this.ctx.createOscillator();
+    screech.type = 'square';
+    screech.frequency.setValueAtTime(980, t);
+    screech.frequency.setValueAtTime(310, t + 0.07);
+    screech.frequency.setValueAtTime(1420, t + 0.14);
+    screech.frequency.exponentialRampToValueAtTime(190, t + 0.46);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.32, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+
+    slam.connect(dist);
+    screech.connect(dist);
+    dist.connect(g);
+    g.connect(dest);
+    g.connect(this.reverbNode);
+
+    slam.start(t);
+    screech.start(t);
+    slam.stop(t + 0.52);
+    screech.stop(t + 0.52);
   }
 
   public dispose(): void {

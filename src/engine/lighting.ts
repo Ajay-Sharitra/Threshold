@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { ActiveAnomaly, BiomeType, LightAnchor } from './types';
+import { ActiveAnomaly, BiomeType, LightAnchor, SynthesizedLevelBlueprint } from './types';
 
 const POOL_LIGHT_COUNT = 8;
 const _tmpVec = new THREE.Vector3();
 const _tmpColor = new THREE.Color();
+const _erosionColor = new THREE.Color();
+const _erosionLightColor = new THREE.Color();
 
 interface BiomeLightingProfile {
   fogColor: number;
@@ -128,6 +130,16 @@ const BIOME_LIGHTING: Record<BiomeType, BiomeLightingProfile> = {
     hemiInt: 0.28,
     keyColor: 0xffc686,
     keyInt: 0.24,
+    envInt: 0.34,
+  },
+  neural: {
+    fogColor: 0x0b0a12,
+    fogDensity: 0.03,
+    hemiSky: 0x9cb6d8,
+    hemiGround: 0x171422,
+    hemiInt: 0.28,
+    keyColor: 0xd8e2f6,
+    keyInt: 0.26,
     envInt: 0.34,
   },
 };
@@ -303,23 +315,47 @@ export class AtmosphericLightingRig {
     anomaly: ActiveAnomaly | null,
     isHostileZone: boolean,
     blackoutActive: boolean,
+    erosion01 = 0,
+    erosionTintHex = 0x1a0e0c,
+    neuralSpec: SynthesizedLevelBlueprint | null = null,
   ): { nearestFlickeringPos: THREE.Vector3 | null; nearestLightPos: THREE.Vector3 | null } {
-    const cfg = BIOME_LIGHTING[biome];
+    const baseCfg = BIOME_LIGHTING[biome];
+    const useNeural = biome === 'neural' && neuralSpec !== null;
+    const cfgFogColor = useNeural ? neuralSpec.fogColorHex : baseCfg.fogColor;
+    const cfgFogDensity = useNeural ? neuralSpec.fogDensity : baseCfg.fogDensity;
+    const cfgKeyColor = useNeural ? neuralSpec.lightColorHex : baseCfg.keyColor;
+    const cfgHemiSky = useNeural ? neuralSpec.lightColorHex : baseCfg.hemiSky;
+    const cfgHemiGround = useNeural ? neuralSpec.fogColorHex : baseCfg.hemiGround;
+    const cfgHemiInt = useNeural ? 0.26 + (1 - neuralSpec.flickerChaos) * 0.14 : baseCfg.hemiInt;
+    const cfgKeyInt = useNeural ? 0.22 + (neuralSpec.openness * 0.2) : baseCfg.keyInt;
+    const cfgEnvInt = useNeural ? 0.35 : baseCfg.envInt;
     const isAlarm = anomaly?.type === 'crimson_alarm';
     const isStalker = anomaly?.type === 'stalker_sighting';
     const colorAlpha = 1 - Math.exp(-3.4 * dt);
+    const e = THREE.MathUtils.clamp(erosion01, 0, 1);
 
     // Update directional key light position, color, and crisp shadow frustum centered on player
     this.keyLight.position.set(camera.position.x + 6, 22, camera.position.z + 5);
     this.keyLight.target.position.set(camera.position.x, camera.position.y - 1.5, camera.position.z);
-    _tmpColor.setHex(isAlarm ? 0xaa1a14 : cfg.keyColor);
+    _erosionColor.setHex(erosionTintHex);
+    _erosionLightColor.copy(_erosionColor).offsetHSL(0, 0, 0.25);
+
+    _tmpColor.setHex(isAlarm ? 0xaa1a14 : cfgKeyColor);
+    if (!isAlarm && e > 0.02) {
+      _tmpColor.lerp(_erosionColor, e * 0.45);
+    }
     this.keyLight.color.lerp(_tmpColor, colorAlpha);
-    const targetKeyInt = blackoutActive ? 0.01 : isAlarm ? 0.06 : isHostileZone ? cfg.keyInt * 0.5 : cfg.keyInt;
+    const erosionDim = 1 - e * 0.48;
+    const targetKeyInt = blackoutActive
+      ? 0.01
+      : isAlarm
+        ? 0.06
+        : (isHostileZone ? cfgKeyInt * 0.72 : cfgKeyInt) * erosionDim;
     this.keyLight.intensity = THREE.MathUtils.damp(this.keyLight.intensity, targetKeyInt, 4.0, dt);
 
     this.scene.environmentIntensity = THREE.MathUtils.damp(
       this.scene.environmentIntensity,
-      blackoutActive ? 0.04 : cfg.envInt,
+      blackoutActive ? 0.04 : cfgEnvInt * (1 - e * 0.35),
       3.5,
       dt,
     );
@@ -328,10 +364,15 @@ export class AtmosphericLightingRig {
       this.targetFogColor.setHex(0x020203);
     } else if (isAlarm) {
       this.targetFogColor.setHex(0x1b0404);
-    } else if (isHostileZone) {
-      this.targetFogColor.setHex(0x06080b);
     } else {
-      this.targetFogColor.setHex(cfg.fogColor);
+      // Smooth Sigmoid drift from the level's cozy palette toward the Predator's bruised trauma tint
+      this.targetFogColor.setHex(cfgFogColor);
+      if (e > 0.02) {
+        this.targetFogColor.lerp(_erosionColor, e * 0.65);
+      } else if (isHostileZone) {
+        _tmpColor.setHex(0x06080b);
+        this.targetFogColor.lerp(_tmpColor, 0.35);
+      }
     }
 
     this.fog.color.lerp(this.targetFogColor, colorAlpha);
@@ -343,33 +384,30 @@ export class AtmosphericLightingRig {
       ? 0.095
       : isAlarm
         ? 0.058
-        : isHostileZone
-          ? cfg.fogDensity + 0.015
-          : cfg.fogDensity;
+        : cfgFogDensity + e * 0.022 + (isHostileZone ? 0.006 : 0);
     this.fog.density = THREE.MathUtils.damp(this.fog.density, targetDensity, 3.2, dt);
 
     const targetHemi = blackoutActive
       ? 0.015
       : isAlarm
         ? 0.07
-        : isStalker
-          ? cfg.hemiInt * 0.72
-          : isHostileZone
-            ? cfg.hemiInt * 0.55
-            : cfg.hemiInt;
+        : (isStalker ? cfgHemiInt * 0.78 : cfgHemiInt) * (1 - e * 0.46);
     this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemi, 5.0, dt);
-    _tmpColor.setHex(isAlarm ? 0x6b1212 : cfg.hemiSky);
+    _tmpColor.setHex(isAlarm ? 0x6b1212 : cfgHemiSky);
+    if (!isAlarm && e > 0.02) {
+      _tmpColor.lerp(_erosionColor, e * 0.4);
+    }
     this.hemiLight.color.lerp(_tmpColor, colorAlpha);
-    _tmpColor.setHex(cfg.hemiGround);
+    _tmpColor.setHex(cfgHemiGround);
     this.hemiLight.groundColor.lerp(_tmpColor, colorAlpha);
 
-    // Handheld flashlight subtly dips during blackout or distant entity sighting
+    // Handheld flashlight subtly dips during blackout, stalker sightings, or heavy nyctophobia erosion
     const targetFlash = flashlightOn ? 1 : 0;
     this.flashlightPower = THREE.MathUtils.damp(this.flashlightPower, targetFlash, 11, dt);
     const chaseFlicker = blackoutActive
       ? 0.04
-      : isStalker && Math.sin(elapsed * 29) > 0.88
-        ? 0.65
+      : (isStalker || e > 0.55) && Math.sin(elapsed * 29) > 0.88
+        ? 0.62
         : 1.0;
     this.flashlight.intensity = 52 * this.flashlightPower * chaseFlicker;
 
@@ -423,8 +461,8 @@ export class AtmosphericLightingRig {
       if (anchor.flickerRate > 6 && waveA * waveB < -0.58) {
         mod = 0.08;
         flickering = true;
-      } else if (isHostileZone && waveB < -0.68) {
-        mod = 0.18;
+      } else if ((isHostileZone || e > 0.35) && waveB < -0.72 + e * 0.22) {
+        mod = 0.16;
         flickering = true;
       }
 
@@ -438,10 +476,13 @@ export class AtmosphericLightingRig {
         }
       } else {
         pl.color.copy(anchor.baseColor);
-        const dimFactor = isStalker ? 0.72 : isHostileZone ? 0.64 : 0.92;
+        if (e > 0.05) {
+          pl.color.lerp(_erosionLightColor, e * 0.38);
+        }
+        const dimFactor = (isStalker ? 0.74 : 0.92) * (1 - e * 0.42);
         pl.intensity = anchor.baseIntensity * mod * dimFactor;
         if (anchor.emissiveMat) {
-          anchor.emissiveMat.emissive.copy(anchor.baseColor);
+          anchor.emissiveMat.emissive.copy(pl.color);
           anchor.emissiveMat.emissiveIntensity = Math.max(0.12, 1.65 * mod * dimFactor);
         }
       }
