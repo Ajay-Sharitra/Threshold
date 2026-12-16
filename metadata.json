@@ -1,0 +1,6 @@
+{
+  "name": "Threshold",
+  "description": "Real-time procedurally generated infinite liminal space explorer featuring eerie hallways, abandoned 1990s malls, dynamic anomalies, shifting room layouts, retro VHS optics, and 3D spatial audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
