@@ -3086,6 +3086,321 @@ export function buildSupermarketShelvingAisle(
   return group;
 }
 
+/**
+ * Realistic Level 0 Backrooms Architectural Wall Details:
+ * Grounded electrical outlet faceplate, stamped metal return-air vent grille, and subtle light switch box.
+ * Mounts cleanly flush against any closed wall or corridor furring face (local +Z faces into room).
+ */
+export function buildBackroomsWallDetail(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  rng: SeededRandom,
+): THREE.Group {
+  const group = new THREE.Group();
 
+  // Duplex electrical wall outlet near baseboard (authentic 0.36m off floor)
+  const ox = rng.range(-1.4, 1.4);
+  const plate = new THREE.Mesh(geo.box, mats.houseTrimWhite);
+  plate.scale.set(0.085, 0.13, 0.014);
+  plate.position.set(ox, 0.36, 0.008);
+  group.add(plate);
 
+  for (const sy of [0.335, 0.385]) {
+    const slot = new THREE.Mesh(geo.box, mats.darkSteel);
+    slot.scale.set(0.044, 0.028, 0.016);
+    slot.position.set(ox, sy, 0.01);
+    group.add(slot);
+  }
+
+  // Metal HVAC return-air vent grille near floor or upper soffit
+  if (rng.chance(0.7)) {
+    const vx = ox > 0 ? -rng.range(0.65, 1.45) : rng.range(0.65, 1.45);
+    const highVent = rng.chance(0.45);
+    const vy = highVent ? 2.45 : 0.42;
+    const frame = new THREE.Mesh(geo.box, mats.brushedAluminum);
+    frame.scale.set(0.46, 0.24, 0.022);
+    frame.position.set(vx, vy, 0.012);
+    group.add(frame);
+
+    const cavity = new THREE.Mesh(geo.box, mats.darkInterior);
+    cavity.scale.set(0.4, 0.18, 0.018);
+    cavity.position.set(vx, vy, 0.017);
+    group.add(cavity);
+
+    for (let i = 0; i < 4; i++) {
+      const louver = new THREE.Mesh(geo.box, mats.brushedAluminum);
+      louver.scale.set(0.39, 0.014, 0.016);
+      louver.position.set(vx, vy - 0.06 + i * 0.04, 0.024);
+      louver.rotation.x = 0.25;
+      group.add(louver);
+    }
+  }
+
+  // Aged commercial light switch plate (1.18m height)
+  if (rng.chance(0.55)) {
+    const sx = rng.range(-1.1, 1.1);
+    const swPlate = new THREE.Mesh(geo.box, mats.houseTrimWhite);
+    swPlate.scale.set(0.08, 0.125, 0.015);
+    swPlate.position.set(sx, 1.18, 0.008);
+    group.add(swPlate);
+
+    const toggle = new THREE.Mesh(geo.box, mats.darkSteel);
+    toggle.scale.set(0.018, 0.036, 0.026);
+    toggle.position.set(sx, 1.18, 0.018);
+    toggle.rotation.x = -0.3;
+    group.add(toggle);
+  }
+
+  return group;
+}
+
+export type ImpossibleGeometryVariant =
+  | 'ceiling_stairs'
+  | 'nested_hallway'
+  | 'inverted_doorway'
+  | 'skewed_pillars';
+
+/**
+ * Phase 1+ Non-Euclidean Impossible Geometry Setpieces:
+ * Realistic commercial drywall/carpet/wood construction obeying impossible architectural rules —
+ * stairs terminating dead into the solid drop ceiling, recursively shrinking hallway portals,
+ * an upside-down office door bolted cleanly to the ceiling, or gravity-warped leaning columns.
+ */
+export function buildImpossibleGeometrySetpiece(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  variant: ImpossibleGeometryVariant,
+  height: number,
+  rng: SeededRandom,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  if (variant === 'ceiling_stairs') {
+    // 10 carpeted steps climbing straight up into the solid acoustic ceiling with a dead drywall stopper!
+    const steps = 10;
+    const width = 1.48;
+    const totalDepth = 2.6;
+    const totalRise = Math.min(height - 0.18, 2.85);
+    const stepD = totalDepth / steps;
+    const stepH = totalRise / steps;
+
+    for (let i = 0; i < steps; i++) {
+      const h = (i + 1) * stepH;
+      const tread = new THREE.Mesh(geo.box, mats.hallwayCarpet);
+      tread.scale.set(width, h, stepD + 0.02);
+      tread.position.set(0, h * 0.5, totalDepth * 0.5 - stepD * (i + 0.5));
+      tread.castShadow = true;
+      tread.receiveShadow = true;
+      group.add(tread);
+
+      const nosing = new THREE.Mesh(geo.box, mats.baseboard);
+      nosing.scale.set(width + 0.02, 0.025, 0.035);
+      nosing.position.set(0, h, totalDepth * 0.5 - stepD * i);
+      group.add(nosing);
+    }
+
+    // Drywall side stringer & solid dead-end bulkhead directly blocking the top step at ceiling level
+    const sideWall = new THREE.Mesh(geo.box, mats.hallwayWall);
+    sideWall.scale.set(0.14, height - 0.02, totalDepth + 0.12);
+    sideWall.position.set(-width * 0.5 - 0.07, (height - 0.02) * 0.5, 0);
+    sideWall.castShadow = true;
+    sideWall.receiveShadow = true;
+    group.add(sideWall);
+
+    // Steel handrail running straight into the solid ceiling tile!
+    const railLen = Math.hypot(totalDepth, totalRise);
+    const railAngle = Math.atan2(totalRise, totalDepth);
+    const rail = new THREE.Mesh(geo.cyl8, mats.brushedAluminum);
+    rail.scale.set(0.052, railLen, 0.052);
+    rail.position.set(width * 0.5 - 0.04, totalRise * 0.5 + 0.65, 0);
+    rail.rotation.x = Math.PI * 0.5 - railAngle;
+    group.add(rail);
+
+    addContactShadow(group, mats, geo, width + 0.35, totalDepth + 0.35);
+    return group;
+  }
+
+  if (variant === 'nested_hallway') {
+    // Recursively shrinking office doorway frames telescoping into an impossible pitch-black recess
+    // Designed to mount flush against a closed wall (+Z faces out into the room)
+    const frameCount = 5;
+    let w = 2.05;
+    let h = Math.min(2.38, height - 0.25);
+
+    const abyss = new THREE.Mesh(geo.plane, mats.darkInterior);
+    abyss.scale.set(w - 0.08, h - 0.05, 1);
+    abyss.position.set(0, h * 0.5, 0.02);
+    group.add(abyss);
+
+    for (let i = 0; i < frameCount; i++) {
+      const zOff = 0.06 + (frameCount - 1 - i) * 0.12;
+      const thick = 0.085 - i * 0.008;
+      const mat = i % 2 === 0 ? mats.warmWood : mats.hallwayWall;
+
+      const left = new THREE.Mesh(geo.box, mat);
+      left.scale.set(thick, h, 0.11);
+      left.position.set(-w * 0.5, h * 0.5, zOff);
+      left.castShadow = true;
+      group.add(left);
+
+      const right = new THREE.Mesh(geo.box, mat);
+      right.scale.set(thick, h, 0.11);
+      right.position.set(w * 0.5, h * 0.5, zOff);
+      right.castShadow = true;
+      group.add(right);
+
+      const top = new THREE.Mesh(geo.box, mat);
+      top.scale.set(w + thick, thick, 0.11);
+      top.position.set(0, h, zOff);
+      top.castShadow = true;
+      group.add(top);
+
+      // Tiny miniature baseboard strips inside each receding frame
+      const miniBb = new THREE.Mesh(geo.box, mats.baseboard);
+      miniBb.scale.set(w - thick, 0.055 * (1 - i * 0.12), 0.03);
+      miniBb.position.set(0, 0.03, zOff - 0.02);
+      group.add(miniBb);
+
+      w *= 0.78;
+      h *= 0.8;
+    }
+
+    return group;
+  }
+
+  if (variant === 'inverted_doorway') {
+    // A full realistic office wooden door + trim frame bolted cleanly UPSIDE-DOWN flat on the ceiling!
+    const doorW = 1.05;
+    const doorH = 2.15;
+
+    const frame = new THREE.Mesh(geo.box, mats.baseboard);
+    frame.scale.set(doorW + 0.18, 0.09, doorH + 0.18);
+    frame.position.set(0, height - 0.05, 0);
+    group.add(frame);
+
+    const leaf = new THREE.Mesh(geo.box, mats.doorWoodPanel);
+    leaf.scale.set(doorW, 0.06, doorH);
+    leaf.position.set(0, height - 0.08, 0);
+    leaf.castShadow = true;
+    group.add(leaf);
+
+    // Brass doorknob hanging downward from the ceiling door!
+    const knob = new THREE.Mesh(geo.sphere, mats.brassHardware);
+    knob.scale.set(0.05, 0.05, 0.05);
+    knob.position.set(doorW * 0.34, height - 0.14, 0.12);
+    group.add(knob);
+
+    // Subtle hanging rubber baseboard strip running along the ceiling edge beside it
+    const ceilBb = new THREE.Mesh(geo.box, mats.baseboard);
+    ceilBb.scale.set(2.8, 0.08, 0.04);
+    ceilBb.position.set(0, height - 0.04, doorH * 0.5 + 0.25);
+    group.add(ceilBb);
+
+    return group;
+  }
+
+  // 'skewed_pillars': Pair of non-Euclidean leaning wallpaper columns & tilted drop-ceiling beam
+  const leanSign = rng.chance(0.5) ? 1 : -1;
+  for (const side of [-1, 1]) {
+    const pillar = new THREE.Mesh(geo.box, mats.hallwayWall);
+    pillar.scale.set(0.46, height + 0.25, 0.46);
+    pillar.position.set(side * 1.15, height * 0.5, side * 0.45);
+    pillar.rotation.z = leanSign * side * 0.14;
+    pillar.rotation.x = side * 0.07;
+    pillar.castShadow = true;
+    pillar.receiveShadow = true;
+    group.add(pillar);
+
+    const trim = new THREE.Mesh(geo.box, mats.baseboard);
+    trim.scale.set(0.5, 0.14, 0.5);
+    trim.position.set(side * 1.15 - leanSign * side * 0.2, 0.07, side * 0.45);
+    group.add(trim);
+  }
+
+  const skewedBeam = new THREE.Mesh(geo.box, mats.hallwayWall);
+  skewedBeam.scale.set(3.2, 0.44, 0.52);
+  skewedBeam.position.set(0, height - 0.35, 0);
+  skewedBeam.rotation.z = leanSign * 0.11;
+  skewedBeam.rotation.y = 0.24;
+  skewedBeam.castShadow = true;
+  group.add(skewedBeam);
+
+  return group;
+}
+
+/**
+ * 1996 Facility Exit Clearance Terminal (grounded steel cart + beige CRT monitor + keyboard):
+ * Sits unsuspectingly against the opening Backrooms corridor wall inviting the player to sign in
+ * to unlock "Emergency Exit #01" — silently feeding their real name to the Predator AI!
+ */
+export function buildBackroomsIntakeTerminal(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+): THREE.Group {
+  const group = new THREE.Group();
+  addContactShadow(group, mats, geo, 1.05, 0.72);
+
+  // Rolling industrial steel AV cart (grounded at y=0, 0.92m high)
+  const topShelf = new THREE.Mesh(geo.box, mats.darkSteel);
+  topShelf.scale.set(0.86, 0.05, 0.54);
+  topShelf.position.set(0, 0.9, 0.3);
+  topShelf.castShadow = true;
+  topShelf.receiveShadow = true;
+  group.add(topShelf);
+
+  const midShelf = new THREE.Mesh(geo.box, mats.darkSteel);
+  midShelf.scale.set(0.82, 0.04, 0.5);
+  midShelf.position.set(0, 0.48, 0.3);
+  group.add(midShelf);
+
+  for (const lx of [-0.38, 0.38]) {
+    for (const lz of [0.06, 0.54]) {
+      const leg = new THREE.Mesh(geo.box, mats.brushedAluminum);
+      leg.scale.set(0.045, 0.9, 0.045);
+      leg.position.set(lx, 0.45, lz);
+      group.add(leg);
+    }
+  }
+
+  // 1996 beige CRT monitor casing + glowing green phosphor clearance display
+  const monitor = new THREE.Mesh(geo.box, mats.houseTrimWhite);
+  monitor.scale.set(0.56, 0.44, 0.4);
+  monitor.position.set(0, 1.15, 0.26);
+  monitor.castShadow = true;
+  group.add(monitor);
+
+  const screen = new THREE.Mesh(geo.plane, mats.intakeTerminalScreen);
+  screen.scale.set(0.46, 0.31, 1);
+  screen.position.set(0, 1.16, 0.465);
+  group.add(screen);
+
+  // Mechanical beige keyboard resting cleanly in front of CRT
+  const keyboard = new THREE.Mesh(geo.box, mats.houseTrimWhite);
+  keyboard.scale.set(0.46, 0.035, 0.16);
+  keyboard.position.set(0, 0.945, 0.48);
+  keyboard.rotation.x = 0.12;
+  group.add(keyboard);
+
+  // Subtle green facility overhead nameplate mounted above the terminal
+  const headerPlate = new THREE.Mesh(geo.box, mats.exitSignGreen);
+  headerPlate.scale.set(0.72, 0.2, 0.04);
+  headerPlate.position.set(0, 1.72, 0.03);
+  group.add(headerPlate);
+
+  return group;
+}
+
+/**
+ * Smeared Crimson 3D Wall Graffiti Manifestation:
+ * Placed flush against the corridor wall ahead of the player during the dramatic name reveal!
+ */
+export function buildNameWallGraffiti(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geo.plane, mats.nameGraffitiMat);
+  mesh.scale.set(2.35, 1.12, 1);
+  mesh.visible = false;
+  return mesh;
+}
 

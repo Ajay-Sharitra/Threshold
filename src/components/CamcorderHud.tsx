@@ -126,8 +126,12 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
       <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between px-8 pt-7">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5">
-            <h1 className="font-vhs text-sm font-semibold tracking-wider text-[#f0ede2]">
-              THRESHOLD
+            <h1
+              className={`font-vhs text-sm font-semibold tracking-wider ${
+                hud.hudHijackText ? 'text-[#ff4a3d]' : 'text-[#f0ede2]'
+              }`}
+            >
+              {hud.hudHijackText ?? 'THRESHOLD'}
             </h1>
             <span className="font-vhs text-xs text-white/55" aria-hidden="true">
               ·
@@ -159,12 +163,23 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
               Dread {hud.dreadLevel}%
             </span>
           </div>
-          {hud.adaptedBiomeLabel && (
+          <div
+            className={`font-vhs text-xs ${
+              hud.aiPhase === 0
+                ? 'text-[#d9c38c]/80'
+                : hud.aiPhase === 1
+                  ? 'text-[#c6b5f5]/90'
+                  : 'text-[#ff9478]/92'
+            }`}
+          >
+            {hud.aiPhaseLabel} · {hud.aiIntelligencePct}%
+          </div>
+          {hud.adaptedBiomeLabel && hud.aiPhase >= 1 && (
             <div className="font-vhs text-xs text-[#f29f6d]/90">
               Hostile Adaptation · {hud.adaptedBiomeLabel}
             </div>
           )}
-          {hud.neuralSteps > 0 && (
+          {hud.neuralSteps > 0 && hud.aiPhase >= 1 && (
             <div className="font-vhs text-xs text-[#c6b5f5]/85">
               Neural Predict {hud.neuralAccuracyPct}% · Next: {hud.neuralPredictedMove}
             </div>
@@ -178,13 +193,27 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
           </div>
         )}
 
-        {/* Right VHS Camcorder Tape Timecode & Date Stamp */}
+        {/* Right VHS Camcorder Tape Timecode & Date Stamp (hijacked crimson when AI targets player!) */}
         <div className="text-right space-y-1">
-          <div className="font-vhs text-sm font-medium tracking-wider text-[#f0ede2]">
-            PLAY {formatTimecode(hud.tapeSeconds)}
+          <div
+            className={`font-vhs text-sm font-medium tracking-wider ${
+              hud.hudHijackText ? 'text-[#ff574a]' : 'text-[#f0ede2]'
+            }`}
+          >
+            {hud.hudHijackText
+              ? `REC · ${formatTimecode(hud.tapeSeconds)}`
+              : `PLAY ${formatTimecode(hud.tapeSeconds)}`}
           </div>
-          <div className="font-vhs text-xs text-white/65">
-            SP · OCT 14 1996
+          <div
+            className={`font-vhs text-xs ${
+              hud.hudHijackText ? 'text-[#ff8a80]' : 'text-white/65'
+            }`}
+          >
+            {hud.hudHijackText
+              ? hud.playerName
+                ? `SUBJECT · ${hud.playerName.toUpperCase()}`
+                : 'SUBJECT · LOCATED'
+              : 'SP · OCT 14 1996'}
           </div>
         </div>
       </header>

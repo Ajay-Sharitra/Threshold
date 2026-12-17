@@ -395,17 +395,14 @@ export class PredatorBrain {
 
       if (parsed.levelWeights) {
         for (const b of ALL_BIOMES) {
-          // Carry over 40% of previous playthrough's Lw memory so each run stays fresh yet remembers patterns!
+          // Carry over 40% of previous playthrough's Lw memory so the AI remembers player patterns!
           const prev = Number(parsed.levelWeights[b] ?? 0);
           this.levelWeights[b] = Number.isFinite(prev) ? prev * 0.4 : 0;
         }
       }
-      if (parsed.erosionStages) {
-        for (const b of ALL_BIOMES) {
-          // Remember mild residual trauma from previous runs (capped at 1.4 so every run still builds smoothly!)
-          const prevE = Number(parsed.erosionStages[b] ?? 0);
-          this.erosionStages[b] = Number.isFinite(prevE) ? Math.min(1.4, prevE * 0.35) : 0;
-        }
+      // Every new run starts clean & uncorrupted from the beginning (erosion builds fresh from 0)
+      for (const b of ALL_BIOMES) {
+        this.erosionStages[b] = 0;
       }
       if (parsed.actionWeights) {
         Object.assign(this.pw, createDefaultActionWeights(), parsed.actionWeights);

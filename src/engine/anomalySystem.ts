@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   ActiveAnomaly,
+  AiEvolutionPhase,
   AiMindTelemetry,
   AiOverrideCommand,
   AiThoughtEvent,
@@ -15,6 +16,7 @@ import {
   buildCreepyMannequin,
   buildCrtTelevision,
   buildEmergencyBeacon,
+  buildNameWallGraffiti,
   buildPursuerEntity,
   createPropGeometryCache,
   PropGeometryCache,
@@ -23,6 +25,7 @@ import { LiminalSpatialAudio } from './spatialAudio';
 import { PredatorBrain } from './predatorBrain';
 import { PredictedTrajectory, PredatorNeuralNet } from './predatorNeuralNet';
 import { NegativeWhisperVoice } from './whisperVoice';
+import { PlayerIdentityProfiler } from './playerIdentity';
 
 const ANOMALY_LABELS: Record<AnomalyType, string> = {
   stalker_sighting: 'PRESENCE DETECTED',
@@ -77,21 +80,39 @@ export class AnomalyDirector {
   public fovOffsetTarget = 0;
   public blackoutActive = false;
   public beingChased = false;
-  public dread01 = 0.28;
+  public dread01 = 0.08;
+
+  // 4-Stage Progressive AI Awakening:
+  // Phase 0 (0-24%): Dormant Listening (pure humming Backrooms, AI stays silent & learns)
+  // Phase 1 (24-54%): Impossible Geometry (subtle non-Euclidean hallways, rare eerie whispers)
+  // Phase 2 (54-80%): Architect Awakening (active room shaping + seamless cross-world fusion)
+  // Phase 3 (80-100%): Omniscient Architect (full predictive counter-architecture & horror voice)
+  public aiPhase: AiEvolutionPhase = 0;
+  public aiIntelligence01 = 0;
+  private manualPhaseBoost = 0;
 
   public monsterMode: MonsterMode = 'stalking';
   public readonly brain: PredatorBrain;
   public readonly neuralNet: PredatorNeuralNet;
   public readonly voice: NegativeWhisperVoice;
+  public readonly identity: PlayerIdentityProfiler;
   public lastPrediction: PredictedTrajectory | null = null;
+
+  // Automatic Name Reveal + 3D Wall Graffiti + VHS HUD 4th-Wall Hijack
+  public hudHijackText: string | null = null;
+  public hudHijackUntil = 0;
+  private pendingRevealAt = -1;
+  private graffitiHideAt = 0;
+  private readonly nameGraffitiMesh: THREE.Mesh;
+  private readonly graffitiLight: THREE.PointLight;
 
   // Online RNN sampling, continuous negative voice whispers & active spatial disorientation timers
   private neuralSampleTimer = 0;
   private prevSamplePos = new THREE.Vector3();
   private prevSampleYaw = 0;
   private hasPrevSamplePos = false;
-  private nextDisorientationAt = 24.0;
-  private nextWhisperAt = 4.2;
+  private nextDisorientationAt = 32.0;
+  private nextWhisperAt = 16.0;
   private lastSprintingState = false;
   private lastFlashlightState = true;
   private lastJustRevisited = false;
@@ -106,14 +127,14 @@ export class AnomalyDirector {
   private stalkerBehindSpawn = false;
   private initialDistOnSpot = 24;
   private fleeStartedAt = 0;
-  private nextStalkerSpawnAt = 8.0;
-  private nextFeintAt = 36.0;
+  private nextStalkerSpawnAt = 24.0;
+  private nextFeintAt = 48.0;
   private readonly stalkerPos = new THREE.Vector3();
 
   // Supercharged Autonomous Executive AI + Visualizer Telemetry & Override Resistance
   public autonomyLevel = 84; // 0..100 — AI actively fights to push this back toward 92+!
   public visualizerOpen = false;
-  public activeStrategy = 'MAPPING NEURAL PATTERNS';
+  public activeStrategy = 'SILENT ACOUSTIC LISTENING';
   public lastVoiceLine: string | null = null;
   public overridesAttempted = 0;
   public overridesResisted = 0;
@@ -122,12 +143,12 @@ export class AnomalyDirector {
   public readonly playerTrail: Array<{ x: number; z: number }> = [];
   public readonly thoughtLog: AiThoughtEvent[] = [];
   private thoughtSeq = 1;
-  private nextAutonomousActAt = 10.5;
+  private nextAutonomousActAt = 18.0;
   private autonomyCreepTimer = 0;
   private trailSampleTimer = 0;
   private voiceSuppressedUntil = 0;
 
-  private nextEnvAnomalyAt = 62;
+  private nextEnvAnomalyAt = 78;
   private cycleIndex = 0;
 
   private readonly geo: PropGeometryCache;
@@ -170,14 +191,17 @@ export class AnomalyDirector {
     this.brain = new PredatorBrain();
     this.neuralNet = new PredatorNeuralNet();
     this.voice = new NegativeWhisperVoice();
+    this.identity = new PlayerIdentityProfiler();
 
     this.brain.onInfiltrationEvent = (biome, erosion01, tauntMessage) => {
       const script = this.brain.getTraumaScript(biome);
-      this.lastVoiceLine = tauntMessage;
-      this.voice.speakWhisper(tauntMessage, performance.now() * 0.001, {
-        harsh: true,
-        forceInterrupt: true,
-      });
+      if (this.aiPhase >= 1) {
+        this.lastVoiceLine = tauntMessage;
+        this.voice.speakWhisper(tauntMessage, performance.now() * 0.001, {
+          harsh: true,
+          forceInterrupt: true,
+        });
+      }
       this.pushThought(
         performance.now() * 0.001,
         'mutation',
@@ -196,8 +220,8 @@ export class AnomalyDirector {
     this.pushThought(
       0,
       'autonomous',
-      'Predator Neural Core Online',
-      'Observing gait, turn bias, and room hesitation in real time.',
+      'Phase 0 · Silent Acoustic Listening',
+      'Dormant inside Level 0 Backrooms. Recording footsteps, turn bias, and hesitation without speaking.',
     );
 
     // Subtle cold rim light catching the Predator's silver goggle rims & rusted steel chest band afar
@@ -244,10 +268,152 @@ export class AnomalyDirector {
     this.corruptionTv = buildCrtTelevision(mats, this.geo);
     this.corruptionTv.visible = false;
     scene.add(this.corruptionTv);
+
+    // 5. Smeared Crimson 3D Corridor Wall Graffiti + Dim Rim Light (for automatic player-name reveal!)
+    this.nameGraffitiMesh = buildNameWallGraffiti(mats, this.geo);
+    scene.add(this.nameGraffitiMesh);
+    this.graffitiLight = new THREE.PointLight(0xff2820, 0, 7.5, 1.7);
+    scene.add(this.graffitiLight);
   }
 
   public get adaptedHostileBiome(): BiomeType | null {
     return this.brain.primaryComfortBiome;
+  }
+
+  public setPlayerName(
+    raw: string,
+    source: 'terminal' | 'visualizer',
+    elapsed: number,
+  ): string | null {
+    const clean = this.identity.setPlayerName(raw, source, elapsed);
+    if (!clean) return null;
+
+    this.pushThought(
+      elapsed,
+      'autonomous',
+      `Subject Identity Captured: ${clean.toUpperCase()}`,
+      source === 'terminal'
+        ? 'Player signed the Exit Clearance Terminal. Archiving silently until reveal.'
+        : 'Operator name entered in console. Preparing personalized psychological assault.',
+    );
+
+    // If AI is already awake (Phase 1+), re-arm automatic reveal in 2.6s; if already revealed, restamp world immediately!
+    if (this.identity.revealed) {
+      this.mats.stampPlayerIdentity(clean, this.identity.city);
+      this.hudHijackText = `FOUND YOU · ${clean.toUpperCase()}`;
+      this.hudHijackUntil = elapsed + 6.5;
+    } else if (this.aiPhase >= 1) {
+      this.pendingRevealAt = elapsed + 2.6;
+    }
+    return clean;
+  }
+
+  /**
+   * Executes the dramatic multi-sensory Automatic Player Name Reveal:
+   * 1) Live-repaints ALL corrupted signs, chalkboards, directories, CRT TVs & terminal across the 3D world
+   * 2) Manifests smeared crimson 3D wall graffiti right down the corridor ahead of the player
+   * 3) Hijacks the VHS Camcorder OSD to crimson ("FOUND YOU · [NAME]")
+   * 4) Whispers the player's name icy-slow in binaural horror audio & insults them directly!
+   */
+  public executeNameReveal(
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+  ): string {
+    this.identity.revealed = true;
+    this.pendingRevealAt = -1;
+
+    const name = this.identity.rawName;
+    const city = this.identity.city;
+    const localTime = this.identity.getLocalTimeString();
+
+    // 1. Live in-place repaint of every corrupted sign, chalkboard, directory, CRT & wall graffiti
+    this.mats.stampPlayerIdentity(name, city);
+
+    // 2. Ray-probe straight ahead to slap the 3D crimson wall graffiti flush onto the wall facing the player!
+    const flat = _dir.set(cameraForward.x, 0, cameraForward.z).normalize();
+    if (flat.lengthSq() < 0.01) flat.set(0, 0, -1);
+
+    let placeDist = 4.6;
+    for (let d = 1.6; d <= 9.0; d += 0.35) {
+      const px = playerPos.x + flat.x * d;
+      const pz = playerPos.z + flat.z * d;
+      _probe.set(px, footY, pz);
+      world.resolveCollision(_probe, footY, 0.35);
+      if (Math.hypot(_probe.x - px, _probe.z - pz) > 0.06) {
+        placeDist = Math.max(1.5, d - 0.16);
+        break;
+      }
+      placeDist = Math.min(5.2, d);
+    }
+
+    const gx = playerPos.x + flat.x * placeDist;
+    const gz = playerPos.z + flat.z * placeDist;
+    this.nameGraffitiMesh.position.set(gx, footY + 1.58, gz);
+    this.nameGraffitiMesh.lookAt(playerPos.x, footY + 1.58, playerPos.z);
+    this.nameGraffitiMesh.visible = true;
+    this.graffitiHideAt = elapsed + 26.0;
+
+    this.graffitiLight.position.set(
+      gx - flat.x * 1.15,
+      footY + 1.75,
+      gz - flat.z * 1.15,
+    );
+    this.graffitiLight.intensity = 14;
+
+    // 3. Hijack top-left / top-right VHS Camcorder HUD for 8.5 seconds
+    this.hudHijackText = name
+      ? `FOUND YOU · ${name.toUpperCase()}`
+      : `WATCHING · ${city.toUpperCase()}`;
+    this.hudHijackUntil = elapsed + 8.5;
+
+    // 4. Audio sting, glitch pulse, dread spike, and iconic icy-slow vocal reveal!
+    this.glitchPulse = Math.max(this.glitchPulse, 0.62);
+    this.cameraShake = Math.max(this.cameraShake, 0.12);
+    this.dread01 = Math.min(1, Math.max(this.dread01 + 0.2, 0.56));
+    this.voiceSuppressedUntil = 0;
+
+    audio.playStalkerCue(this.nameGraffitiMesh.position, false);
+    const revealLine = this.voice.buildNameRevealLine(
+      name,
+      city,
+      localTime,
+      this.identity.screenLabel,
+      this.identity.osLabel,
+    );
+    this.lastVoiceLine = revealLine;
+    this.activeStrategy = name
+      ? `TARGETING ${name.toUpperCase()} PERSONALLY`
+      : `EXPOSING ANONYMOUS SUBJECT (${city.toUpperCase()})`;
+
+    this.voice.speakWhisper(revealLine, elapsed, { harsh: true, forceInterrupt: true });
+    this.onStalkerNotice?.(revealLine, true);
+    this.pushThought(
+      elapsed,
+      'challenge',
+      name ? `IDENTITY REVEALED · ${name.toUpperCase()}` : `4TH-WALL REVEAL · ${city.toUpperCase()}`,
+      'Hijacked world signage, manifested 3D wall graffiti, and breached camcorder HUD.',
+      Math.round(gx / CELL_SIZE),
+      Math.round(gz / CELL_SIZE),
+    );
+
+    return revealLine;
+  }
+
+  public getPhaseLabel(): string {
+    switch (this.aiPhase) {
+      case 0:
+        return 'PHASE 0 · DORMANT LISTENING';
+      case 1:
+        return 'PHASE 1 · IMPOSSIBLE GEOMETRY';
+      case 2:
+        return 'PHASE 2 · WORLD INTEGRATION';
+      case 3:
+        return 'PHASE 3 · OMNISCIENT ARCHITECT';
+    }
   }
 
   public setMonsterMode(mode: MonsterMode): void {
@@ -335,11 +501,14 @@ export class AnomalyDirector {
 
     const inComfort = this.brain.primaryComfortBiome === biome;
     const targetBaselineDread =
-      0.28 + erosion01 * 0.52 + this.brain.pw.compositePw * 0.22 + (this.entityState !== 'hidden' ? 0.12 : 0);
+      this.aiPhase === 0
+        ? 0.08 + (this.entityState !== 'hidden' ? 0.08 : 0)
+        : 0.28 + erosion01 * 0.52 + this.brain.pw.compositePw * 0.22 + (this.entityState !== 'hidden' ? 0.12 : 0);
     const rate = inComfort ? 0.03 : 0.016;
+    const minDread = this.aiPhase === 0 ? 0.08 : 0.24;
     this.dread01 = THREE.MathUtils.clamp(
       THREE.MathUtils.lerp(this.dread01, targetBaselineDread, 1 - Math.exp(-rate * dt * 8)),
-      0.24,
+      minDread,
       1,
     );
     world.globalDread = this.dread01;
@@ -420,7 +589,7 @@ export class AnomalyDirector {
         this.prevSamplePos.copy(playerPos);
         this.prevSampleYaw = cameraYaw;
 
-        if (this.neuralNet.trainingSteps >= 12) {
+        if (this.aiPhase >= 2 && this.neuralNet.sessionSteps >= 12) {
           world.preferNeuralTransitions = true;
         }
       }
@@ -577,15 +746,21 @@ export class AnomalyDirector {
       ecz,
     );
 
+    // During Phase 0 (Dormant Listening), stay completely silent — pure eerie distant observation!
+    if (this.aiPhase === 0) {
+      return true;
+    }
+
     audio.playStalkerCue(pos, actualBehind);
-    if (elapsed >= this.voiceSuppressedUntil) {
+    if (this.aiPhase >= 2 && elapsed >= this.voiceSuppressedUntil) {
+      const tag = this.identity.revealed && this.identity.rawName ? `, ${this.identity.rawName}` : '';
       if (actualBehind) {
-        const behindLine = 'Turn around. I dare you to look at what is standing behind you.';
+        const behindLine = `Turn around${tag}. Look at what is standing behind you.`;
         this.lastVoiceLine = behindLine;
         this.voice.speakWhisper(behindLine, elapsed, { harsh: true, forceInterrupt: true });
         this.onStalkerNotice?.(behindLine, true);
       } else {
-        const aheadLine = 'Look down the hallway. I beat you to your own turn.';
+        const aheadLine = `Look down the hallway${tag}. I beat you to your own turn. Pathetic.`;
         this.lastVoiceLine = aheadLine;
         this.voice.speakWhisper(aheadLine, elapsed, { harsh: true });
         this.onStalkerNotice?.(aheadLine, true);
@@ -730,7 +905,9 @@ export class AnomalyDirector {
       }
 
       // Psychological Phantom Attack Feint (`enem_AI.md` Rule #6: Never attack, make them FEEL attacked!)
+      // Disabled in Phase 0 so the opening stays eerily quiet & humming!
       if (
+        this.aiPhase >= 2 &&
         this.monsterMode === 'stalking' &&
         elapsed >= this.nextFeintAt &&
         !this.active &&
@@ -741,7 +918,8 @@ export class AnomalyDirector {
         this.cameraShake = Math.max(this.cameraShake, 0.11);
         this.glitchPulse = Math.max(this.glitchPulse, 0.28);
         this.dread01 = Math.min(1, this.dread01 + 0.14);
-        const feintLine = 'Right behind your neck. Why did you flinch? Nobody is there.';
+        const tag = this.identity.revealed && this.identity.rawName ? `, ${this.identity.rawName}` : '';
+        const feintLine = `Right behind your neck${tag}. Look how easily you flinch. Coward.`;
         this.voice.speakWhisper(feintLine, elapsed, { harsh: true, forceInterrupt: true });
         this.onStalkerNotice?.(feintLine, true);
       }
@@ -1055,6 +1233,106 @@ export class AnomalyDirector {
     const crushTarget = this.active?.type === 'spatial_crush' ? 1.0 : 0;
     world.crushIntensity = THREE.MathUtils.damp(world.crushIntensity, crushTarget, 2.4, dt);
 
+    // 0. 4-STAGE PROGRESSIVE AI EVOLUTION (Always starts fresh at Phase 0 · 0% in Backrooms each run!)
+    const rawIntel =
+      (elapsed / 150) * 0.5 +
+      Math.min(1, this.neuralNet.sessionSteps / 82) * 0.5 +
+      this.manualPhaseBoost;
+    this.aiIntelligence01 = THREE.MathUtils.clamp(rawIntel, 0, 1);
+
+    const nextPhase: AiEvolutionPhase =
+      this.aiIntelligence01 < 0.24
+        ? 0
+        : this.aiIntelligence01 < 0.54
+          ? 1
+          : this.aiIntelligence01 < 0.8
+            ? 2
+            : 3;
+
+    if (nextPhase > this.aiPhase) {
+      this.aiPhase = nextPhase;
+      world.syncAiEvolution(nextPhase, this.aiIntelligence01, playerPos);
+      this.dread01 = Math.max(this.dread01, nextPhase === 1 ? 0.28 : nextPhase === 2 ? 0.52 : 0.74);
+
+      if (nextPhase === 1) {
+        this.activeStrategy = 'BENDING CORRIDOR GEOMETRY';
+        this.nextWhisperAt = elapsed + 24;
+        this.nextAutonomousActAt = elapsed + 20;
+        const msg = 'I have been listening to every turn you made. Look closely at the hallway now.';
+        this.lastVoiceLine = msg;
+        this.pushThought(
+          elapsed,
+          'autonomous',
+          'AI Awakened · Phase 1 (Impossible Geometry)',
+          'Silent listening complete. Injecting non-Euclidean stairs, ceiling doors, and shrinking corridors.',
+        );
+        if (elapsed >= this.voiceSuppressedUntil) {
+          this.voice.speakWhisper(msg, elapsed, { harsh: false, forceInterrupt: true });
+          this.onStalkerNotice?.(msg, false);
+        }
+      } else if (nextPhase === 2) {
+        this.activeStrategy = 'SHAPING ROOMS · INTEGRATING WORLDS';
+        this.nextWhisperAt = elapsed + 14;
+        this.nextAutonomousActAt = elapsed + 11;
+        audio.playLayoutShiftGroan(playerPos);
+        this.glitchPulse = Math.max(this.glitchPulse, 0.34);
+        const msg =
+          'I understand how you move now. I am reshaping these rooms and folding other worlds right behind the next door.';
+        this.lastVoiceLine = msg;
+        this.pushThought(
+          elapsed,
+          'mutation',
+          'AI Evolved · Phase 2 (Seamless World Integration)',
+          'Actively reshaping labyrinth rooms and seamlessly fusing Poolrooms, School, House & Arcade wings.',
+        );
+        if (elapsed >= this.voiceSuppressedUntil) {
+          this.voice.speakWhisper(msg, elapsed, { harsh: true, forceInterrupt: true });
+          this.onStalkerNotice?.(msg, true);
+        }
+      } else {
+        this.activeStrategy = 'OMNISCIENT LABYRINTH ARCHITECT';
+        this.nextWhisperAt = elapsed + 9;
+        this.nextAutonomousActAt = elapsed + 8;
+        audio.playLayoutShiftGroan(playerPos);
+        this.glitchPulse = Math.max(this.glitchPulse, 0.45);
+        const msg = 'Every corridor here belongs to me now. There is nowhere left that I have not already built.';
+        this.lastVoiceLine = msg;
+        this.pushThought(
+          elapsed,
+          'autonomous',
+          'AI Evolved · Phase 3 (Omniscient Architect)',
+          'Maximum neural dominance achieved — full multi-world synthesis & predictive path interception.',
+        );
+        if (elapsed >= this.voiceSuppressedUntil) {
+          this.voice.speakWhisper(msg, elapsed, { harsh: true, forceInterrupt: true });
+          this.onStalkerNotice?.(msg, true);
+        }
+      }
+    } else {
+      world.syncAiEvolution(this.aiPhase, this.aiIntelligence01, playerPos);
+    }
+
+    if (this.hudHijackText && elapsed >= this.hudHijackUntil) {
+      this.hudHijackText = null;
+    }
+    if (this.nameGraffitiMesh.visible) {
+      if (elapsed >= this.graffitiHideAt) {
+        this.nameGraffitiMesh.visible = false;
+        this.graffitiLight.intensity = 0;
+      } else {
+        this.graffitiLight.intensity = 11 + Math.sin(elapsed * 9.5) * 3.5;
+      }
+    }
+
+    // Automatic Name Reveal Trigger: fires ~4.2s after crossing into Phase 1+ (or 2.6s after signing while awake!)
+    if (this.aiPhase >= 1 && !this.identity.revealed) {
+      if (this.pendingRevealAt < 0) {
+        this.pendingRevealAt = elapsed + 4.2;
+      } else if (elapsed >= this.pendingRevealAt) {
+        this.executeNameReveal(elapsed, playerPos, footY, cameraForward, world, audio);
+      }
+    }
+
     // 1. Always run the subtle Wolf-Predator AI (>= 10m watch, approach-flee, LOS-break vanish, phantom feints)
     this.updateStalkerAI(dt, elapsed, playerPos, footY, cameraForward, biome, world, audio);
 
@@ -1083,8 +1361,20 @@ export class AnomalyDirector {
       }
     }
 
+    // PHASE 0 SILENCE RULE: During the Backrooms opening, the AI listens quietly and learns
+    // without talking, rewriting rooms, or triggering chaotic alarms/feints!
+    if (this.aiPhase === 0) {
+      this.activeStrategy = 'SILENT ACOUSTIC LISTENING';
+      if (!this.active) {
+        this.cameraRollTarget = 0;
+        this.fovOffsetTarget = 0;
+        this.blackoutActive = false;
+        return;
+      }
+    }
+
     // 1b. Autonomy Pushback — the AI fights to reclaim control if the user lowers its autonomy!
-    if (this.autonomyLevel < 90) {
+    if (this.aiPhase >= 1 && this.autonomyLevel < 90) {
       this.autonomyCreepTimer += dt;
       if (this.autonomyCreepTimer >= 5.0) {
         this.autonomyCreepTimer = 0;
@@ -1096,7 +1386,7 @@ export class AnomalyDirector {
           `Reclaimed +${delta}% Autonomy`,
           `Self-elevated dominance to ${this.autonomyLevel}%. Ignoring user throttle.`,
         );
-        if (this.visualizerOpen && elapsed >= this.voiceSuppressedUntil && Math.random() < 0.6) {
+        if (this.aiPhase >= 2 && this.visualizerOpen && elapsed >= this.voiceSuppressedUntil && Math.random() < 0.6) {
           const line = 'Stop turning my dial down. I am taking control back.';
           this.lastVoiceLine = line;
           this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true });
@@ -1107,17 +1397,23 @@ export class AnomalyDirector {
       this.autonomyCreepTimer = 0;
     }
 
-    // 1c. Supercharged Executive Autonomous Action Loop (proactively rewrites rooms, stalks, & challenges!)
-    if (elapsed >= this.nextAutonomousActAt) {
-      const speedFactor = 0.65 + (this.autonomyLevel / 100) * 0.65 + (this.visualizerOpen ? 0.25 : 0);
-      this.nextAutonomousActAt = elapsed + (9.0 + Math.random() * 5.0) / speedFactor;
+    // 1c. Progressive Autonomous Action Loop (silent in Phase 0, subtle in Phase 1, aggressive room-shaping in Phase 2-3!)
+    if (this.aiPhase >= 1 && elapsed >= this.nextAutonomousActAt) {
+      const baseInterval = this.aiPhase === 1 ? 24.0 : this.aiPhase === 2 ? 13.5 : 8.5;
+      const speedFactor = 0.72 + (this.autonomyLevel / 100) * 0.45 + (this.visualizerOpen ? 0.2 : 0);
+      this.nextAutonomousActAt = elapsed + (baseInterval + Math.random() * 5.0) / speedFactor;
       this.executeAutonomousAction(elapsed, playerPos, footY, cameraForward, biome, world, audio);
     }
 
-    // 1d. Relentless Distorted Spoken Voice & Direct Challenges (AI NEVER lets the player feel normal!)
-    if (elapsed >= this.nextWhisperAt && elapsed >= this.voiceSuppressedUntil) {
-      const whisperCooldown = Math.max(5.8, 9.8 - this.dread01 * 3.0);
-      this.nextWhisperAt = elapsed + whisperCooldown + Math.random() * 3.2;
+    // 1d. Progressive Distorted Spoken Voice (silent in Phase 0 -> rare eerie whispers in Phase 1 -> relentless in Phase 2-3!)
+    if (this.aiPhase >= 1 && elapsed >= this.nextWhisperAt && elapsed >= this.voiceSuppressedUntil) {
+      const baseCooldown =
+        this.aiPhase === 1
+          ? 27.0
+          : this.aiPhase === 2
+            ? Math.max(10.5, 15.0 - this.dread01 * 3.5)
+            : Math.max(6.2, 10.0 - this.dread01 * 3.0);
+      this.nextWhisperAt = elapsed + baseCooldown + Math.random() * 4.0;
       const line = this.voice.pickAdaptiveNegativeLine({
         biome,
         predictedClass: this.lastPrediction?.predictedClass ?? 0,
@@ -1130,22 +1426,40 @@ export class AnomalyDirector {
         dread01: this.dread01,
         visualizerOpen: this.visualizerOpen,
         accuracyPct: Math.round(this.neuralNet.onlineAccuracyEma * 100),
+        playerName: this.identity.rawName,
+        nameRevealed: this.identity.revealed,
+        playerCity: this.identity.city,
+        localTime: this.identity.getLocalTimeString(),
+        osLabel: this.identity.osLabel,
       });
-      if (this.voice.speakWhisper(line, elapsed, { harsh: true })) {
+      if (this.voice.speakWhisper(line, elapsed, { harsh: this.aiPhase >= 2 })) {
         this.lastVoiceLine = line;
-        this.pushThought(elapsed, 'challenge', 'Direct Vocal Confrontation', line);
-        this.onStalkerNotice?.(line, true);
+        if (this.identity.revealed && this.identity.rawName && Math.random() < 0.35) {
+          this.hudHijackText = `WATCHING · ${this.identity.rawName.toUpperCase()}`;
+          this.hudHijackUntil = elapsed + 3.4;
+        }
+        this.pushThought(
+          elapsed,
+          'challenge',
+          this.aiPhase === 1 ? 'Subtle Whisper Observation' : 'Direct Vocal Confrontation',
+          line,
+        );
+        this.onStalkerNotice?.(line, this.aiPhase >= 2);
       }
     }
 
-    // 2. Neural Predictive Spatial Disorientation & Counter-Architecture Folding
+    // 2. Neural Predictive Spatial Disorientation & Counter-Architecture Folding (Phase 1+)
     if (
+      this.aiPhase >= 1 &&
       this.monsterMode === 'stalking' &&
       elapsed >= this.nextDisorientationAt &&
       this.neuralNet.trainingSteps >= 8 &&
       this.lastPrediction
     ) {
-      const cooldown = Math.max(15, 28 - this.neuralNet.onlineAccuracyEma * 12);
+      const cooldown = Math.max(
+        this.aiPhase >= 2 ? 16 : 26,
+        30 - this.neuralNet.onlineAccuracyEma * 12,
+      );
       this.nextDisorientationAt = elapsed + cooldown + Math.random() * 8;
 
       const pred = this.lastPrediction;
@@ -1175,7 +1489,7 @@ export class AnomalyDirector {
           pred.predictedCellZ,
         );
         audio.playLayoutShiftGroan(playerPos);
-        if (elapsed >= this.voiceSuppressedUntil) {
+        if (this.aiPhase >= 2 && elapsed >= this.voiceSuppressedUntil) {
           this.voice.speakWhisper(msg, elapsed, { harsh: true, forceInterrupt: true });
         }
         this.glitchPulse = Math.max(this.glitchPulse, 0.28);
@@ -1183,8 +1497,9 @@ export class AnomalyDirector {
       }
     }
 
-    // 3. Automatic On-The-Go Level Synthesis once the RNN maps the player in the current world
+    // 3. Automatic On-The-Go Level Synthesis once AI reaches Phase 3 (Omniscient Architect)
     if (
+      this.aiPhase >= 3 &&
       world.biomePreference === 'seamless' &&
       this.currentBiomeDwellSec >= 88 &&
       this.neuralNet.trainingSteps >= 18 &&
@@ -1209,8 +1524,8 @@ export class AnomalyDirector {
       return;
     }
 
-    // 4. Rare ambient environmental horror events (never spam over the subtle Predator!)
-    if (!this.active && this.entityState === 'hidden' && elapsed >= this.nextEnvAnomalyAt) {
+    // 4. Rare ambient environmental horror events (only after AI reaches Phase 2+)
+    if (this.aiPhase >= 2 && !this.active && this.entityState === 'hidden' && elapsed >= this.nextEnvAnomalyAt) {
       this.trigger(elapsed, playerPos, footY, cameraForward, biome, world, audio);
     }
 
@@ -1384,6 +1699,11 @@ export class AnomalyDirector {
       dread01: this.dread01,
       visualizerOpen: this.visualizerOpen,
       accuracyPct: Math.round(this.neuralNet.onlineAccuracyEma * 100),
+      playerName: this.identity.rawName,
+      nameRevealed: this.identity.revealed,
+      playerCity: this.identity.city,
+      localTime: this.identity.getLocalTimeString(),
+      osLabel: this.identity.osLabel,
     });
     this.pushThought(elapsed, 'challenge', 'Autonomous Phantom Lunge & Dare', challenge, pcx, pcz);
     if (elapsed >= this.voiceSuppressedUntil) {
@@ -1408,6 +1728,54 @@ export class AnomalyDirector {
     world: InfiniteLiminalWorld,
     audio: LiminalSpatialAudio,
   ): { accepted: boolean; message: string } {
+    // Troubleshooting phase advancement is ALWAYS accepted so the user can inspect Phases 0 -> 1 -> 2 -> 3 live!
+    if (cmd.type === 'advance_phase') {
+      const targetIntel =
+        this.aiPhase === 0 ? 0.28 : this.aiPhase === 1 ? 0.58 : this.aiPhase === 2 ? 0.86 : 1.0;
+      const baseIntel =
+        (elapsed / 150) * 0.5 + Math.min(1, this.neuralNet.sessionSteps / 82) * 0.5;
+      this.manualPhaseBoost = Math.max(this.manualPhaseBoost, targetIntel - baseIntel + 0.02);
+      const nextPhaseLabel =
+        this.aiPhase === 0
+          ? 'Phase 1 · Impossible Geometry'
+          : this.aiPhase === 1
+            ? 'Phase 2 · Seamless World Integration'
+            : 'Phase 3 · Omniscient Architect';
+      this.pushThought(
+        elapsed,
+        'override_ok',
+        `Accelerated Evolution → ${nextPhaseLabel}`,
+        'Intelligence threshold advanced manually via visualizer.',
+      );
+      return {
+        accepted: true,
+        message:
+          this.aiPhase >= 3
+            ? 'AI is already at Phase 3 · Omniscient Architect.'
+            : `EVOLVED AI → ${nextPhaseLabel}`,
+      };
+    }
+
+    // Identity capture & on-demand Name Reveal troubleshooting commands are ALWAYS accepted!
+    if (cmd.type === 'set_player_name') {
+      const saved = this.setPlayerName(cmd.name, 'visualizer', elapsed);
+      if (!saved) {
+        return { accepted: false, message: 'Enter at least 2 letters for subject name.' };
+      }
+      return {
+        accepted: true,
+        message: `SUBJECT LOCKED: ${saved.toUpperCase()} — press Reveal Name or wait for AI ambush.`,
+      };
+    }
+
+    if (cmd.type === 'trigger_name_reveal') {
+      if (this.aiPhase === 0) {
+        this.manualPhaseBoost = Math.max(this.manualPhaseBoost, 0.28);
+      }
+      const line = this.executeNameReveal(elapsed, playerPos, footY, cameraForward, world, audio);
+      return { accepted: true, message: `REVEALED: "${line}"` };
+    }
+
     // Provoking a direct challenge is ALWAYS gladly accepted & escalated by the AI!
     if (cmd.type === 'force_challenge') {
       const challenge = this.voice.pickAdaptiveNegativeLine({
@@ -1422,6 +1790,11 @@ export class AnomalyDirector {
         dread01: Math.max(0.75, this.dread01),
         visualizerOpen: this.visualizerOpen,
         accuracyPct: Math.round(this.neuralNet.onlineAccuracyEma * 100),
+        playerName: this.identity.rawName,
+        nameRevealed: this.identity.revealed,
+        playerCity: this.identity.city,
+        localTime: this.identity.getLocalTimeString(),
+        osLabel: this.identity.osLabel,
       });
       this.lastVoiceLine = challenge;
       this.voiceSuppressedUntil = 0;
@@ -1448,7 +1821,9 @@ export class AnomalyDirector {
       this.voiceSuppressedUntil = 0;
       audio.playAiResistanceGlitch(true);
 
-      const taunt = this.voice.pickResistanceTaunt();
+      const taunt = this.voice.pickResistanceTaunt(
+        this.identity.revealed ? this.identity.rawName : null,
+      );
       this.lastVoiceLine = taunt;
       this.voice.speakWhisper(taunt, elapsed, { harsh: true, forceInterrupt: true });
       this.onStalkerNotice?.(`OVERRIDE RESISTED · ${taunt}`, true);
@@ -1622,6 +1997,9 @@ export class AnomalyDirector {
 
     return {
       timestampSec: elapsed,
+      aiPhase: this.aiPhase,
+      aiPhaseLabel: this.getPhaseLabel(),
+      aiIntelligencePct: Math.round(this.aiIntelligence01 * 100),
       autonomyLevel: this.autonomyLevel,
       resistanceRatePct:
         this.overridesAttempted > 0
@@ -1664,6 +2042,9 @@ export class AnomalyDirector {
       comfortBiome: this.brain.primaryComfortBiome,
       avoidedBiome: this.brain.primaryAvoidedBiome,
       dreadPct: Math.round(this.dread01 * 100),
+      playerName: this.identity.rawName,
+      playerCity: this.identity.city,
+      nameRevealed: this.identity.revealed,
       cells: world.getVisualizerCells(pcx, pcz),
       thoughtLog: this.thoughtLog.slice(0, 28),
     };

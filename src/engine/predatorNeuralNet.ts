@@ -194,8 +194,9 @@ export class PredatorNeuralNet {
   private readonly genHidden = new Float32Array(NN_MLP_DIM);
   private readonly genGenes = new Float32Array(NN_LATENT_DIM);
 
-  // Online learning telemetry
+  // Online learning telemetry (trainingSteps persists across runs; sessionSteps always starts fresh at 0!)
   public trainingSteps = 0;
+  public sessionSteps = 0;
   public onlineAccuracyEma = 0.2;
   public runningLossEma = 1.61;
   public synthesizedCount = 0;
@@ -416,6 +417,7 @@ export class PredatorNeuralNet {
 
       // Adam optimizer parameter updates (fast online adaptation!)
       this.trainingSteps++;
+      this.sessionSteps++;
       const lr = this.trainingSteps < 60 ? 0.016 : 0.009;
       this.W_ih.stepAdam(lr, this.trainingSteps);
       this.W_hh.stepAdam(lr, this.trainingSteps);

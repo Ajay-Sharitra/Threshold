@@ -141,7 +141,10 @@ export interface MaterialLibrary {
   emeraldBaseboardLight: THREE.MeshStandardMaterial;
   glassBlockRainbow: THREE.MeshStandardMaterial;
   mallSnowDrift: THREE.MeshStandardMaterial;
+  nameGraffitiMat: THREE.MeshBasicMaterial;
+  intakeTerminalScreen: THREE.MeshStandardMaterial;
 
+  stampPlayerIdentity: (name: string | null, city: string) => void;
   createFluorescentMaterial: (colorHex: number, intensity?: number) => THREE.MeshStandardMaterial;
   synthesizeLevelMaterials: (spec: SynthesizedLevelBlueprint) => SynthesizedMaterialPack;
   dispose: () => void;
@@ -2287,6 +2290,245 @@ export function createMaterialLibrary(
     metalness: 0.02,
   }));
 
+  // 10. Dynamic Smeared Crimson 3D Corridor Wall Graffiti + 1996 Exit Clearance Terminal CRT
+  const [graffitiCanvas, graffitiCtx] = createCanvas(512, 256);
+  const paintGraffitiCanvas = (headline: string, subline: string) => {
+    graffitiCtx.clearRect(0, 0, 512, 256);
+    // Subtle dark crimson grime wash behind the smeared letters
+    const wash = graffitiCtx.createRadialGradient(256, 128, 22, 256, 128, 235);
+    wash.addColorStop(0, 'rgba(32, 4, 4, 0.56)');
+    wash.addColorStop(0.7, 'rgba(22, 3, 3, 0.24)');
+    wash.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    graffitiCtx.fillStyle = wash;
+    graffitiCtx.fillRect(0, 0, 512, 256);
+
+    graffitiCtx.save();
+    graffitiCtx.textAlign = 'center';
+    graffitiCtx.textBaseline = 'middle';
+
+    // Smeared ghosted shadow pass
+    graffitiCtx.fillStyle = 'rgba(40, 2, 2, 0.85)';
+    graffitiCtx.font = '900 44px Georgia, serif';
+    graffitiCtx.fillText(headline, 260, 108);
+
+    // Jagged crimson foreground scrawl
+    graffitiCtx.fillStyle = '#c81c14';
+    graffitiCtx.font = '900 44px Georgia, serif';
+    graffitiCtx.fillText(headline, 256, 104);
+
+    // Secondary mocking line
+    graffitiCtx.fillStyle = '#e03628';
+    graffitiCtx.font = '700 24px monospace';
+    graffitiCtx.fillText(subline, 256, 162);
+
+    // Painted vertical crimson drips beneath lettering
+    const dripRng = new SeededRandom(headline.length * 733 + 19);
+    for (let i = 0; i < 24; i++) {
+      const dx = 72 + dripRng.range(0, 368);
+      const dy = 112 + dripRng.range(0, 32);
+      const dh = dripRng.range(16, 78);
+      const dw = dripRng.range(2, 4.5);
+      graffitiCtx.fillStyle = dripRng.chance(0.55) ? 'rgba(162, 18, 14, 0.82)' : 'rgba(95, 8, 8, 0.72)';
+      graffitiCtx.fillRect(dx, dy, dw, dh);
+      graffitiCtx.beginPath();
+      graffitiCtx.arc(dx + dw * 0.5, dy + dh, dw * 0.75, 0, Math.PI * 2);
+      graffitiCtx.fill();
+    }
+
+    // Angry jagged scratch underline
+    graffitiCtx.strokeStyle = 'rgba(195, 24, 18, 0.75)';
+    graffitiCtx.lineWidth = 3;
+    graffitiCtx.beginPath();
+    graffitiCtx.moveTo(64, 188);
+    graffitiCtx.lineTo(188, 194);
+    graffitiCtx.lineTo(318, 184);
+    graffitiCtx.lineTo(448, 191);
+    graffitiCtx.stroke();
+    graffitiCtx.restore();
+  };
+  paintGraffitiCanvas('I SEE YOU', 'THERE IS NO EXIT');
+  const graffitiTex = makeTex(graffitiCanvas, 1, 1, aniso, true, textures, true);
+  const nameGraffitiMat = track(new THREE.MeshBasicMaterial({
+    map: graffitiTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    side: THREE.DoubleSide,
+  }));
+
+  const [termCanvas, termCtx] = createCanvas(512, 320);
+  const paintIntakeTerminal = (hijacked: boolean, tag: string) => {
+    termCtx.fillStyle = hijacked ? '#140404' : '#05140c';
+    termCtx.fillRect(0, 0, 512, 320);
+    // Subtle CRT scanlines
+    termCtx.fillStyle = 'rgba(0,0,0,0.28)';
+    for (let y = 0; y < 320; y += 4) termCtx.fillRect(0, y, 512, 2);
+
+    termCtx.strokeStyle = hijacked ? '#e5382c' : '#32d97b';
+    termCtx.lineWidth = 3;
+    termCtx.strokeRect(14, 14, 484, 292);
+
+    termCtx.fillStyle = hijacked ? '#ff4638' : '#4ef596';
+    termCtx.font = '700 22px monospace';
+    termCtx.fillText(hijacked ? 'SECTOR 0 // ACCESS REVOKED' : 'SECTOR 0 // EXIT CLEARANCE', 32, 56);
+
+    termCtx.fillStyle = hijacked ? '#ff9488' : '#a8f7c8';
+    termCtx.font = '600 18px monospace';
+    if (hijacked) {
+      termCtx.fillText(`SUBJECT LOGGED: ${tag}`, 32, 114);
+      termCtx.fillText('EMERGENCY EXIT #01: DOES NOT EXIST', 32, 152);
+      termCtx.fillText('STATUS: WATCHING YOU', 32, 196);
+      termCtx.fillStyle = '#ff382c';
+      termCtx.font = '700 26px monospace';
+      termCtx.fillText(`YOU CANNOT LEAVE, ${tag}`, 32, 258);
+    } else {
+      termCtx.fillText('FACILITY VISITOR LOG (1996)', 32, 108);
+      termCtx.fillText('SIGN OPERATOR NAME TO UNLOCK', 32, 144);
+      termCtx.fillText('EMERGENCY EXIT DOOR #01', 32, 174);
+      termCtx.fillStyle = '#32d97b';
+      termCtx.font = '700 22px monospace';
+      termCtx.fillText('> PRESS [SPACE] TO SIGN IN_', 32, 252);
+    }
+  };
+  paintIntakeTerminal(false, 'UNKNOWN');
+  const termTex = makeTex(termCanvas, 1, 1, aniso, true, textures, true);
+  const intakeTerminalScreen = track(new THREE.MeshStandardMaterial({
+    map: termTex,
+    emissiveMap: termTex,
+    emissive: new THREE.Color(0x4ef596),
+    emissiveIntensity: 1.25,
+    roughness: 0.28,
+    metalness: 0.08,
+  }));
+
+  /**
+   * Live 3D World Identity Hijack: repaints all corrupted signage, chalkboards, directories,
+   * static CRT monitors, the facility terminal, and the 3D wall graffiti decal IN PLACE!
+   */
+  const stampPlayerIdentity = (rawName: string | null, city: string) => {
+    const hasName = Boolean(rawName && rawName.trim().length >= 2);
+    const upperName = hasName ? rawName!.trim().toUpperCase().slice(0, 16) : '';
+    const upperCity = (city || 'HERE').toUpperCase().slice(0, 16);
+
+    // 1. Repaint 3D Corridor Wall Graffiti
+    paintGraffitiCanvas(
+      hasName ? `I KNOW YOU, ${upperName}` : `WATCHING ${upperCity}`,
+      hasName ? `${upperName} IS TRAPPED HERE` : 'NO NAME WILL HIDE YOU',
+    );
+    graffitiTex.needsUpdate = true;
+
+    // 2. Hijack the Backrooms Intake Terminal CRT to crimson
+    paintIntakeTerminal(true, hasName ? upperName : upperCity);
+    intakeTerminalScreen.emissive.setHex(0xff3b30);
+    termTex.needsUpdate = true;
+
+    // 3. Repaint all 4 Corrupted Signs across the entire labyrinth in-place!
+    const signPairs: Array<[string, string, string]> = hasName
+      ? [
+          [`NO EXIT, ${upperName}`, 'YOU CANNOT ESCAPE', '#ff3b30'],
+          [`TURN AROUND, ${upperName}`, 'I AM RIGHT BEHIND YOU', '#ff4d42'],
+          [`PATHETIC, ${upperName}`, 'STOP WALKING IN CIRCLES', '#e88e18'],
+          [`FOUND YOU, ${upperName}`, `WATCHING FROM ${upperCity}`, '#ff3b30'],
+        ]
+      : [
+          ['NO EXIT', `STILL IN ${upperCity}?`, '#ff3b30'],
+          ['COWARD', 'REFUSING TO GIVE YOUR NAME', '#ff4d42'],
+          ['I SEE YOU', 'BEHIND THAT SCREEN', '#e88e18'],
+          ['NOT SAFE', 'THE WALLS KNOW YOU', '#ff3b30'],
+        ];
+
+    corruptedSigns.forEach((mat, idx) => {
+      const tex = mat.map as THREE.CanvasTexture | null;
+      const img = tex?.image as HTMLCanvasElement | undefined;
+      if (!tex || !img || typeof img.getContext !== 'function') return;
+      const ctx = img.getContext('2d');
+      if (!ctx) return;
+      const [title, sub, fg] = signPairs[idx % signPairs.length];
+      ctx.fillStyle = '#180505';
+      ctx.fillRect(0, 0, img.width, img.height);
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(10, 10, img.width - 20, img.height - 20);
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = title.length > 14 ? '800 40px monospace' : '800 54px monospace';
+      ctx.fillText(title, img.width * 0.5, img.height * 0.43);
+      ctx.fillStyle = '#ffd2c8';
+      ctx.font = '700 22px monospace';
+      ctx.fillText(sub, img.width * 0.5, img.height * 0.76);
+      tex.needsUpdate = true;
+    });
+
+    // 4. Repaint Corrupted School Chalkboard in-place
+    const chalkTex = chalkboardCorrupted.map as THREE.CanvasTexture | null;
+    const chalkImg = chalkTex?.image as HTMLCanvasElement | undefined;
+    if (chalkTex && chalkImg && typeof chalkImg.getContext === 'function') {
+      const ctx = chalkImg.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#19261d';
+        ctx.fillRect(0, 0, chalkImg.width, chalkImg.height);
+        ctx.fillStyle = 'rgba(255, 110, 96, 0.92)';
+        ctx.textAlign = 'center';
+        ctx.font = '700 32px Georgia, serif';
+        ctx.fillText(hasName ? `SIT DOWN, ${upperName}.` : 'YOU FAILED AGAIN.', chalkImg.width * 0.5, 92);
+        ctx.font = '600 22px monospace';
+        ctx.fillStyle = 'rgba(240, 232, 220, 0.85)';
+        ctx.fillText(
+          hasName ? `EVERYONE KNOWS YOU ARE WEAK, ${upperName}` : `STILL HIDING IN ${upperCity}?`,
+          chalkImg.width * 0.5,
+          148,
+        );
+        ctx.fillStyle = 'rgba(225, 58, 48, 0.9)';
+        ctx.fillText('THERE IS NO BELL. YOU NEVER LEAVE.', chalkImg.width * 0.5, 204);
+        chalkTex.needsUpdate = true;
+      }
+    }
+
+    // 5. Repaint Corrupted Mall Directory & Static CRT Screen
+    const dirTex = directoryCorrupted.map as THREE.CanvasTexture | null;
+    const dirImg = dirTex?.image as HTMLCanvasElement | undefined;
+    if (dirTex && dirImg && typeof dirImg.getContext === 'function') {
+      const ctx = dirImg.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#180608';
+        ctx.fillRect(0, 0, dirImg.width, dirImg.height);
+        ctx.strokeStyle = '#ff4238';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(12, 12, dirImg.width - 24, dirImg.height - 24);
+        ctx.fillStyle = '#ff4238';
+        ctx.textAlign = 'center';
+        ctx.font = '800 32px monospace';
+        ctx.fillText(hasName ? `TARGET: ${upperName}` : `LOCATION: ${upperCity}`, dirImg.width * 0.5, 92);
+        ctx.fillStyle = '#ffaba2';
+        ctx.font = '700 22px monospace';
+        ctx.fillText('YOU ARE HERE · FOREVER', dirImg.width * 0.5, 152);
+        ctx.fillText('ALL EXITS SEALED', dirImg.width * 0.5, 204);
+        dirTex.needsUpdate = true;
+      }
+    }
+
+    const crtTex = crtStaticScreen.map as THREE.CanvasTexture | null;
+    const crtImg = crtTex?.image as HTMLCanvasElement | undefined;
+    if (crtTex && crtImg && typeof crtImg.getContext === 'function') {
+      const ctx = crtImg.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = 'rgba(18, 4, 6, 0.72)';
+        ctx.fillRect(0, 0, crtImg.width, crtImg.height);
+        ctx.fillStyle = '#ff4e42';
+        ctx.textAlign = 'center';
+        ctx.font = '800 26px monospace';
+        ctx.fillText(hasName ? `I SEE YOU, ${upperName}` : `I SEE ${upperCity}`, crtImg.width * 0.5, crtImg.height * 0.45);
+        ctx.fillStyle = '#ffd0c8';
+        ctx.font = '700 16px monospace';
+        ctx.fillText('STOP STARING AT THE SCREEN', crtImg.width * 0.5, crtImg.height * 0.68);
+        crtStaticScreen.emissive.setHex(0xff5248);
+        crtTex.needsUpdate = true;
+      }
+    }
+  };
+
   return {
     hallwayWall,
     hallwayWallStained,
@@ -2401,6 +2643,9 @@ export function createMaterialLibrary(
     emeraldBaseboardLight,
     glassBlockRainbow,
     mallSnowDrift,
+    nameGraffitiMat,
+    intakeTerminalScreen,
+    stampPlayerIdentity,
     createFluorescentMaterial,
     synthesizeLevelMaterials: (spec: SynthesizedLevelBlueprint): SynthesizedMaterialPack => {
       const localTextures: THREE.Texture[] = [];

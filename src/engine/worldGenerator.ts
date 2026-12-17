@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import {
+  AiEvolutionPhase,
   BiomePreference,
   BiomeType,
   InteractableItem,
@@ -16,6 +17,8 @@ import { MaterialLibrary, SynthesizedMaterialPack } from './textures';
 import {
   buildArcadeStarAlcove,
   buildArchitecturalArchwayWall,
+  buildBackroomsIntakeTerminal,
+  buildBackroomsWallDetail,
   buildCautionCone,
   buildCeilingArchitecture,
   buildComfortVoiceProp,
@@ -34,6 +37,7 @@ import {
   buildHouseNightWindow,
   buildHouseStaircase,
   buildHouseWallSconce,
+  buildImpossibleGeometrySetpiece,
   buildLibraryBookshelfRow,
   buildLibraryEndDesk,
   buildMallBench,
@@ -58,6 +62,7 @@ import {
   buildWalkthroughDoorwayWall,
   createPropGeometryCache,
   DoorwayStyle,
+  ImpossibleGeometryVariant,
   PropGeometryCache,
 } from './props';
 
@@ -226,6 +231,10 @@ export class InfiniteLiminalWorld {
   public globalDread = 0;
   public crushIntensity = 0;
 
+  // Progressive AI Awakening Phase (0 = Pure Humming Backrooms, 1 = Impossible Geometry, 2 = World Fusion, 3 = Omniscient Architect)
+  public aiPhase: AiEvolutionPhase = 0;
+  public aiIntelligence01 = 0;
+
   // On-the-Go Neural AI Synthesized Level State + Runtime PBR Materials
   public activeNeuralSpec: SynthesizedLevelBlueprint | null = null;
   private neuralMats: SynthesizedMaterialPack | null = null;
@@ -243,6 +252,59 @@ export class InfiniteLiminalWorld {
       timeSec: this.worldClockSec,
       reason,
     });
+  }
+
+  /**
+   * Synchronizes the world architecture with the Enemy AI's progressive evolution stage.
+   * When the AI advances to Phase 1 (Impossible Geometry) or Phase 2/3 (Seamless Cross-World Integration),
+   * outer cells around the player quietly refresh in place so surreal geometry and fused neighboring
+   * worlds materialize organically just around the next corner — zero teleportation or loading screens!
+   */
+  public syncAiEvolution(
+    phase: AiEvolutionPhase,
+    intelligence01: number,
+    playerPos: THREE.Vector3,
+  ): void {
+    const prevPhase = this.aiPhase;
+    this.aiPhase = phase;
+    this.aiIntelligence01 = THREE.MathUtils.clamp(intelligence01, 0, 1);
+
+    if (phase === prevPhase) return;
+
+    const pcx = Math.round(playerPos.x / CELL_SIZE);
+    const pcz = Math.round(playerPos.z / CELL_SIZE);
+
+    if (phase >= 2 && this.biomePreference === 'seamless' && this.transitionTunnelCells.size === 0) {
+      this.setupTransitionTunnelForRegion(pcx, pcz, this.activeLevelBiome);
+    }
+
+    // Quietly rebuild outer streaming cells (never the cell the player currently stands in!)
+    const reason =
+      phase === 1
+        ? 'AI Phase 1 · Impossible Geometry'
+        : phase === 2
+          ? 'AI Phase 2 · Seamless World Integration'
+          : 'AI Phase 3 · Omniscient World Folding';
+
+    let rebuiltAny = false;
+    for (const [key, cell] of Array.from(this.cells.entries())) {
+      const distCells = Math.hypot(cell.cx - pcx, cell.cz - pcz);
+      if (distCells < 1.35 || cell.isTransitionTunnel) continue;
+
+      this.cellEpochs.set(key, (this.cellEpochs.get(key) ?? 0) + 1);
+      this.disposeCell(cell);
+      const fresh = this.buildCell(cell.cx, cell.cz, false, false);
+      this.cells.set(key, fresh);
+      this.root.add(fresh.group);
+      if (fresh.biome !== cell.biome || phase >= 2) {
+        this.markCellMutated(cell.cx, cell.cz, reason);
+      }
+      rebuiltAny = true;
+    }
+
+    if (rebuiltAny) {
+      this.rebuildPoolReflectorGeometry();
+    }
   }
 
   constructor(mats: MaterialLibrary, isSoftwareGl: boolean) {
@@ -594,7 +656,7 @@ export class InfiniteLiminalWorld {
   private setupTransitionTunnelForRegion(originX: number, originZ: number, curBiome: BiomeType): void {
     this.transitionTunnelCells.clear();
     this.activeTunnelTrigger = null;
-    if (this.biomePreference !== 'seamless') return;
+    if (this.biomePreference !== 'seamless' || this.aiPhase < 2) return;
 
     const candidates = ALL_BIOMES.filter((b) => b !== curBiome && b !== this.lastWarpedFromBiome);
     const nextBiome =
@@ -702,8 +764,14 @@ export class InfiniteLiminalWorld {
         return this.getHouseRoomType(cx, cz) === 'stairs' ? HOUSE_STAIR_HEIGHT : HOUSE_HEIGHT;
       case 'emerald':
         return EMERALD_HEIGHT;
-      case 'backrooms':
+      case 'backrooms': {
+        if (this.aiPhase >= 1 && (cx !== this.originCellX || cz !== this.originCellZ)) {
+          const h = Math.abs(hashCellUnique(this.sessionSalt + 313, cx, cz, 5)) % 10;
+          if (h < 2) return 2.65; // Oppressive low-ceiling claustrophobic narrow hall
+          if (h === 9) return 4.15; // Uncannily tall impossible commercial shaft
+        }
         return BACKROOMS_HEIGHT;
+      }
       case 'arcade':
         return this.isArcadeLobbyCell(cx, cz) ? 4.4 : ARCADE_HEIGHT;
       case 'school':
@@ -730,7 +798,41 @@ export class InfiniteLiminalWorld {
     if (this.biomePreference !== 'seamless') {
       return this.biomePreference;
     }
-    return this.activeLevelBiome;
+    // Phases 0 & 1: Pure coherent Level 0 Backrooms (or current region) before cross-world fusion begins!
+    if (this.aiPhase < 2) {
+      return this.activeLevelBiome;
+    }
+
+    // Phases 2 & 3: AI organically fuses neighboring 3x3 macro-sectors (24m x 24m wings)
+    // with other liminal worlds connected directly via seamless architectural doorways!
+    const sx = Math.floor((cx - this.originCellX + 1) / 3);
+    const sz = Math.floor((cz - this.originCellZ + 1) / 3);
+    if (sx === 0 && sz === 0) {
+      return this.activeLevelBiome;
+    }
+
+    const sectorHash = Math.abs(hashCellUnique(this.sessionSalt + 617, sx, sz, this.portalJumpSerial + 1));
+    const fuseChance = this.aiPhase >= 3 ? 86 : 58;
+    if (sectorHash % 100 >= fuseChance) {
+      return this.activeLevelBiome;
+    }
+
+    const integratedPool: BiomeType[] = [
+      'poolrooms',
+      'school',
+      'house',
+      'arcade',
+      'library',
+      'mall',
+      'emerald',
+      'playrooms',
+      'supermarket',
+    ];
+    if (this.aiPhase >= 3 && this.activeNeuralSpec) {
+      integratedPool.push('neural');
+    }
+    const candidates = integratedPool.filter((b) => b !== this.activeLevelBiome);
+    return candidates[sectorHash % candidates.length] ?? 'poolrooms';
   }
 
   public resolveShiftedPortalDestination(
@@ -934,6 +1036,7 @@ export class InfiniteLiminalWorld {
     }
 
     const biome = this.getBiomeAt(cx1, cz1);
+    const biome2 = this.getBiomeAt(cx2, cz2);
     const epoch =
       (this.cellEpochs.get(this.cellKey(cx1, cz1)) ?? 0) +
       (this.cellEpochs.get(this.cellKey(cx2, cz2)) ?? 0);
@@ -945,6 +1048,13 @@ export class InfiniteLiminalWorld {
         epoch,
       ),
     );
+
+    // Cross-world architectural seam in Phase 2+: connect fused worlds cleanly via doorway openings (~48%)
+    if (biome !== biome2) {
+      const openSeam = rng.chance(0.48);
+      this.edgeOpen.set(key, openSeam);
+      return openSeam;
+    }
 
     // 1. Vast Open-Plan Levels (Supermarket, Library, Playrooms, Mall) — 92%-96% open, zero stiff grid boxes!
     if (biome === 'supermarket' || biome === 'library' || biome === 'playrooms') {
@@ -1039,9 +1149,16 @@ export class InfiniteLiminalWorld {
       return open;
     }
 
-    // 7. Backrooms & House: authentic interconnected office halls & cozy domestic rooms
+    // 7. Backrooms & House: authentic narrow winding maze corridors & cozy domestic rooms
     const onBackbone = isHorizontal ? cz1 % 2 === 0 : cx1 % 2 === 0;
-    const openProb = biome === 'house' ? (onBackbone ? 0.78 : 0.44) : onBackbone ? 0.86 : 0.56;
+    const openProb =
+      biome === 'house'
+        ? onBackbone
+          ? 0.78
+          : 0.44
+        : onBackbone
+          ? 0.72
+          : 0.38;
     const open = rng.chance(openProb);
     this.edgeOpen.set(key, open);
     return open;
@@ -1840,6 +1957,14 @@ export class InfiniteLiminalWorld {
       { dx: -1, dz: 0, rotY: Math.PI * 0.5, isXSpan: false },
     ];
 
+    const openN = this.isEdgeOpen(cx, cz, cx, cz - 1);
+    const openS = this.isEdgeOpen(cx, cz, cx, cz + 1);
+    const openE = this.isEdgeOpen(cx, cz, cx + 1, cz);
+    const openW = this.isEdgeOpen(cx, cz, cx - 1, cz);
+    const isNarrowBackroomsNS = isBackrooms && !isTransitionTunnel && !openE && !openW;
+    const isNarrowBackroomsEW = isBackrooms && !isTransitionTunnel && !openN && !openS;
+    const backroomsFurringDepth = 1.88; // Brings 8m cell down to an authentic 3.66m narrow corridor!
+
     let placedWindow = false;
     let placedPortal = false;
     const closedSides: typeof dirs = [];
@@ -1928,13 +2053,20 @@ export class InfiniteLiminalWorld {
         if (isTransitionTunnel) continue;
 
         const isReturnSide = isForcedReturnCell && d.dz === 1 && !placedPortal;
+        // Phase 0 in seamless mode stays PURE realistic Level 0 Backrooms (no premature portal doors!)
+        const portalsUnlocked = this.biomePreference !== 'seamless' || this.aiPhase >= 1;
         const forceOpeningPortal =
-          cx === this.originCellX && cz === this.originCellZ && !placedPortal && d.dx === -1;
+          portalsUnlocked &&
+          cx === this.originCellX &&
+          cz === this.originCellZ &&
+          !placedPortal &&
+          d.dx === -1;
         const allowBiomePortal =
+          portalsUnlocked &&
           !placedPortal &&
           (isReturnSide ||
             forceOpeningPortal ||
-            (isHouse ? isSecretHousePortalCell : rng.chance(0.24)));
+            (isHouse ? isSecretHousePortalCell : rng.chance(this.aiPhase >= 2 ? 0.22 : 0.14)));
 
         // Nighttime Outside Window in House rooms & School Classrooms
         if (
@@ -2071,11 +2203,113 @@ export class InfiniteLiminalWorld {
           painting.position.set(innerFaceX, 1.56, innerFaceZ);
           painting.rotation.y = d.rotY;
           group.add(painting);
-        } else if (isBackrooms && rng.chance(0.28)) {
-          const door = buildFireExitDoor(this.mats, this.geo, corrupted);
-          door.position.set(innerFaceX, 0, innerFaceZ);
-          door.rotation.y = d.rotY;
-          group.add(door);
+        } else if (isBackrooms && isNarrowBackroomsNS && d.dx !== 0) {
+          // Authentic narrow Level 0 Backrooms drywall corridor furring (3.66m tight corridor width!)
+          const furX = innerFaceX - d.dx * (backroomsFurringDepth * 0.5);
+          const fur = new THREE.Mesh(this.geo.box, wallMat);
+          fur.scale.set(backroomsFurringDepth, height - 0.02, CELL_SIZE - 0.1);
+          fur.position.set(furX, (height - 0.02) * 0.5, 0);
+          fur.castShadow = true;
+          fur.receiveShadow = true;
+          group.add(fur);
+
+          const furBb = new THREE.Mesh(this.geo.box, this.mats.baseboard);
+          furBb.scale.set(0.045, 0.14, CELL_SIZE - 0.1);
+          furBb.position.set(innerFaceX - d.dx * (backroomsFurringDepth + 0.02), 0.07, 0);
+          group.add(furBb);
+
+          // Realistic outlets, HVAC vents & light switches mounted cleanly on the narrowed hallway face
+          const detail = buildBackroomsWallDetail(this.mats, this.geo, rng);
+          detail.position.set(innerFaceX - d.dx * (backroomsFurringDepth + 0.01), 0, 0);
+          detail.rotation.y = d.rotY;
+          group.add(detail);
+
+          // Unsuspecting 1996 Exit Clearance Terminal sitting cleanly against the opening hallway wall!
+          if (cx === this.originCellX && cz === this.originCellZ && d.dx === 1) {
+            const termFaceX = innerFaceX - d.dx * (backroomsFurringDepth + 0.02);
+            const terminal = buildBackroomsIntakeTerminal(this.mats, this.geo);
+            terminal.position.set(termFaceX, 0, -0.8);
+            terminal.rotation.y = d.rotY;
+            group.add(terminal);
+            addColliderLocal(termFaceX - d.dx * 0.32, -0.8, 0.62, 0.92);
+            addInteractableLocal(
+              termFaceX - d.dx * 0.62,
+              1.18,
+              -0.8,
+              'intake_terminal',
+              '[SPACE] Sign Exit Clearance Terminal',
+              'SECTOR 0 · EXIT CLEARANCE LOG',
+            );
+          }
+
+          addColliderLocal(furX, 0, backroomsFurringDepth + 0.08, CELL_SIZE - 0.08);
+        } else if (isBackrooms && isNarrowBackroomsEW && d.dz !== 0) {
+          // Authentic narrow E-W Level 0 Backrooms drywall corridor furring (3.66m tight corridor width!)
+          const furZ = innerFaceZ - d.dz * (backroomsFurringDepth * 0.5);
+          const fur = new THREE.Mesh(this.geo.box, wallMat);
+          fur.scale.set(CELL_SIZE - 0.1, height - 0.02, backroomsFurringDepth);
+          fur.position.set(0, (height - 0.02) * 0.5, furZ);
+          fur.castShadow = true;
+          fur.receiveShadow = true;
+          group.add(fur);
+
+          const furBb = new THREE.Mesh(this.geo.box, this.mats.baseboard);
+          furBb.scale.set(CELL_SIZE - 0.1, 0.14, 0.045);
+          furBb.position.set(0, 0.07, innerFaceZ - d.dz * (backroomsFurringDepth + 0.02));
+          group.add(furBb);
+
+          const detail = buildBackroomsWallDetail(this.mats, this.geo, rng);
+          detail.position.set(0, 0, innerFaceZ - d.dz * (backroomsFurringDepth + 0.01));
+          detail.rotation.y = d.rotY;
+          group.add(detail);
+
+          addColliderLocal(0, furZ, CELL_SIZE - 0.08, backroomsFurringDepth + 0.08);
+        } else if (isBackrooms) {
+          // Realistic Backrooms junction/alcove wall: grounded wall outlets/vents + occasional drywall pilaster or fire door
+          const detail = buildBackroomsWallDetail(this.mats, this.geo, rng);
+          detail.position.set(innerFaceX, 0, innerFaceZ);
+          detail.rotation.y = d.rotY;
+          group.add(detail);
+
+          if (cx === this.originCellX && cz === this.originCellZ && d.dx === 1) {
+            const terminal = buildBackroomsIntakeTerminal(this.mats, this.geo);
+            terminal.position.set(innerFaceX, 0, -0.8);
+            terminal.rotation.y = d.rotY;
+            group.add(terminal);
+            addColliderLocal(innerFaceX - d.dx * 0.32, -0.8, 0.62, 0.92);
+            addInteractableLocal(
+              innerFaceX - d.dx * 0.62,
+              1.18,
+              -0.8,
+              'intake_terminal',
+              '[SPACE] Sign Exit Clearance Terminal',
+              'SECTOR 0 · EXIT CLEARANCE LOG',
+            );
+          } else if (rng.chance(0.24)) {
+            const door = buildFireExitDoor(this.mats, this.geo, corrupted);
+            door.position.set(innerFaceX, 0, innerFaceZ);
+            door.rotation.y = d.rotY;
+            group.add(door);
+          } else if (rng.chance(0.45) && !(cx === this.originCellX && cz === this.originCellZ)) {
+            // Protruding commercial drywall column/chase breaking wide junctions into tight realistic alcoves
+            const chaseDepth = 0.88;
+            const chaseW = 1.95;
+            const chaseX = d.isXSpan ? (rng.chance(0.5) ? -1.4 : 1.4) : innerFaceX - d.dx * (chaseDepth * 0.5);
+            const chaseZ = d.isXSpan ? innerFaceZ - d.dz * (chaseDepth * 0.5) : (rng.chance(0.5) ? -1.4 : 1.4);
+            const chase = new THREE.Mesh(this.geo.box, wallMat);
+            if (d.isXSpan) chase.scale.set(chaseW, height - 0.02, chaseDepth);
+            else chase.scale.set(chaseDepth, height - 0.02, chaseW);
+            chase.position.set(chaseX, (height - 0.02) * 0.5, chaseZ);
+            chase.castShadow = true;
+            chase.receiveShadow = true;
+            group.add(chase);
+            addColliderLocal(
+              chaseX,
+              chaseZ,
+              d.isXSpan ? chaseW + 0.06 : chaseDepth + 0.06,
+              d.isXSpan ? chaseDepth + 0.06 : chaseW + 0.06,
+            );
+          }
         }
       } else {
         // =====================================================================
@@ -2093,7 +2327,9 @@ export class InfiniteLiminalWorld {
         const edgeX = d.isXSpan ? 0 : d.dx * (CELL_SIZE * 0.5);
         const edgeZ = d.isXSpan ? d.dz * (CELL_SIZE * 0.5) : 0;
         const neighborBiome = this.getBiomeAt(ncx, ncz);
-        const edgeHeight = Math.min(height, this.getCellHeightAt(ncx, ncz, neighborBiome));
+        const neighborHeight = this.getCellHeightAt(ncx, ncz, neighborBiome);
+        const edgeHeight = Math.min(height, neighborHeight);
+        const maxEdgeHeight = Math.max(height, neighborHeight);
         const edgeRng = new SeededRandom(
           hashCellUnique(this.sessionSalt + 919, cx * 5 + (d.isXSpan ? 1 : 3), cz * 5, epoch),
         );
@@ -2160,8 +2396,47 @@ export class InfiniteLiminalWorld {
           addSplitOpeningColliders(openW, maxY);
         };
 
+        // Seal any vertical ceiling height step between adjacent cells (crucial for Phase 1+ varied heights & Phase 2+ fused worlds!)
+        if (maxEdgeHeight - edgeHeight > 0.14) {
+          const stepH = maxEdgeHeight - edgeHeight;
+          const transomMat =
+            neighborBiome === 'poolrooms' || biome === 'poolrooms'
+              ? this.mats.poolTileWhite
+              : neighborBiome === 'mall' || biome === 'mall'
+                ? this.mats.mallWallPlaster
+                : wallMat;
+          const transom = new THREE.Mesh(this.geo.box, transomMat);
+          if (d.isXSpan) transom.scale.set(CELL_SIZE + 0.04, stepH + 0.08, WALL_THICKNESS + 0.04);
+          else transom.scale.set(WALL_THICKNESS + 0.04, stepH + 0.08, CELL_SIZE + 0.04);
+          transom.position.set(edgeX, edgeHeight + stepH * 0.5, edgeZ);
+          transom.receiveShadow = true;
+          group.add(transom);
+        }
+
         const isOriginSightline =
           cx === this.originCellX && cz === this.originCellZ && d.dz === -1;
+
+        // SEAMLESS CROSS-WORLD ARCHITECTURAL BRIDGE (Phase 2+ AI World Integration!)
+        // Whenever two different worlds touch on an open edge, ALWAYS frame the threshold with a real
+        // architectural doorway or tiled archway so walking from Backrooms directly into Poolrooms/School/House feels seamless!
+        if (neighborBiome !== biome) {
+          if (neighborBiome === 'poolrooms' || biome === 'poolrooms') {
+            placeArchway(2.8, Math.min(edgeHeight - 0.85, 2.35), this.mats.poolTileAqua);
+          } else if (neighborBiome === 'school' || biome === 'school') {
+            placeDoorway(2.05, Math.min(edgeHeight - 0.35, 2.36), 'school');
+          } else if (neighborBiome === 'house' || biome === 'house') {
+            placeDoorway(1.95, Math.min(edgeHeight - 0.35, 2.32), 'house');
+          } else if (neighborBiome === 'arcade' || biome === 'arcade') {
+            placeDoorway(2.4, Math.min(edgeHeight - 0.35, 2.45), 'arcade', this.mats.emeraldBaseboardLight);
+          } else if (neighborBiome === 'library' || biome === 'library') {
+            placeDoorway(2.35, Math.min(edgeHeight - 0.35, 2.55), 'library');
+          } else if (neighborBiome === 'neural' || biome === 'neural') {
+            placeDoorway(2.15, Math.min(edgeHeight - 0.35, 2.45), 'neural', this.neuralMats?.accent ?? this.mats.emeraldBaseboardLight);
+          } else {
+            placeDoorway(2.15, Math.min(edgeHeight - 0.35, 2.36), 'office');
+          }
+          continue;
+        }
 
         if (isHouse) {
           const nRoom = this.getHouseRoomType(ncx, ncz);
@@ -2583,15 +2858,15 @@ export class InfiniteLiminalWorld {
         trackDisposable(lamp);
         group.add(lamp);
       }
-    } else if (isBackrooms && !isOriginCell && rng.chance(0.22)) {
-      if (rng.chance(0.5)) {
+    } else if (isBackrooms && !isOriginCell && !isNarrowBackroomsNS && !isNarrowBackroomsEW && rng.chance(0.18)) {
+      if (rng.chance(0.45)) {
         const vend = buildVendingMachine(this.mats, this.geo);
         vend.position.set(2.4, 0, -2.4);
         group.add(vend);
         addColliderLocal(2.4, -2.4, 1.1, 0.8);
       } else {
         const cone = buildCautionCone(this.mats, this.geo);
-        cone.position.set(rng.range(-1.6, 1.6), 0, rng.range(-1.6, 1.6));
+        cone.position.set(rng.range(-1.4, 1.4), 0, rng.range(-1.4, 1.4));
         group.add(cone);
       }
     } else if (isNeural && nSpec && nMats && !isOriginCell) {
@@ -2628,6 +2903,53 @@ export class InfiniteLiminalWorld {
           undefined,
           'neural',
         );
+      }
+    }
+
+    // PHASE 1+ NON-EUCLIDEAN IMPOSSIBLE GEOMETRY ANOMALIES:
+    // As the AI wakes up (Phase 1 -> 3), realistic impossible architectural elements appear cleanly
+    // inside the labyrinth: stairs ascending dead into the solid ceiling, recursively shrinking
+    // hallway portals, upside-down ceiling doorways, and gravity-warped leaning columns!
+    if (
+      this.aiPhase >= 1 &&
+      !isTransitionTunnel &&
+      !isOriginCell &&
+      (isBackrooms || this.aiPhase >= 2) &&
+      rng.chance(this.aiPhase === 1 ? 0.30 : 0.42)
+    ) {
+      const isNarrowCorridor = isNarrowBackroomsNS || isNarrowBackroomsEW;
+      const variants: ImpossibleGeometryVariant[] = isNarrowCorridor
+        ? ['inverted_doorway', 'nested_hallway']
+        : ['ceiling_stairs', 'nested_hallway', 'inverted_doorway', 'skewed_pillars'];
+      const variant = rng.pick(variants);
+
+      if (variant === 'nested_hallway' && closedSides.length > 0) {
+        const side = rng.pick(closedSides);
+        const fOff =
+          (isNarrowBackroomsNS && side.dx !== 0) || (isNarrowBackroomsEW && side.dz !== 0)
+            ? backroomsFurringDepth
+            : 0;
+        const nx = side.isXSpan ? 0 : side.dx * (WALL_INNER_FACE - fOff);
+        const nz = side.isXSpan ? side.dz * (WALL_INNER_FACE - fOff) : 0;
+        const nested = buildImpossibleGeometrySetpiece(this.mats, this.geo, 'nested_hallway', height, rng);
+        nested.position.set(nx, 0, nz);
+        nested.rotation.y = side.rotY;
+        group.add(nested);
+      } else if (variant === 'inverted_doorway') {
+        const inv = buildImpossibleGeometrySetpiece(this.mats, this.geo, 'inverted_doorway', height, rng);
+        inv.rotation.y = rng.chance(0.5) ? 0 : Math.PI * 0.5;
+        group.add(inv);
+      } else if (variant === 'ceiling_stairs' && !isNarrowCorridor) {
+        const stairs = buildImpossibleGeometrySetpiece(this.mats, this.geo, 'ceiling_stairs', height, rng);
+        const sx = rng.chance(0.5) ? -1.45 : 1.45;
+        stairs.position.set(sx, 0, -0.5);
+        group.add(stairs);
+        addColliderLocal(sx, -0.5, 1.65, 2.7);
+      } else if (variant === 'skewed_pillars' && !isNarrowCorridor) {
+        const pillars = buildImpossibleGeometrySetpiece(this.mats, this.geo, 'skewed_pillars', height, rng);
+        group.add(pillars);
+        addColliderLocal(-1.15, -0.45, 0.72, 0.72);
+        addColliderLocal(1.15, 0.45, 0.72, 0.72);
       }
     }
 

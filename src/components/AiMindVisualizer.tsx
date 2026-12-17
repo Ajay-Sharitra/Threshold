@@ -5,9 +5,11 @@ import {
   Cpu,
   Crosshair,
   EyeOff,
+  FastForward,
   MessageSquareWarning,
   RefreshCw,
   ShieldAlert,
+  UserRoundSearch,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -102,6 +104,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     seq: number;
   } | null>(null);
   const [sliderDraft, setSliderDraft] = useState<number>(telemetry?.autonomyLevel ?? 84);
+  const [nameDraft, setNameDraft] = useState<string>(telemetry?.playerName ?? '');
 
   // Sync slider back to AI's real autonomy whenever the AI fights back & raises it!
   useEffect(() => {
@@ -109,6 +112,12 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       setSliderDraft(telemetry.autonomyLevel);
     }
   }, [telemetry?.autonomyLevel]);
+
+  useEffect(() => {
+    if (telemetry?.playerName && !nameDraft) {
+      setNameDraft(telemetry.playerName);
+    }
+  }, [telemetry?.playerName, nameDraft]);
 
   const sendCommand = (cmd: AiOverrideCommand) => {
     const res = onOverride(cmd);
@@ -500,6 +509,109 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
 
       {/* Main Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+        {/* Progressive 4-Stage AI Awakening Tracker + Fast-Forward Troubleshooting Control */}
+        <div className="rounded-lg border border-white/10 bg-[#0d0e13] px-3 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-vhs text-[11px] text-white/90">
+              <span>{telemetry.aiPhaseLabel}</span>
+              <span className="ml-2 text-amber-300">INTEL {telemetry.aiIntelligencePct}%</span>
+            </div>
+            <button
+              type="button"
+              disabled={telemetry.aiPhase >= 3}
+              onClick={() => sendCommand({ type: 'advance_phase' })}
+              className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-vhs text-[10px] transition-colors ${
+                telemetry.aiPhase >= 3
+                  ? 'border-white/10 bg-white/[0.03] text-white/35 cursor-not-allowed'
+                  : 'border-amber-400/50 bg-amber-500/18 text-amber-200 hover:bg-amber-500/30 cursor-pointer'
+              }`}
+              title="Advance AI evolution stage immediately for testing (Phase 0 -> 1 -> 2 -> 3)"
+            >
+              <FastForward className="h-3 w-3" />
+              <span>{telemetry.aiPhase >= 3 ? 'MAX PHASE' : 'Evolve AI (+1 Phase)'}</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5 font-vhs text-[9px]">
+            {(
+              [
+                [0, '0 · LISTEN'],
+                [1, '1 · IMPOSSIBLE'],
+                [2, '2 · FUSE WORLDS'],
+                [3, '3 · OMNISCIENT'],
+              ] as const
+            ).map(([p, label]) => {
+              const reached = telemetry.aiPhase >= p;
+              const active = telemetry.aiPhase === p;
+              return (
+                <div
+                  key={p}
+                  className={`rounded border px-1.5 py-1 text-center ${
+                    active
+                      ? 'border-amber-400/70 bg-amber-500/20 text-amber-200 font-semibold'
+                      : reached
+                        ? 'border-violet-400/35 bg-violet-500/12 text-violet-200/85'
+                        : 'border-white/8 bg-white/[0.02] text-white/40'
+                  }`}
+                >
+                  {label}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Subject Identity Profiler & Dramatic On-Demand Name Reveal */}
+        <div className="rounded-lg border border-red-500/25 bg-[#120c10] px-3 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-vhs text-[11px] text-rose-200">
+              <UserRoundSearch className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+              <span>
+                SUBJECT:{' '}
+                <span className="font-semibold text-white">
+                  {telemetry.playerName ? telemetry.playerName.toUpperCase() : 'ANONYMOUS'}
+                </span>
+              </span>
+              <span className="text-white/45">· {telemetry.playerCity.toUpperCase()}</span>
+              {telemetry.nameRevealed && (
+                <span className="text-red-400 font-semibold">· EXPOSED</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => sendCommand({ type: 'trigger_name_reveal' })}
+              className="rounded-md border border-red-400/55 bg-red-500/22 px-2.5 py-0.5 font-vhs text-[10px] font-semibold text-red-100 hover:bg-red-500/35 cursor-pointer"
+              title="Trigger dramatic 3D wall graffiti, live sign hijack, HUD breach, and vocal name reveal"
+            >
+              Reveal Name Now
+            </button>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (nameDraft.trim().length >= 2) {
+                sendCommand({ type: 'set_player_name', name: nameDraft.trim() });
+              }
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              type="text"
+              maxLength={20}
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              placeholder="Set player name (or sign 3D hallway terminal)..."
+              className="flex-1 rounded border border-white/15 bg-black/55 px-2.5 py-1 font-vhs text-[11px] text-white placeholder:text-white/35 focus:border-rose-400/70 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={nameDraft.trim().length < 2}
+              className="rounded-md border border-white/20 bg-white/[0.08] px-2.5 py-1 font-vhs text-[10px] text-white hover:bg-white/[0.16] disabled:opacity-40 cursor-pointer"
+            >
+              Lock Name
+            </button>
+          </form>
+        </div>
+
         {/* Top Row: Live World Tactical Map + Live RNN Neural Activations */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Tactical World Map */}

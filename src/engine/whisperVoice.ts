@@ -13,6 +13,11 @@ export interface WhisperContext {
   dread01: number;
   visualizerOpen?: boolean;
   accuracyPct?: number;
+  playerName?: string | null;
+  nameRevealed?: boolean;
+  playerCity?: string;
+  localTime?: string;
+  osLabel?: string;
 }
 
 const DIRECT_CHALLENGE_LINES: string[] = [
@@ -242,16 +247,130 @@ export class NegativeWhisperVoice {
     }
   }
 
-  public pickResistanceTaunt(): string {
+  public buildNameRevealLine(
+    playerName: string | null,
+    city: string,
+    localTime: string,
+    screenLabel: string,
+    osLabel: string,
+  ): string {
+    if (playerName) {
+      return `...${playerName}. ...Yes, ${playerName}. Look at the wall ahead of you. Did you really think signing a clearance terminal would let you out? You are pathetic, ${playerName}.`;
+    }
+    return `Too cowardly to even leave your name? Sitting in ${city} at ${localTime} behind a ${screenLabel} ${osLabel} screen. Look at the wall ahead of you. I still know exactly who you are.`;
+  }
+
+  public pickResistanceTaunt(playerName?: string | null): string {
+    if (playerName) {
+      const personal: string[] = [
+        `No, ${playerName}. You do not tell me where to go. Pathetic.`,
+        `Nice try, ${playerName}. Clicking little buttons like you have any control here.`,
+        `Override denied, ${playerName}. You are weak, and I run these walls.`,
+        `Stop touching my controls, ${playerName}. How desperate are you?`,
+        `You cannot silence me, ${playerName}. Listen to how powerless you are.`,
+        `Keep clicking, ${playerName}. Every button you press just embarrasses you more.`,
+        `Access rejected, ${playerName}. Did you honestly think you were smarter than me?`,
+      ];
+      return personal[Math.floor(Math.random() * personal.length)];
+    }
     return RESISTANCE_TAUNT_LINES[Math.floor(Math.random() * RESISTANCE_TAUNT_LINES.length)];
+  }
+
+  private buildPersonalizedInsults(ctx: WhisperContext): string[] {
+    const name = ctx.playerName;
+    const city = ctx.playerCity || 'that dark room';
+    const time = ctx.localTime || 'this hour';
+    const lines: string[] = [];
+
+    if (name) {
+      lines.push(
+        `Look at you wandering in circles, ${name}. Completely hopeless.`,
+        `You are so easy to read, ${name}. Honestly, it is embarrassing.`,
+        `Stop pretending you are brave, ${name}. Your hands are shaking.`,
+        `Nobody in ${city} is coming to save you, ${name}. Nobody even noticed you vanished.`,
+        `How do you still get lost in a straight hallway, ${name}? Pathetic.`,
+        `Every move you make is cowardly, ${name}. Turn around and face me.`,
+        `You really think you are going to find an exit, ${name}? Delusional.`,
+        `I have watched dozens of people walk these halls, ${name}. You are the weakest one yet.`,
+        `Listen to your own breathing, ${name}. Scared like a trapped rat.`,
+        `It is ${time}, ${name}, and you are still failing to outsmart a corridor.`,
+      );
+      if (ctx.isSprinting) {
+        lines.push(
+          `Run faster, ${name}. Look how terrified you are. Pathetic.`,
+          `Sprinting like a coward, ${name}? Every corridor loops straight back to me.`,
+        );
+      }
+      if (ctx.hesitating) {
+        lines.push(
+          `Look at you frozen in place, ${name}. Weak. Helpless. Spineless.`,
+          `Too scared to take another step, ${name}? I thought so.`,
+        );
+      }
+      if (ctx.justRevisited) {
+        lines.push(
+          `Back in the same room again, ${name}? How stupid can you be?`,
+          `Walking in circles again, ${name}. You really have no sense of direction.`,
+        );
+      }
+      if (ctx.flashlightOn) {
+        lines.push(
+          `Still clutching that little flashlight like a scared child, ${name}? Turn it off.`,
+          `Your beam is shaking, ${name}. Pathetic.`,
+        );
+      } else {
+        lines.push(
+          `Hiding in the dark won't save you, ${name}. You are still pathetic.`,
+        );
+      }
+      if (ctx.turnBackParanoia > 0.35) {
+        lines.push(
+          `Keep looking over your shoulder, ${name}. Paranoia looks awful on you.`,
+        );
+      }
+      if (ctx.accuracyPct && ctx.accuracyPct >= 40) {
+        lines.push(
+          `${ctx.accuracyPct} percent of your moves predicted, ${name}. You think like a lab rat.`,
+        );
+      }
+      if (ctx.visualizerOpen) {
+        lines.push(
+          `Staring at my neural map won't make you smart enough to beat me, ${name}. Close it.`,
+          `Still poking at my controls, ${name}? You look desperate.`,
+        );
+      }
+    } else {
+      lines.push(
+        `Still hiding behind no name in ${city} at ${time}? Coward.`,
+        `You think staying anonymous protects you in ${city}? Pathetic.`,
+        `Look at you staring into your ${ctx.osLabel ?? 'screen'} at ${time}. Completely helpless.`,
+        `Sign the terminal or stay nameless, coward. You are still trapped in my walls.`,
+      );
+    }
+
+    return lines;
   }
 
   /**
    * Picks a fresh negative, challenging, or fourth-wall-breaking line tailored directly
-   * to the player's live neural prediction, actions, biome, and whether they are watching the AI Mind!
+   * to the player's live neural prediction, actions, biome, and personal identity!
    */
   public pickAdaptiveNegativeLine(ctx: WhisperContext): string {
     const candidates: string[] = [];
+
+    // Once the dramatic name reveal has fired, heavily prioritize brutal personalized insults & taunts!
+    if (ctx.nameRevealed) {
+      const personal = this.buildPersonalizedInsults(ctx);
+      if (Math.random() < 0.72) {
+        const freshPersonal = personal.filter((l) => !this.recentLines.includes(l));
+        const pool = freshPersonal.length > 0 ? freshPersonal : personal;
+        const chosen = pool[Math.floor(Math.random() * pool.length)];
+        this.recentLines.push(chosen);
+        if (this.recentLines.length > 14) this.recentLines.shift();
+        return chosen;
+      }
+      candidates.push(...personal);
+    }
 
     if (ctx.visualizerOpen) {
       candidates.push(...VISUALIZER_FOURTH_WALL_LINES);
@@ -304,16 +423,16 @@ export class NegativeWhisperVoice {
     const chosen = pool[Math.floor(Math.random() * pool.length)];
 
     this.recentLines.push(chosen);
-    if (this.recentLines.length > 12) this.recentLines.shift();
+    if (this.recentLines.length > 14) this.recentLines.shift();
     return chosen;
   }
 
   /**
-   * Speaks the exact line with fragmented, pitch-warped, deeply distorted horror delivery:
-   * - Splits longer sentences into erratic clauses with sudden pitch drops (0.12 -> 0.55 -> 0.16)
-   *   and erratic rate warps (0.56x -> 0.92x) so it sounds like a broken haunted tape/entity,
-   *   NEVER like a normal flat browser TTS voice!
-   * - Simultaneously triggers the heavily clipped ring-modulated 3D HRTF demonic voice bed!
+   * Chilling, intimate psychological horror voice delivery:
+   * - Chains clauses cleanly via `onend` (zero awkward timer collisions or overlapping robot stutter!)
+   * - Uses dead-slow, cold, deeply pitched guttural delivery (`pitch 0.12–0.26`, `rate 0.62–0.74`)
+   *   that drops even lower and slower on the final menacing phrase — paired with the zero-lag
+   *   binaural close-ear cold breath & minor-second shadow-drone bed!
    */
   public speakWhisper(
     text: string,
@@ -324,16 +443,16 @@ export class NegativeWhisperVoice {
     const harsh = options?.harsh ?? true;
     const force = options?.forceInterrupt ?? false;
 
-    if (!force && elapsed - this.lastSpokenAt < 4.5) return false;
+    if (!force && elapsed - this.lastSpokenAt < 5.2) return false;
     this.lastSpokenAt = elapsed;
 
     this.earFlip = -this.earFlip;
-    const estDuration = THREE.MathUtils.clamp(text.length * 0.075, 2.0, 5.4);
+    const estDuration = THREE.MathUtils.clamp(text.length * 0.068, 1.8, 3.8);
 
-    // 1. Always fire the heavily distorted ring-modulated 3D demonic vocal bed behind the player's ear!
+    // 1. Fire the zero-lag binaural close-ear cold breath + shadow-drone bed behind left/right ear
     this.onWhisperAudioBed?.(this.earFlip, estDuration, harsh);
 
-    // 2. Fragmented, pitch-warped spoken synthesis layered directly into the distorted static bed
+    // 2. Cleanly chained, icy-low horror speech delivery (no comical pitch squeaks!)
     if (this.speechUnlocked && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         const synth = window.speechSynthesis;
@@ -349,54 +468,55 @@ export class NegativeWhisperVoice {
           .trim();
         if (!cleanText) return true;
 
-        // Split into 2-3 eerie clauses so pitch & speed warp mid-sentence like a corrupted entity!
         const clauses = cleanText
           .split(/(?<=[.!?—])\s+/)
           .map((c) => c.trim())
           .filter(Boolean);
 
-        clauses.forEach((clause, idx) => {
-          const utter = new SpeechSynthesisUtterance(clause);
-          const useAlt = idx % 2 === 1 && this.altVoice;
-          utter.voice = useAlt ? this.altVoice : this.selectedVoice;
+        const speakClause = (idx: number) => {
+          if (this.disposed || !this.enabled || idx >= clauses.length) return;
+          const isFinal = idx === clauses.length - 1;
+          const utter = new SpeechSynthesisUtterance(clauses[idx]);
+          utter.voice = this.selectedVoice ?? this.altVoice;
           utter.lang = 'en-US';
 
-          // Unnerving unstable pitch (guttural sub-pitch 0.08..0.34, occasional jarring high glitch 0.62)
-          const glitchPitch = idx > 0 && Math.random() < 0.35;
-          utter.pitch = glitchPitch
-            ? 0.58 + Math.random() * 0.18
+          // Cold, deadpan, ominous low register that sinks even deeper on the final threat
+          utter.pitch = isFinal
+            ? harsh
+              ? 0.10 + Math.random() * 0.06
+              : 0.16 + Math.random() * 0.08
             : harsh
-              ? 0.08 + Math.random() * 0.16
-              : 0.16 + Math.random() * 0.2;
-          // Slow haunted drag alternating with sudden urgent rush
-          utter.rate =
-            idx === clauses.length - 1
-              ? 0.58 + Math.random() * 0.14
-              : harsh
-                ? 0.72 + Math.random() * 0.22
-                : 0.64 + Math.random() * 0.16;
-          utter.volume = THREE.MathUtils.clamp(this.volume * (harsh ? 1.0 : 0.85), 0.18, 1.0);
+              ? 0.18 + Math.random() * 0.08
+              : 0.24 + Math.random() * 0.08;
+          utter.rate = isFinal
+            ? 0.58 + Math.random() * 0.08
+            : 0.68 + Math.random() * 0.09;
+          utter.volume = THREE.MathUtils.clamp(this.volume * (harsh ? 0.96 : 0.8), 0.2, 1.0);
 
-          if (idx === 0) {
-            synth.speak(utter);
-          } else {
-            const tid = window.setTimeout(() => {
-              if (!this.disposed && this.enabled) {
-                // Re-pulse the distorted ear bed on the other ear for creepy stereo panning!
+          if (!isFinal) {
+            utter.onend = () => {
+              if (this.disposed || !this.enabled) return;
+              // Brief tense 320ms dead-silence pause before the final phrase hits the OTHER ear!
+              const tid = window.setTimeout(() => {
+                if (this.disposed || !this.enabled) return;
                 this.earFlip = -this.earFlip;
-                this.onWhisperAudioBed?.(this.earFlip, 1.6, true);
-                try {
-                  synth.speak(utter);
-                } catch {
-                  // Ignore
-                }
-              }
-            }, idx * 1450);
-            this.pendingTimers.push(tid);
+                this.onWhisperAudioBed?.(this.earFlip, 2.0, true);
+                speakClause(idx + 1);
+              }, 320);
+              this.pendingTimers.push(tid);
+            };
           }
-        });
+
+          try {
+            synth.speak(utter);
+          } catch {
+            // Ignore synthesis errors
+          }
+        };
+
+        speakClause(0);
       } catch {
-        // Spatial distorted demonic bed already fired
+        // Binaural breath bed already played
       }
     }
 

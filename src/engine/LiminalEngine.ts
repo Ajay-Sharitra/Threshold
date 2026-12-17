@@ -53,6 +53,8 @@ export class LiminalEngine {
   private readonly container: HTMLElement;
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
   private readonly onAutoWalkChange: (active: boolean) => void;
+  private readonly onOpenIntakeTerminal?: () => void;
+  private inputPaused = false;
 
   private readonly isSoftwareGl: boolean;
   private readonly renderer: THREE.WebGLRenderer;
@@ -130,11 +132,13 @@ export class LiminalEngine {
     initialSettings: EngineSettings,
     onHudUpdate: (snapshot: HudSnapshot) => void,
     onAutoWalkChange: (active: boolean) => void,
+    onOpenIntakeTerminal?: () => void,
   ) {
     this.container = container;
     this.settings = { ...initialSettings };
     this.onHudUpdate = onHudUpdate;
     this.onAutoWalkChange = onAutoWalkChange;
+    this.onOpenIntakeTerminal = onOpenIntakeTerminal;
 
     this.isSoftwareGl = detectSoftwareWebGL();
 
@@ -242,15 +246,8 @@ export class LiminalEngine {
       }
     };
 
-    // Returning playthrough recognition (`enem_AI.md` Hard Rule #9: keep in memory how players play!)
-    if (this.anomalies.brain.playthroughCount > 1 && this.anomalies.brain.primaryComfortBiome) {
-      const remembered = this.world.getBiomeShortName(this.anomalies.brain.primaryComfortBiome);
-      this.showInspectMessage(
-        `Playthrough #${this.anomalies.brain.playthroughCount} · It remembers you tried to hide in ${remembered}.`,
-        6.2,
-        true,
-      );
-    }
+    // Every run opens cleanly from the beginning in quiet humming Level 0 Backrooms
+    // (the AI silently carries over learned neural weights & movement patterns until Phase 1+ awakening).
 
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
@@ -333,6 +330,37 @@ export class LiminalEngine {
     this.anomalies.voice.unlock();
   }
 
+  public setInputPaused(paused: boolean): void {
+    this.inputPaused = paused;
+    if (paused) {
+      this.keys.clear();
+      this.isDragging = false;
+      if (document.pointerLockElement && document.exitPointerLock) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+
+  public submitPlayerNameFromTerminal(name: string): string | null {
+    this.unlockAudio();
+    const saved = this.anomalies.setPlayerName(name, 'terminal', this.elapsed);
+    if (saved) {
+      this.audio.playSpatialStinger(this.playerPos, 'tape');
+      this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.25);
+      this.showInspectMessage(
+        'CLEARANCE LOGGED · ERROR: EMERGENCY EXIT #01 DOES NOT EXIST',
+        4.6,
+        false,
+      );
+      this.emitHud();
+    }
+    return saved;
+  }
+
   public setVisualizerOpen(open: boolean): void {
     this.anomalies.visualizerOpen = open;
     if (open) {
@@ -348,20 +376,29 @@ export class LiminalEngine {
           // Ignore
         }
       }
-      const greeting =
-        'I can see you staring inside my mind. Go ahead. Click your controls and see who really runs this maze.';
-      this.anomalies.lastVoiceLine = greeting;
-      this.anomalies.pushThought(
-        this.elapsed,
-        'challenge',
-        'Observer Detected In Neural Console',
-        'Auto-walk engaged. Preparing override countermeasures.',
-      );
-      this.anomalies.voice.speakWhisper(greeting, this.elapsed, {
-        harsh: true,
-        forceInterrupt: true,
-      });
-      this.showInspectMessage(greeting, 5.8, true);
+      if (this.anomalies.aiPhase === 0) {
+        this.anomalies.pushThought(
+          this.elapsed,
+          'autonomous',
+          'Observer Opened Neural Console (Phase 0)',
+          'Remaining silent while listening. Use "Evolve AI" to step through awakening stages immediately.',
+        );
+      } else {
+        const greeting =
+          'I can see you staring inside my mind. Go ahead. Click your controls and see who really runs this maze.';
+        this.anomalies.lastVoiceLine = greeting;
+        this.anomalies.pushThought(
+          this.elapsed,
+          'challenge',
+          'Observer Detected In Neural Console',
+          'Auto-walk engaged. Preparing override countermeasures.',
+        );
+        this.anomalies.voice.speakWhisper(greeting, this.elapsed, {
+          harsh: true,
+          forceInterrupt: true,
+        });
+        this.showInspectMessage(greeting, 5.8, true);
+      }
       this.emitHud();
     }
   }
@@ -414,6 +451,13 @@ export class LiminalEngine {
     if (this.activeDoorTransition || !this.currentInteractable) return;
 
     const item = this.currentInteractable;
+    if (item.kind === 'intake_terminal') {
+      this.setInputPaused(true);
+      this.audio.playSpatialStinger(item.position, 'flicker');
+      this.onOpenIntakeTerminal?.();
+      return;
+    }
+
     if (item.kind === 'portal' && item.targetBiome) {
       // Trigger smooth real-time 3D door swing-open animation revealing the other world before stepping through!
       this.audio.playDoorOpen(item.position);
@@ -581,6 +625,9 @@ export class LiminalEngine {
   };
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.inputPaused) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
     const code = e.code;
     this.keys.add(code);
     if (
@@ -825,6 +872,12 @@ export class LiminalEngine {
       neuralAccuracyPct: nnSnap.onlineAccuracyPct,
       neuralPredictedMove: nnSnap.predictedMoveLabel,
       neuralSteps: nnSnap.trainingSteps,
+      aiPhase: this.anomalies.aiPhase,
+      aiPhaseLabel: this.anomalies.getPhaseLabel(),
+      aiIntelligencePct: Math.round(this.anomalies.aiIntelligence01 * 100),
+      playerName: this.anomalies.identity.rawName,
+      nameRevealed: this.anomalies.identity.revealed,
+      hudHijackText: this.anomalies.hudHijackText,
       activeAnomalyLabel: this.anomalies.active?.label ?? null,
       interactionPrompt: this.currentInteractable?.prompt ?? null,
       inspectMessage: activeMessage,
@@ -957,14 +1010,16 @@ export class LiminalEngine {
         const visitInfo = this.world.recordPlayerCell(this.playerPos);
         this.currentVisitCount = visitInfo.visitCount;
         if (visitInfo.justRevisited) {
-          this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.55);
+          this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.35);
           this.audio.playSpatialStinger(this.playerPos, 'creak');
-          const loopLine = 'You already walked through this room. There is no exit.';
-          this.anomalies.voice.speakWhisper(loopLine, this.elapsed, {
-            harsh: true,
-            forceInterrupt: true,
-          });
-          this.showInspectMessage(loopLine, 5.2, true);
+          if (this.anomalies.aiPhase >= 1) {
+            const loopLine = 'You already walked through this room. There is no exit.';
+            this.anomalies.voice.speakWhisper(loopLine, this.elapsed, {
+              harsh: this.anomalies.aiPhase >= 2,
+              forceInterrupt: true,
+            });
+            this.showInspectMessage(loopLine, 5.2, true);
+          }
           this.emitHud();
         }
 
@@ -992,18 +1047,21 @@ export class LiminalEngine {
         // Find nearest interactable prop or World-Threshold Portal Door in front of player
         this.currentInteractable = this.world.findNearestInteractable(this.playerPos, _forward, 3.6);
 
-        // Silent background non-Euclidean layout rearrangement behind the player
-        this.layoutAutoTimer -= dt;
-        if (this.layoutAutoTimer <= 0) {
-          this.layoutAutoTimer = 24 + Math.random() * 14;
-          const { shiftedCount, shiftOrigin } = this.world.shiftLayout(
-            this.playerPos,
-            _forward,
-            false,
-          );
-          if (shiftedCount > 0 && shiftOrigin) {
-            this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.25);
-            this.audio.playLayoutShiftGroan(shiftOrigin);
+        // Silent background non-Euclidean layout rearrangement behind the player (only once AI awakens past Phase 0!)
+        if (this.anomalies.aiPhase >= 1) {
+          this.layoutAutoTimer -= dt;
+          if (this.layoutAutoTimer <= 0) {
+            this.layoutAutoTimer =
+              this.anomalies.aiPhase === 1 ? 30 + Math.random() * 14 : 20 + Math.random() * 12;
+            const { shiftedCount, shiftOrigin } = this.world.shiftLayout(
+              this.playerPos,
+              _forward,
+              false,
+            );
+            if (shiftedCount > 0 && shiftOrigin) {
+              this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.25);
+              this.audio.playLayoutShiftGroan(shiftOrigin);
+            }
           }
         }
 
@@ -1048,6 +1106,7 @@ export class LiminalEngine {
           Boolean(nearestFlickeringPos),
           this.anomalies.dread01,
           this.anomalies.beingChased,
+          this.anomalies.aiIntelligence01,
         );
 
         if (this.vhsPass && this.composer) {

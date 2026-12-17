@@ -16,6 +16,7 @@ export type BiomeType =
 export type BiomePreference = 'seamless' | BiomeType;
 export type VhsPreset = 'cinematic' | '1996' | 'degraded';
 export type MonsterMode = 'stalking' | 'distant' | 'off';
+export type AiEvolutionPhase = 0 | 1 | 2 | 3;
 
 export type NeuralMoveClass = 0 | 1 | 2 | 3 | 4;
 
@@ -151,7 +152,8 @@ export interface InteractableItem {
     | 'mannequin'
     | 'sign'
     | 'window'
-    | 'comfort_prop';
+    | 'comfort_prop'
+    | 'intake_terminal';
   prompt: string;
   inspectText: string;
   targetBiome?: BiomeType;
@@ -197,6 +199,12 @@ export interface HudSnapshot {
   neuralAccuracyPct: number;
   neuralPredictedMove: string;
   neuralSteps: number;
+  aiPhase: AiEvolutionPhase;
+  aiPhaseLabel: string;
+  aiIntelligencePct: number;
+  playerName: string | null;
+  nameRevealed: boolean;
+  hudHijackText: string | null;
   activeAnomalyLabel: string | null;
   interactionPrompt: string | null;
   inspectMessage: string | null;
@@ -261,6 +269,9 @@ export interface VisualizerCellSnapshot {
 
 export interface AiMindTelemetry {
   timestampSec: number;
+  aiPhase: AiEvolutionPhase;
+  aiPhaseLabel: string;
+  aiIntelligencePct: number;
   autonomyLevel: number; // 0..100
   resistanceRatePct: number;
   overridesAttempted: number;
@@ -298,6 +309,9 @@ export interface AiMindTelemetry {
   comfortBiome: BiomeType | null;
   avoidedBiome: BiomeType | null;
   dreadPct: number;
+  playerName: string | null;
+  playerCity: string;
+  nameRevealed: boolean;
   cells: VisualizerCellSnapshot[];
   thoughtLog: AiThoughtEvent[];
 }
@@ -309,4 +323,7 @@ export type AiOverrideCommand =
   | { type: 'silence_voice' }
   | { type: 'force_challenge' }
   | { type: 'synthesize_level' }
-  | { type: 'set_autonomy'; value: number };
+  | { type: 'advance_phase' }
+  | { type: 'set_autonomy'; value: number }
+  | { type: 'set_player_name'; name: string }
+  | { type: 'trigger_name_reveal' };

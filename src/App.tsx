@@ -13,6 +13,7 @@ import {
 } from './engine/types';
 import { CamcorderHud } from './components/CamcorderHud';
 import { AiMindVisualizer } from './components/AiMindVisualizer';
+import { ExitClearanceTerminal } from './components/ExitClearanceTerminal';
 
 const INITIAL_SETTINGS: EngineSettings = {
   biomePreference: 'seamless',
@@ -33,12 +34,18 @@ const INITIAL_HUD: HudSnapshot = {
   roomSerial: 1,
   visitCount: 1,
   layoutShifts: 0,
-  dreadLevel: 12,
+  dreadLevel: 8,
   adaptedBiomeLabel: null,
   predatorErosionPct: 0,
   neuralAccuracyPct: 20,
   neuralPredictedMove: 'ADVANCE',
   neuralSteps: 0,
+  aiPhase: 0,
+  aiPhaseLabel: 'PHASE 0 · DORMANT LISTENING',
+  aiIntelligencePct: 0,
+  playerName: null,
+  nameRevealed: false,
+  hudHijackText: null,
   activeAnomalyLabel: null,
   interactionPrompt: null,
   inspectMessage: null,
@@ -56,6 +63,7 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [dockOpen, setDockOpen] = useState(true);
   const [visualizerOpen, setVisualizerOpen] = useState(false);
+  const [intakeOpen, setIntakeOpen] = useState(false);
   const [mindTelemetry, setMindTelemetry] = useState<AiMindTelemetry | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -128,6 +136,18 @@ export default function App() {
     engineRef.current?.requestPointerLock();
   }, []);
 
+  const handleCloseIntake = useCallback(() => {
+    setIntakeOpen(false);
+    engineRef.current?.setInputPaused(false);
+  }, []);
+
+  const handleSubmitTerminalName = useCallback((name: string) => {
+    engineRef.current?.submitPlayerNameFromTerminal(name);
+    if (engineRef.current) {
+      setMindTelemetry(engineRef.current.getAiMindTelemetry());
+    }
+  }, []);
+
   // Mount Three.js WebGL engine once inside isolated container
   useEffect(() => {
     const container = canvasMountRef.current;
@@ -139,6 +159,7 @@ export default function App() {
         settingsRef.current,
         (snapshot) => setHud(snapshot),
         (active) => setSettings((prev) => ({ ...prev, autoWalk: active })),
+        () => setIntakeOpen(true),
       );
       engineRef.current = engine;
 
@@ -173,6 +194,15 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (intakeOpen) {
+        if (e.code === 'Escape') {
+          handleCloseIntake();
+        }
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
       if (e.code === 'Space') {
         e.preventDefault();
         engineRef.current?.interact();
@@ -196,7 +226,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [updateSettings, handleToggleVisualizer, setVisualizerState, visualizerOpen]);
+  }, [updateSettings, handleToggleVisualizer, setVisualizerState, visualizerOpen, intakeOpen, handleCloseIntake]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#09090b]">
@@ -227,6 +257,15 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Diegetic 1996 Backrooms Exit Clearance Terminal (triggered only by in-world 3D terminal) */}
+      {!webglError && intakeOpen && (
+        <ExitClearanceTerminal
+          existingName={hud.playerName}
+          onSubmitName={handleSubmitTerminalName}
+          onClose={handleCloseIntake}
+        />
       )}
 
       {/* Live Enemy AI Mind Visualizer & Troubleshooting Console */}
