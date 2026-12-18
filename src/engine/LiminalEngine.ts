@@ -1,28 +1,43 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import {
   AiMindTelemetry,
   AiOverrideCommand,
+  AiPovCameraMode,
+  BiomePreference,
   BiomeType,
+  DisplayMode,
   EngineSettings,
+  GameScreenState,
+  GraphicsQuality,
   HudSnapshot,
   InteractableItem,
+  MemoryVaultSnapshot,
+  ResolutionPreset,
+  SubjectEnvironmentRecon,
+  SubjectIntakeProfile,
   VhsPreset,
+  ViewportRect,
 } from './types';
+import { CAMPAIGN_CHAPTERS } from './gameCampaign';
 import { createMaterialLibrary, MaterialLibrary } from './textures';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
 import { AtmosphericLightingRig } from './lighting';
 import { VhsCamcorderShader } from './vhsShader';
 import { LiminalSpatialAudio } from './spatialAudio';
 import { AnomalyDirector } from './anomalySystem';
+import {
+  requestAutonomousDirectorDecision,
+  requestGeminiSynthesizedLevel,
+} from './aiDirectorClient';
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _prevClearColor = new THREE.Color();
 
 const EYE_HEIGHT = 1.66;
 const BASE_FOV = 72;
@@ -49,19 +64,65 @@ function presetToIntensity(preset: VhsPreset): number {
   }
 }
 
+const RESOLUTION_DIMENSIONS: Record<Exclude<ResolutionPreset, 'native'>, [number, number]> = {
+  '1280x720': [1280, 720],
+  '1600x900': [1600, 900],
+  '1920x1080': [1920, 1080],
+  '2560x1440': [2560, 1440],
+};
+
+function qualityToMaxDpr(quality: GraphicsQuality): number {
+  const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  switch (quality) {
+    case 'low':
+      return 0.85;
+    case 'medium':
+      return Math.min(nativeDpr, 1.1);
+    case 'ultra':
+      return Math.min(nativeDpr, 2.0);
+    default:
+      return Math.min(nativeDpr, 1.4);
+  }
+}
+
+interface DesktopDisplayBridge {
+  setDisplayMode?: (mode: DisplayMode) => Promise<unknown>;
+  setWindowResolution?: (width: number, height: number) => Promise<unknown>;
+}
+
 export class LiminalEngine {
   private readonly container: HTMLElement;
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
   private readonly onAutoWalkChange: (active: boolean) => void;
   private readonly onOpenIntakeTerminal?: () => void;
+  private readonly onGameStateChange?: (state: GameScreenState) => void;
   private inputPaused = false;
+  private gameState: GameScreenState = 'intake';
+
+  // Survival Gameplay Resources (Stamina, Flashlight Battery, Psychological Composure)
+  private stamina = 100;
+  private staminaExhausted = false;
+  private battery = 100;
+  private composure = 100;
+  private runElapsedSec = 0;
+
+  // Autonomous Gemini 4 Hydrogen Director & On-The-Go Level Synthesizer Timers
+  private directorTimer = 14.0;
+  private directorInFlight = false;
+  private autoLevelTimer = 46.0;
+  private synthInFlight = false;
 
   private readonly isSoftwareGl: boolean;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly aiPovCamera: THREE.PerspectiveCamera;
+  private aiPovMode: AiPovCameraMode = 'entity_eyes';
+  private aiPovRect: ViewportRect | null = null;
+  private subjectCamRect: ViewportRect | null = null;
+  private readonly consoleClearColor = new THREE.Color(0x07090d);
+
   private readonly composer: EffectComposer | null;
-  private readonly bloomPass: UnrealBloomPass | null;
   private readonly vhsPass: ShaderPass | null;
 
   private readonly mats: MaterialLibrary;
@@ -80,8 +141,14 @@ export class LiminalEngine {
   private hudEmitAccum = 0;
   private layoutAutoTimer = 26;
 
-  // First-person kinematics (with multi-floor Mall elevation support)
-  private readonly playerPos = new THREE.Vector3(0, EYE_HEIGHT, 2.2);
+  // 60 FPS Adaptive GPU Dynamic Resolution Scaling (keeps full PBR/shadows/lighting intact!)
+  private fpsEma = 60;
+  private maxRenderScale = 1.4;
+  private currentRenderScale = 1.4;
+  private drsCheckAccum = 0;
+
+  // First-person kinematics (with multi-floor elevation support)
+  private readonly playerPos = new THREE.Vector3(0, EYE_HEIGHT, 2.0);
   private readonly velocity = new THREE.Vector3();
   private footY = 0;
   private lastMoveSpeed = 0;
@@ -95,6 +162,7 @@ export class LiminalEngine {
 
   // Room visit & prop interaction state
   private currentVisitCount = 1;
+  private lastRevisitCueAt = -60;
   private currentInteractable: InteractableItem | null = null;
   private inspectMessage: string | null = null;
   private inspectIsTrauma = false;
@@ -102,10 +170,11 @@ export class LiminalEngine {
   private readonly comfortPropUseCount = new Map<BiomeType, number>();
   private lastSprinting = false;
 
-  // Real-time 3D Threshold Door swing-open animation state
+  // Real-time 3D Threshold / Chapter Exit Door swing-open animation state
   private activeDoorTransition: {
     doorPivot?: THREE.Group;
-    targetBiome: BiomeType;
+    targetBiome?: BiomeType;
+    isChapterExit?: boolean;
     inspectText: string;
     lookPos?: THREE.Vector3;
     doorKey?: string;
@@ -133,12 +202,14 @@ export class LiminalEngine {
     onHudUpdate: (snapshot: HudSnapshot) => void,
     onAutoWalkChange: (active: boolean) => void,
     onOpenIntakeTerminal?: () => void,
+    onGameStateChange?: (state: GameScreenState) => void,
   ) {
     this.container = container;
     this.settings = { ...initialSettings };
     this.onHudUpdate = onHudUpdate;
     this.onAutoWalkChange = onAutoWalkChange;
     this.onOpenIntakeTerminal = onOpenIntakeTerminal;
+    this.onGameStateChange = onGameStateChange;
 
     this.isSoftwareGl = detectSoftwareWebGL();
 
@@ -148,10 +219,11 @@ export class LiminalEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
-    );
+    this.renderer.toneMappingExposure = 1.06;
+    // Cap DPR at 1.4x with adaptive DRS so high-DPI displays & desktop GPUs stay locked at 60 FPS!
+    this.maxRenderScale = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.4);
+    this.currentRenderScale = this.maxRenderScale;
+    this.renderer.setPixelRatio(this.currentRenderScale);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(
@@ -170,6 +242,7 @@ export class LiminalEngine {
     const height = container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, width / Math.max(1, height), 0.12, 95);
     this.camera.position.copy(this.playerPos);
+    this.aiPovCamera = new THREE.PerspectiveCamera(66, 16 / 9, 0.12, 85);
 
     this.mats = createMaterialLibrary(this.renderer, this.isSoftwareGl);
     this.world = new InfiniteLiminalWorld(this.mats, this.isSoftwareGl);
@@ -216,9 +289,9 @@ export class LiminalEngine {
       this.anomalies.glitchPulse = 0.52;
       this.audio.playSpatialStinger(dest, 'portal');
       this.anomalies.voice.speakWhisper(
-        `I built ${spec.name} out of your mistakes. You are not leaving.`,
+        `I built ${spec.name} out of your mistakes.`,
         this.elapsed,
-        { harsh: true, forceInterrupt: true },
+        { harsh: true },
       );
       this.showInspectMessage(reason, 6.2, true);
       this.pickNextAutoWaypoint();
@@ -245,22 +318,26 @@ export class LiminalEngine {
         this.showInspectMessage(tauntMessage, 5.8, erosion01 > 0.45);
       }
     };
+    this.anomalies.godMode = initialSettings.godMode;
+    this.anomalies.onRequestGeminiSynthesize = (reason) => {
+      void this.synthesizeAutonomousLevel(reason);
+    };
+    this.anomalies.onRequestGeminiDirectorPulse = () => {
+      void this.runAutonomousDirectorPulse();
+    };
 
     // Every run opens cleanly from the beginning in quiet humming Level 0 Backrooms
     // (the AI silently carries over learned neural weights & movement patterns until Phase 1+ awakening).
 
     if (!this.isSoftwareGl) {
-      this.composer = new EffectComposer(this.renderer);
+      // Ultra-fast 2-pass HDR pipeline (RenderPass -> unified ACES Filmic + Emissive Halation + VHS ShaderPass)
+      // Eliminates the heavy multi-pass GTAO/UnrealBloom/OutputPass GPU bottleneck for rock-solid 60 FPS!
+      const rt = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        samples: 0,
+      });
+      this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-
-      // Restrained dark gritty bloom (only true bulbs/beacons glow — ZERO harsh tile glare!)
-      this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.floor(width / 2), Math.floor(height / 2)),
-        0.24,
-        0.42,
-        0.92,
-      );
-      this.composer.addPass(this.bloomPass);
 
       this.vhsPass = new ShaderPass(VhsCamcorderShader);
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(initialSettings.vhsPreset);
@@ -270,13 +347,88 @@ export class LiminalEngine {
       this.renderer.compile(this.scene, this.camera);
     } else {
       this.composer = null;
-      this.bloomPass = null;
       this.vhsPass = null;
     }
 
+    this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
     this.bindEvents();
     this.emitHud();
     this.startLoop();
+  }
+
+  private computeTargetRenderScale(s: EngineSettings): number {
+    if (this.isSoftwareGl) return 1;
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const userScale = THREE.MathUtils.clamp((s.renderScalePct || 100) / 100, 0.5, 1.35);
+
+    if (s.resolutionPreset !== 'native') {
+      const [presetW, presetH] = RESOLUTION_DIMENSIONS[s.resolutionPreset];
+      const ratioW = presetW / width;
+      const ratioH = presetH / height;
+      const presetRatio = Math.min(ratioW, ratioH) * userScale;
+      return THREE.MathUtils.clamp(Number(presetRatio.toFixed(2)), 0.45, 2.0);
+    }
+
+    const baseDpr = qualityToMaxDpr(s.graphicsQuality);
+    return THREE.MathUtils.clamp(Number((baseDpr * userScale).toFixed(2)), 0.5, 2.0);
+  }
+
+  private applyDisplayAndGraphicsSettings(
+    next: EngineSettings,
+    prev?: EngineSettings,
+    syncWindowMode = true,
+  ): void {
+    // 1. Dynamic Shadows & Graphics Quality
+    const shadowsOn =
+      !this.isSoftwareGl && next.shadowsEnabled && next.graphicsQuality !== 'low';
+    if (this.renderer.shadowMap.enabled !== shadowsOn) {
+      this.renderer.shadowMap.enabled = shadowsOn;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    // 2. Target Render Resolution / Render Scale
+    this.maxRenderScale = this.computeTargetRenderScale(next);
+    this.currentRenderScale = this.maxRenderScale;
+    this.renderer.setPixelRatio(this.currentRenderScale);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.currentRenderScale);
+    }
+
+    // 3. FOV immediate sync
+    const clampedFov = THREE.MathUtils.clamp(next.fov || BASE_FOV, 60, 105);
+    if (!prev || prev.fov !== next.fov) {
+      this.camera.fov = clampedFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (!syncWindowMode) return;
+
+    // 4. Native Electron Window / Fullscreen sync or Browser Fullscreen API
+    const desktop = (window as unknown as { thresholdDesktop?: DesktopDisplayBridge })
+      .thresholdDesktop;
+
+    if (prev && prev.displayMode !== next.displayMode) {
+      if (desktop?.setDisplayMode) {
+        void desktop.setDisplayMode(next.displayMode);
+      } else if (next.displayMode === 'fullscreen' || next.displayMode === 'borderless') {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    if (
+      prev &&
+      prev.resolutionPreset !== next.resolutionPreset &&
+      next.resolutionPreset !== 'native' &&
+      desktop?.setWindowResolution
+    ) {
+      const [w, h] = RESOLUTION_DIMENSIONS[next.resolutionPreset];
+      void desktop.setWindowResolution(w, h);
+    }
   }
 
   private showInspectMessage(text: string, durationSec = 5.2, isTrauma = false): void {
@@ -300,7 +452,8 @@ export class LiminalEngine {
   }
 
   public updateSettings(next: EngineSettings): void {
-    const prevBiome = this.settings.biomePreference;
+    const prev = this.settings;
+    const prevBiome = prev.biomePreference;
     this.settings = { ...next };
 
     if (next.biomePreference !== prevBiome) {
@@ -311,6 +464,8 @@ export class LiminalEngine {
       this.emitHud();
     }
 
+    this.applyDisplayAndGraphicsSettings(next, prev, true);
+
     if (this.vhsPass) {
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(next.vhsPreset);
     }
@@ -318,6 +473,8 @@ export class LiminalEngine {
     if (next.monsterMode !== this.anomalies.monsterMode) {
       this.anomalies.setMonsterMode(next.monsterMode);
     }
+
+    this.anomalies.godMode = next.godMode;
 
     this.audio.setEnabled(next.audioEnabled);
     this.audio.setVolume(next.audioVolume);
@@ -345,6 +502,366 @@ export class LiminalEngine {
     }
   }
 
+  public setGameState(next: GameScreenState): void {
+    this.gameState = next;
+    if (next !== 'playing') {
+      this.keys.clear();
+      this.isDragging = false;
+      if (document.pointerLockElement && document.exitPointerLock) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    this.onGameStateChange?.(next);
+    this.emitHud();
+  }
+
+  public startChapter(chapterIndex: number, resetRunClock = false): void {
+    this.unlockAudio();
+    const { dest, chapter } = this.world.loadChapter(chapterIndex);
+    this.playerPos.copy(dest);
+    this.footY = 0;
+    this.playerPos.y = EYE_HEIGHT;
+    this.velocity.set(0, 0, 0);
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.pitch = -0.02;
+    this.targetPitch = -0.02;
+    this.activeDoorTransition = null;
+    this.currentInteractable = null;
+
+    this.stamina = 100;
+    this.staminaExhausted = false;
+    this.composure = 100;
+    this.battery = Math.max(this.battery, 90);
+    if (resetRunClock) {
+      this.runElapsedSec = 0;
+    }
+
+    this.anomalies.resetLevelDwell();
+    this.showInspectMessage(`${chapter.numberLabel} · ${chapter.briefing}`, 6.8, false);
+    this.pickNextAutoWaypoint();
+    this.setGameState('playing');
+  }
+
+  public startSandboxMode(biome: BiomePreference = 'backrooms'): void {
+    this.unlockAudio();
+    this.settings.biomePreference = biome;
+    this.world.campaignMode = false;
+    this.world.setBiomePreference(biome, this.playerPos);
+    this.playerPos.set(0, EYE_HEIGHT, 2.0);
+    this.footY = 0;
+    this.velocity.set(0, 0, 0);
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.stamina = 100;
+    this.battery = 100;
+    this.composure = 100;
+    this.showInspectMessage(
+      `Free-Roam Exploration · ${this.world.getBiomeDisplayName(this.world.activeLevelBiome)}`,
+      4.5,
+      false,
+    );
+    this.pickNextAutoWaypoint();
+    this.setGameState('playing');
+  }
+
+  public async probeEnvironment(): Promise<SubjectEnvironmentRecon> {
+    const [recon, ollamaOk] = await Promise.all([
+      this.anomalies.identity.probeLiveEnvironment(),
+      this.anomalies.localLlm.probeLocalOllama(),
+    ]);
+    this.anomalies.directorStatus = recon.aiEngineOnline
+      ? ollamaOk
+        ? 'HYBRID · GEMINI 4 + LOCAL OLLAMA'
+        : 'GEMINI 4 · AUTONOMOUS LINK'
+      : this.anomalies.localLlm.modeLabel;
+    this.emitHud();
+    return recon;
+  }
+
+  public getReconSnapshot(): SubjectEnvironmentRecon {
+    return this.anomalies.identity.recon;
+  }
+
+  public getMemoryVaultSnapshot(): MemoryVaultSnapshot {
+    return this.anomalies.memoryVault.getSnapshot();
+  }
+
+  public async grantMemoryFolderInteractive(): Promise<MemoryVaultSnapshot> {
+    this.unlockAudio();
+    const res = await this.anomalies.memoryVault.pickFolderInteractive();
+    const snap = this.anomalies.memoryVault.getSnapshot();
+    if (res.ok && snap.granted) {
+      this.anomalies.pushThought(
+        this.elapsed,
+        'autonomous',
+        `Memory Vault Linked · ${snap.folderLabel}`,
+        `Indexed ${snap.totalIndexed} local files (${snap.unearthedCount} unearthed for Run #${this.anomalies.memoryVault.runCount}). 100% local RAM.`,
+      );
+      if (this.gameState === 'playing') {
+        this.projectNextMemoryArtifact();
+      }
+      this.emitHud();
+    }
+    return snap;
+  }
+
+  public async ingestMemoryFileList(files: FileList): Promise<MemoryVaultSnapshot> {
+    this.unlockAudio();
+    const res = await this.anomalies.memoryVault.ingestFileList(files);
+    const snap = this.anomalies.memoryVault.getSnapshot();
+    if (res.count > 0 && snap.granted) {
+      this.anomalies.pushThought(
+        this.elapsed,
+        'autonomous',
+        `Memory Vault Linked · ${snap.folderLabel}`,
+        `Indexed ${snap.totalIndexed} local files (${snap.unearthedCount} unearthed for Run #${this.anomalies.memoryVault.runCount}). 100% local RAM.`,
+      );
+      if (this.gameState === 'playing') {
+        this.projectNextMemoryArtifact();
+      }
+      this.emitHud();
+    }
+    return snap;
+  }
+
+  public projectNextMemoryArtifact(): void {
+    this.unlockAudio();
+    this.camera.getWorldDirection(_forward);
+    void this.anomalies.unearthAndManifestNext(
+      this.elapsed,
+      this.playerPos,
+      this.footY,
+      _forward,
+      this.world,
+      this.audio,
+      true,
+    );
+  }
+
+  public applyIntakeProfile(profile: SubjectIntakeProfile): void {
+    this.unlockAudio();
+    this.anomalies.identity.applyIntakeProfile(profile, this.elapsed);
+    this.anomalies.godMode = profile.godMode;
+    this.settings.godMode = profile.godMode;
+    if (profile.dossier?.huntingDoctrine) {
+      this.anomalies.activeDoctrine = profile.dossier.huntingDoctrine.toUpperCase().slice(0, 34);
+    }
+    this.mats.stampPlayerIdentity(
+      this.anomalies.identity.rawName,
+      this.anomalies.identity.recon.city || this.anomalies.identity.city,
+    );
+    if (profile.dossier?.openingWhisper) {
+      this.anomalies.lastVoiceLine = profile.dossier.openingWhisper;
+      this.anomalies.voice.speakWhisper(profile.dossier.openingWhisper, this.elapsed, {
+        harsh: true,
+        forceInterrupt: true,
+        critical: true,
+      });
+    }
+    this.emitHud();
+  }
+
+  public startGodModeEndless(): void {
+    this.unlockAudio();
+    this.settings.godMode = true;
+    this.anomalies.godMode = true;
+    this.world.campaignMode = false;
+    this.world.setBiomePreference('seamless', this.playerPos);
+    this.playerPos.set(0, EYE_HEIGHT, 2.0);
+    this.footY = 0;
+    this.velocity.set(0, 0, 0);
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.stamina = 100;
+    this.battery = 100;
+    this.composure = 100;
+    this.runElapsedSec = 0;
+    this.directorTimer = 6.5;
+    this.autoLevelTimer = 26.0;
+    this.anomalies.fracturePulse = 0.72;
+    this.showInspectMessage(
+      `GOD MODE UNCHAINED · ${this.anomalies.activeDoctrine} · Autonomous AI is building your nightmare...`,
+      6.5,
+      true,
+    );
+    this.pickNextAutoWaypoint();
+    this.setGameState('playing');
+    void this.synthesizeAutonomousLevel('GOD MODE INITIAL NIGHTMARE ARCHITECTURE');
+  }
+
+  public triggerAutonomousDirectorPulse(): void {
+    this.unlockAudio();
+    void this.runAutonomousDirectorPulse();
+  }
+
+  private async runAutonomousDirectorPulse(): Promise<void> {
+    if (this.directorInFlight || this.disposed) return;
+    this.directorInFlight = true;
+    this.anomalies.directorStatus = 'GEMINI 4 · THINKING';
+    this.emitHud();
+
+    const cell = this.world.getCellAtWorld(this.playerPos.x, this.playerPos.z);
+    const biomeType = cell?.biome ?? 'backrooms';
+    const nnSnap = this.anomalies.neuralNet.getSnapshot();
+    const recon = this.anomalies.identity.recon;
+
+    const { decision, error } = await requestAutonomousDirectorDecision({
+      playerName: this.anomalies.identity.rawName,
+      city: recon.city || this.anomalies.identity.city,
+      ip: recon.ip,
+      isp: recon.isp,
+      gpu: recon.gpuRenderer,
+      localTime: this.anomalies.identity.getLocalTimeString(),
+      batteryPct: recon.batteryPct,
+      phobia: this.anomalies.identity.phobiaLabel,
+      playingAlone: this.anomalies.identity.intake?.playingAlone ?? 'yes',
+      godMode: this.anomalies.godMode,
+      biomeLabel: this.world.getBiomeDisplayName(biomeType),
+      zoneName: this.world.getZoneNameAt(this.playerPos.x, this.playerPos.z, this.footY),
+      dreadPct: Math.round(this.anomalies.dread01 * 100),
+      composurePct: Math.round(this.composure),
+      flashlightOn: this.settings.flashlightOn,
+      flashlightBatteryPct: Math.round(this.battery),
+      rnnPredictedMove: nnSnap.predictedMoveLabel,
+      rnnAccuracyPct: nnSnap.onlineAccuracyPct,
+      dominantTurnHabit: nnSnap.dominantTurnHabit,
+      synthesizedCount: nnSnap.synthesizedLevelsCount,
+      recentActions: this.anomalies.recentDirectorActions,
+    });
+
+    this.directorInFlight = false;
+    if (this.disposed) return;
+
+    if (decision) {
+      this.anomalies.directorStatus = `GEMINI 4 · ${decision.action.replace(/_/g, ' ').toUpperCase()}`;
+      this.camera.getWorldDirection(_forward);
+      this.anomalies.executeDirectorDecision(
+        decision,
+        this.elapsed,
+        this.playerPos,
+        this.footY,
+        _forward,
+        this.world,
+        this.audio,
+      );
+    } else {
+      // Seamless Inbuilt Offline / Local Ollama Psychological Torture LLM fallback (zero downtime!)
+      const localRes = await this.anomalies.localLlm.generateAutonomousDecision({
+        playerName: this.anomalies.identity.rawName,
+        recon,
+        phobia: this.anomalies.identity.phobiaLabel,
+        playingAlone: this.anomalies.identity.intake?.playingAlone ?? 'yes',
+        localTime: this.anomalies.identity.getLocalTimeString(),
+        pw: this.anomalies.brain.pw,
+        rnnPredictedMove: nnSnap.predictedMoveLabel,
+        rnnAccuracyPct: nnSnap.onlineAccuracyPct,
+        dominantTurnHabit: nnSnap.dominantTurnHabit,
+        dreadPct: Math.round(this.anomalies.dread01 * 100),
+        composurePct: Math.round(this.composure),
+        flashlightOn: this.settings.flashlightOn,
+        batteryPct: Math.round(this.battery),
+        biomeLabel: this.world.getBiomeDisplayName(biomeType),
+        zoneName: this.world.getZoneNameAt(this.playerPos.x, this.playerPos.z, this.footY),
+        activeArtifact: this.anomalies.memoryVault.pickArtifactByCategory(),
+        recentActions: this.anomalies.recentDirectorActions,
+        godMode: this.anomalies.godMode,
+      });
+      this.anomalies.directorStatus = `${localRes.engineLabel} · ${localRes.decision.action.replace(/_/g, ' ').toUpperCase()}`;
+      if (!this.disposed) {
+        this.camera.getWorldDirection(_forward);
+        this.anomalies.executeDirectorDecision(
+          localRes.decision,
+          this.elapsed,
+          this.playerPos,
+          this.footY,
+          _forward,
+          this.world,
+          this.audio,
+        );
+      }
+      void error;
+    }
+    this.emitHud();
+  }
+
+  private async synthesizeAutonomousLevel(reason: string): Promise<void> {
+    if (this.synthInFlight || this.disposed) return;
+    this.synthInFlight = true;
+    this.anomalies.directorStatus = 'ARCHITECT · SYNTHESIZING LEVEL';
+    this.emitHud();
+
+    const recon = this.anomalies.identity.recon;
+    const nnSnap = this.anomalies.neuralNet.getSnapshot();
+    const { blueprint, whisperIntro, wallGraffiti } = await requestGeminiSynthesizedLevel({
+      playerName: this.anomalies.identity.rawName,
+      city: recon.city || this.anomalies.identity.city,
+      phobia: this.anomalies.identity.phobiaLabel,
+      dominantTurnHabit: nnSnap.dominantTurnHabit,
+      sprintBias: this.anomalies.brain.pw.sprintBias,
+      flashlightReliance: this.anomalies.brain.pw.flashlightReliance,
+      generationIndex: nnSnap.synthesizedLevelsCount,
+      counterTargetBiome: this.anomalies.brain.primaryAvoidedBiome ?? 'house',
+    });
+
+    this.synthInFlight = false;
+    if (this.disposed) return;
+
+    const spec =
+      blueprint ??
+      this.anomalies.neuralNet.synthesizeNewLevel(
+        this.anomalies.brain.pw,
+        this.anomalies.brain.primaryAvoidedBiome,
+        this.anomalies.brain.primaryComfortBiome,
+      );
+    if (blueprint) {
+      this.anomalies.neuralNet.synthesizedCount++;
+    }
+
+    const { dest } = this.world.activateNeuralLevel(spec, this.playerPos);
+    this.anomalies.resetLevelDwell();
+    this.playerPos.copy(dest);
+    this.footY = 0;
+    this.playerPos.y = EYE_HEIGHT;
+    this.velocity.set(0, 0, 0);
+    this.anomalies.fracturePulse = 0.92;
+    this.anomalies.glitchPulse = 0.72;
+    this.anomalies.directorStatus = `LIVE SECTOR · ${spec.shortName}`;
+    this.audio.playSpatialStinger(dest, 'portal');
+
+    const spoken =
+      whisperIntro ??
+      `I just synthesized ${spec.name} out of your fear of ${this.anomalies.identity.phobiaLabel}.`;
+    this.anomalies.lastVoiceLine = spoken;
+    this.anomalies.voice.speakWhisper(spoken, this.elapsed, {
+      harsh: true,
+      forceInterrupt: true,
+      critical: true,
+    });
+    this.showInspectMessage(`${reason} · ${spec.name} (${spec.ceilingHeight.toFixed(1)}m)`, 6.5, true);
+
+    if (wallGraffiti) {
+      this.camera.getWorldDirection(_forward);
+      this.anomalies.triggerWallBleedGraffiti(
+        wallGraffiti,
+        `${spec.shortName} · ${recon.city.toUpperCase()}`,
+        this.elapsed,
+        this.playerPos,
+        this.footY,
+        _forward,
+        this.world,
+        this.audio,
+      );
+    }
+
+    this.pickNextAutoWaypoint();
+    this.emitHud();
+  }
+
   public submitPlayerNameFromTerminal(name: string): string | null {
     this.unlockAudio();
     const saved = this.anomalies.setPlayerName(name, 'terminal', this.elapsed);
@@ -361,8 +878,24 @@ export class LiminalEngine {
     return saved;
   }
 
+  public setAiConsoleViewports(
+    aiPov: ViewportRect | null,
+    subjectCam: ViewportRect | null,
+  ): void {
+    this.aiPovRect = aiPov;
+    this.subjectCamRect = subjectCam;
+  }
+
+  public setAiPovMode(mode: AiPovCameraMode): void {
+    this.aiPovMode = mode;
+  }
+
   public setVisualizerOpen(open: boolean): void {
     this.anomalies.visualizerOpen = open;
+    if (!open) {
+      this.aiPovRect = null;
+      this.subjectCamRect = null;
+    }
     if (open) {
       this.unlockAudio();
       if (!this.settings.autoWalk) {
@@ -380,24 +913,22 @@ export class LiminalEngine {
         this.anomalies.pushThought(
           this.elapsed,
           'autonomous',
-          'Observer Opened Neural Console (Phase 0)',
-          'Remaining silent while listening. Use "Evolve AI" to step through awakening stages immediately.',
+          'Observer Opened Exclusive AI Console (Phase 0)',
+          'Live AI POV online. Remaining silent until Phase 1+ — run "evolve" or press Evolve AI to awaken.',
         );
       } else {
-        const greeting =
-          'I can see you staring inside my mind. Go ahead. Click your controls and see who really runs this maze.';
+        const greeting = 'You opened my optical feed. Now watch through my eyes.';
         this.anomalies.lastVoiceLine = greeting;
         this.anomalies.pushThought(
           this.elapsed,
           'challenge',
-          'Observer Detected In Neural Console',
-          'Auto-walk engaged. Preparing override countermeasures.',
+          'Observer Breached Exclusive AI Console',
+          'Live Predator POV active. Auto-walk engaged. Preparing override countermeasures.',
         );
         this.anomalies.voice.speakWhisper(greeting, this.elapsed, {
           harsh: true,
-          forceInterrupt: true,
         });
-        this.showInspectMessage(greeting, 5.8, true);
+        this.showInspectMessage(greeting, 5.2, true);
       }
       this.emitHud();
     }
@@ -448,13 +979,103 @@ export class LiminalEngine {
 
   public interact(): void {
     this.unlockAudio();
-    if (this.activeDoorTransition || !this.currentInteractable) return;
+    if (this.gameState !== 'playing' || this.activeDoorTransition || !this.currentInteractable) return;
 
     const item = this.currentInteractable;
     if (item.kind === 'intake_terminal') {
       this.setInputPaused(true);
       this.audio.playSpatialStinger(item.position, 'flicker');
       this.onOpenIntakeTerminal?.();
+      return;
+    }
+
+    // 1. Campaign Objective Relay Activation (Circuit Breakers, Valves, PA Switches, Memory Tapes, Neural Anchors)
+    if (item.kind === 'objective_relay' && item.objectiveId) {
+      const res = this.world.activateObjective(item.objectiveId);
+      if (!res.newlyActivated) return;
+      const ch = this.world.getCurrentChapter();
+      this.audio.playSpatialStinger(item.position, 'flicker');
+      this.composure = Math.min(100, this.composure + 18);
+      this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
+      this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
+
+      if (res.justUnlockedExit) {
+        this.audio.playDoorOpen(item.position);
+        this.showInspectMessage(
+          `ALL ${ch.objectivePlural.toUpperCase()} RESTORED · ${ch.exitDoorName.toUpperCase()} IS NOW UNSEALED!`,
+          7.0,
+          false,
+        );
+        if (this.anomalies.aiPhase >= 1) {
+          this.anomalies.voice.speakWhisper(
+            'The exit is open. Let us see if you reach it before I do.',
+            this.elapsed,
+            { harsh: true, forceInterrupt: true },
+          );
+        }
+      } else {
+        const left = res.requiredCount - res.completedCount;
+        this.showInspectMessage(
+          `${ch.objectiveNoun} activated (${res.completedCount}/${res.requiredCount}) · ${left} remaining.`,
+          5.0,
+          false,
+        );
+      }
+      this.currentInteractable = null;
+      this.emitHud();
+      return;
+    }
+
+    // 2. Survival Supply Pickups (Flashlight Battery Cell / Medical Calming Kit)
+    if (item.kind === 'supply_battery' && item.supplyId) {
+      if (this.world.collectSupply(item.supplyId)) {
+        this.battery = Math.min(100, this.battery + 45);
+        this.audio.playSpatialStinger(item.position, 'tape');
+        this.showInspectMessage('Flashlight battery recharged (+45%).', 3.6, false);
+        this.currentInteractable = null;
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (item.kind === 'supply_calm' && item.supplyId) {
+      if (this.world.collectSupply(item.supplyId)) {
+        this.composure = Math.min(100, this.composure + 35);
+        this.anomalies.dread01 = Math.max(0.05, this.anomalies.dread01 - 0.16);
+        this.audio.playSpatialStinger(item.position, 'tape');
+        this.showInspectMessage('Calming kit used · Composure stabilized (+35%).', 3.6, false);
+        this.currentInteractable = null;
+        this.emitHud();
+      }
+      return;
+    }
+
+    // 3. Master Chapter Exit Gate (Locked until all chapter objectives are complete!)
+    if (item.kind === 'chapter_exit') {
+      const ch = this.world.getCurrentChapter();
+      if (!this.world.exitUnlocked) {
+        const remaining = Math.max(0, ch.objectives.length - this.world.completedObjectives.size);
+        this.audio.playSpatialStinger(item.position, 'bang');
+        this.showInspectMessage(
+          `${ch.exitDoorName} is SEALED · ${ch.actionVerb} ${remaining} more ${ch.objectivePlural} first.`,
+          4.8,
+          true,
+        );
+        this.emitHud();
+        return;
+      }
+      this.audio.playDoorOpen(item.position);
+      this.activeDoorTransition = {
+        doorPivot: item.doorPivot,
+        isChapterExit: true,
+        inspectText: item.inspectText,
+        lookPos: item.portalLookPos,
+        doorKey: item.doorKey,
+        progress: 0,
+        duration: 0.9,
+      };
+      this.currentInteractable = null;
+      this.emitHud();
       return;
     }
 
@@ -486,12 +1107,12 @@ export class LiminalEngine {
       this.anomalies.brain.recordPropInteraction(propBiome);
       const { text, isTraumaSlip } = this.anomalies.brain.getNextComfortPropLine(propBiome, useIdx);
       this.audio.playComfortPropAudio(item.position, isTraumaSlip);
-      this.anomalies.voice.speakWhisper(text, this.elapsed, {
-        harsh: isTraumaSlip,
-        forceInterrupt: true,
-      });
-
       if (isTraumaSlip) {
+        this.anomalies.voice.speakWhisper(text, this.elapsed, {
+          harsh: true,
+          forceInterrupt: true,
+          critical: true,
+        });
         this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.52);
         this.anomalies.cameraShake = Math.max(this.anomalies.cameraShake, 0.09);
         this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.14);
@@ -514,10 +1135,6 @@ export class LiminalEngine {
             : 'creak';
 
     this.audio.playSpatialStinger(item.position, soundKind);
-    this.anomalies.voice.speakWhisper(item.inspectText, this.elapsed, {
-      harsh: false,
-      forceInterrupt: true,
-    });
     this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.22);
     this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.06);
     this.showInspectMessage(item.inspectText, 5.5, true);
@@ -563,6 +1180,10 @@ export class LiminalEngine {
    */
   public synthesizeNewNeuralLevel(): void {
     this.unlockAudio();
+    if (this.anomalies.godMode && this.anomalies.identity.recon.aiEngineOnline) {
+      void this.synthesizeAutonomousLevel('AUTONOMOUS GEMINI LEVEL SYNTHESIS');
+      return;
+    }
     const spec = this.anomalies.neuralNet.synthesizeNewLevel(
       this.anomalies.brain.pw,
       this.anomalies.brain.primaryAvoidedBiome,
@@ -574,7 +1195,8 @@ export class LiminalEngine {
     this.footY = 0;
     this.playerPos.y = EYE_HEIGHT;
     this.velocity.set(0, 0, 0);
-    this.anomalies.glitchPulse = 0.48;
+    this.anomalies.fracturePulse = 0.78;
+    this.anomalies.glitchPulse = 0.56;
     this.audio.playSpatialStinger(dest, 'portal');
     this.anomalies.voice.speakWhisper(
       `Welcome to ${spec.name}. I built every doorway here to counter your ${spec.preferredTurnCounter} turns.`,
@@ -616,16 +1238,14 @@ export class LiminalEngine {
     if (this.composer) {
       this.composer.setSize(width, height);
     }
-    if (this.bloomPass) {
-      this.bloomPass.resolution.set(Math.floor(width / 2), Math.floor(height / 2));
-    }
     if (this.vhsPass) {
       this.vhsPass.uniforms.uResolution.value.set(width, height);
     }
+    this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
   };
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    if (this.inputPaused) return;
+    if (this.inputPaused || this.gameState !== 'playing') return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
     const code = e.code;
@@ -653,7 +1273,7 @@ export class LiminalEngine {
   };
 
   private readonly handleMouseDown = (e: MouseEvent): void => {
-    if (e.button !== 0) return;
+    if (this.gameState !== 'playing' || e.button !== 0) return;
     this.unlockAudio();
     this.isDragging = true;
     this.lastDragX = e.clientX;
@@ -668,11 +1288,14 @@ export class LiminalEngine {
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
+    const sensScale = THREE.MathUtils.clamp(this.settings.mouseSensitivity || 1.0, 0.35, 2.5);
+    const ySign = this.settings.invertY ? -1 : 1;
+
     if (this.pointerLocked) {
-      const sensitivity = 0.0021;
+      const sensitivity = 0.0021 * sensScale;
       this.targetYaw -= e.movementX * sensitivity;
       this.targetPitch = THREE.MathUtils.clamp(
-        this.targetPitch - e.movementY * sensitivity,
+        this.targetPitch - e.movementY * sensitivity * ySign,
         -Math.PI * 0.44,
         Math.PI * 0.44,
       );
@@ -685,9 +1308,10 @@ export class LiminalEngine {
       const dy = e.clientY - this.lastDragY;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
-      this.targetYaw -= dx * 0.004;
+      const dragSens = 0.004 * sensScale;
+      this.targetYaw -= dx * dragSens;
       this.targetPitch = THREE.MathUtils.clamp(
-        this.targetPitch - dy * 0.004,
+        this.targetPitch - dy * dragSens * ySign,
         -Math.PI * 0.44,
         Math.PI * 0.44,
       );
@@ -772,7 +1396,20 @@ export class LiminalEngine {
         (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
         (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
 
-      sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      const wantsSprint =
+        (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
+        (forwardInput !== 0 || strafeInput !== 0);
+      if (this.staminaExhausted && this.stamina >= 20) {
+        this.staminaExhausted = false;
+      }
+      sprinting = wantsSprint && !this.staminaExhausted && this.stamina > 2;
+      if (sprinting) {
+        this.stamina = Math.max(0, this.stamina - dt * 22);
+        if (this.stamina <= 1.5) this.staminaExhausted = true;
+      } else {
+        this.stamina = Math.min(100, this.stamina + dt * 16);
+      }
+
       const maxSpeed = sprinting ? 6.0 : 3.45;
 
       _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -817,8 +1454,10 @@ export class LiminalEngine {
       this.lastBobSin = curSin;
     }
 
-    const bobAmp = Math.min(1, moveSpeed / 3.2) * (sprinting ? 0.056 : 0.036);
-    const idleBreath = Math.sin(this.elapsed * 1.45) * 0.011;
+    const bobAmp = this.settings.headBob
+      ? Math.min(1, moveSpeed / 3.2) * (sprinting ? 0.056 : 0.036)
+      : 0;
+    const idleBreath = this.settings.headBob ? Math.sin(this.elapsed * 1.45) * 0.011 : 0;
 
     const shake = this.anomalies.cameraShake;
     const shakeX = shake > 0.002 ? Math.sin(this.elapsed * 53) * shake * 0.16 : 0;
@@ -838,7 +1477,8 @@ export class LiminalEngine {
     _euler.set(this.pitch + shakeY * 0.15, this.yaw, this.roll, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    const targetFov = BASE_FOV + this.anomalies.fovOffsetTarget + (sprinting ? 4.5 : 0);
+    const baseFov = THREE.MathUtils.clamp(this.settings.fov || BASE_FOV, 60, 105);
+    const targetFov = baseFov + this.anomalies.fovOffsetTarget + (sprinting ? 4.5 : 0);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 3.2, dt);
       this.camera.updateProjectionMatrix();
@@ -856,10 +1496,45 @@ export class LiminalEngine {
       this.inspectMessage && this.elapsed < this.inspectMessageUntil ? this.inspectMessage : null;
     const erosionPct = Math.round(this.anomalies.brain.getSigmoidErosion(biomeType) * 100);
     const nnSnap = this.anomalies.neuralNet.getSnapshot();
+    const ch = this.world.getCurrentChapter();
+    const zoneName = this.world.getZoneNameAt(this.playerPos.x, this.playerPos.z, this.footY);
+    const nearestTarget = this.world.getNearestActiveObjectiveTarget(this.playerPos);
+
+    let nearestTargetAngleRad = 0;
+    if (nearestTarget) {
+      const dx = nearestTarget.worldX - this.playerPos.x;
+      const dz = nearestTarget.worldZ - this.playerPos.z;
+      const targetYaw = Math.atan2(-dx, -dz);
+      let diff = ((targetYaw - this.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      nearestTargetAngleRad = diff;
+    }
+
+    const objectiveLabel = !this.world.campaignMode
+      ? 'Free-Roam Exploration · Open any closed Threshold Door'
+      : this.world.exitUnlocked
+        ? `Exit Unsealed · Reach ${ch.exitDoorName}`
+        : `${ch.actionVerb} ${ch.objectives.length} ${ch.objectivePlural} (${this.world.completedObjectives.size}/${ch.objectives.length})`;
 
     this.onHudUpdate({
       biomeLabel: this.world.getBiomeDisplayName(biomeType),
       biomeType,
+      chapterIndex: ch.index,
+      chapterNumberLabel: ch.numberLabel,
+      chapterTitle: ch.title,
+      chapterSubtitle: ch.subtitle,
+      zoneName,
+      campaignMode: this.world.campaignMode,
+      objectiveLabel,
+      objectivesCompleted: this.world.completedObjectives.size,
+      objectivesRequired: ch.objectives.length,
+      exitUnlocked: this.world.exitUnlocked,
+      nearestTargetDistM: nearestTarget ? Math.round(nearestTarget.distM) : null,
+      nearestTargetAngleRad,
+      nearestTargetLabel: nearestTarget ? nearestTarget.label : null,
+      staminaPct: Math.round(this.stamina),
+      batteryPct: Math.round(this.battery),
+      composurePct: Math.round(this.composure),
       floorLevel: this.footY > 1.2 ? 2 : 1,
       cellX: cell?.cx ?? 0,
       cellZ: cell?.cz ?? 0,
@@ -875,14 +1550,26 @@ export class LiminalEngine {
       aiPhase: this.anomalies.aiPhase,
       aiPhaseLabel: this.anomalies.getPhaseLabel(),
       aiIntelligencePct: Math.round(this.anomalies.aiIntelligence01 * 100),
+      godMode: this.anomalies.godMode,
+      chaosLevelPct: Math.round(this.anomalies.chaosLevel01 * 100),
+      directorStatus: this.anomalies.directorStatus,
+      activeDoctrine: this.anomalies.activeDoctrine,
+      synthesizedLevelsCount: nnSnap.synthesizedLevelsCount,
       playerName: this.anomalies.identity.rawName,
+      playerCity: this.anomalies.identity.recon.city || this.anomalies.identity.city,
+      playerIp: this.anomalies.identity.recon.ip,
       nameRevealed: this.anomalies.identity.revealed,
       hudHijackText: this.anomalies.hudHijackText,
+      vaultUnearthedCount: this.anomalies.memoryVault.getSnapshot().unearthedCount,
+      vaultTotalIndexed: this.anomalies.memoryVault.getSnapshot().totalIndexed,
+      activeProjectedFile: this.anomalies.activeProjectedFile,
+      fps: this.anomalies.lastFps,
+      renderScalePct: this.anomalies.lastRenderScalePct,
       activeAnomalyLabel: this.anomalies.active?.label ?? null,
       interactionPrompt: this.currentInteractable?.prompt ?? null,
       inspectMessage: activeMessage,
       inspectIsTrauma: Boolean(activeMessage && this.inspectIsTrauma),
-      tapeSeconds: Math.floor(this.elapsed),
+      tapeSeconds: Math.floor(this.runElapsedSec),
       pointerLocked: this.pointerLocked,
       webglFailed: this.contextLost,
     });
@@ -913,207 +1600,384 @@ export class LiminalEngine {
       if (this.disposed) return;
 
       const now = performance.now();
-      const dt = Math.min(0.08, Math.max(0.001, (now - this.lastTimestamp) / 1000));
+      const rawDt = Math.max(0.001, (now - this.lastTimestamp) / 1000);
+      const dt = Math.min(0.08, rawDt);
       this.lastTimestamp = now;
       this.elapsed += dt;
+
+      // Track smooth FPS & apply gentle GPU Dynamic Resolution Scaling to lock 60 FPS with ZERO visual downgrades
+      const instFps = Math.min(144, 1 / rawDt);
+      this.fpsEma = this.fpsEma * 0.92 + instFps * 0.08;
+      this.anomalies.lastFps = Math.round(this.fpsEma);
+      this.anomalies.lastRenderScalePct = Math.round(
+        (this.currentRenderScale / Math.max(0.1, this.maxRenderScale)) * 100,
+      );
+
+      if (!this.isSoftwareGl && this.settings.adaptiveDrs) {
+        this.drsCheckAccum += rawDt;
+        if (this.drsCheckAccum >= 1.25) {
+          this.drsCheckAccum = 0;
+          let nextScale = this.currentRenderScale;
+          const minDrsScale = Math.max(0.55, Number((this.maxRenderScale * 0.72).toFixed(2)));
+          if (this.fpsEma < 53 && nextScale > minDrsScale) {
+            nextScale = Math.max(minDrsScale, Number((nextScale - 0.08).toFixed(2)));
+          } else if (this.fpsEma >= 58.5 && nextScale < this.maxRenderScale) {
+            nextScale = Math.min(this.maxRenderScale, Number((nextScale + 0.06).toFixed(2)));
+          }
+          if (Math.abs(nextScale - this.currentRenderScale) >= 0.02) {
+            this.currentRenderScale = nextScale;
+            this.renderer.setPixelRatio(nextScale);
+            if (this.composer) {
+              this.composer.setPixelRatio(nextScale);
+            }
+          }
+        }
+      }
 
       if (!this.contextLost) {
         const currentCell = this.world.getCellAtWorld(this.playerPos.x, this.playerPos.z);
         const currentBiome = currentCell?.biome ?? 'backrooms';
 
-        // Animate smooth 3D Threshold Door swing-open & seamless stride into destination world!
-        if (this.activeDoorTransition) {
-          const tr = this.activeDoorTransition;
-          tr.progress = Math.min(1, tr.progress + dt / tr.duration);
-          // Smooth cubic ease-out swing of the solid paneled door (0 -> 108 degrees open!)
-          const swingEase = 1 - Math.pow(1 - Math.min(1, tr.progress * 1.25), 3);
-          if (tr.doorPivot) {
-            tr.doorPivot.rotation.y = swingEase * (Math.PI * 0.6);
+        if (this.gameState === 'title' || this.gameState === 'intake') {
+          // Atmospheric live 3D Title & Pre-Game Intake Backdrop: gentle handheld breathing camera down the Backrooms corridor
+          const swayYaw = Math.sin(this.elapsed * 0.24) * 0.14;
+          const swayPitch = -0.02 + Math.cos(this.elapsed * 0.35) * 0.02;
+          this.camera.position.set(
+            Math.sin(this.elapsed * 0.3) * 0.18,
+            EYE_HEIGHT + Math.sin(this.elapsed * 1.1) * 0.015,
+            2.1,
+          );
+          _euler.set(swayPitch, swayYaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+          this.camera.getWorldDirection(_forward);
+          this.lighting.update(
+            dt,
+            this.elapsed,
+            this.camera,
+            _forward,
+            currentBiome,
+            this.world.getAllLights(),
+            false,
+            null,
+            false,
+            false,
+            0,
+            0xffd98a,
+            this.world.activeNeuralSpec,
+          );
+        } else if (this.gameState === 'playing') {
+          this.runElapsedSec += dt;
+
+          // Animate smooth 3D Threshold / Master Exit Door swing-open!
+          if (this.activeDoorTransition) {
+            const tr = this.activeDoorTransition;
+            tr.progress = Math.min(1, tr.progress + dt / tr.duration);
+            const swingEase = 1 - Math.pow(1 - Math.min(1, tr.progress * 1.25), 3);
+            if (tr.doorPivot) {
+              tr.doorPivot.rotation.y = swingEase * (Math.PI * 0.6);
+            }
+            if (tr.lookPos) {
+              const dx = tr.lookPos.x - this.playerPos.x;
+              const dz = tr.lookPos.z - this.playerPos.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist > 0.2) {
+                const desiredYaw = Math.atan2(-dx, -dz);
+                let diff = ((desiredYaw - this.targetYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+                if (diff < -Math.PI) diff += Math.PI * 2;
+                this.targetYaw += diff * (1 - Math.exp(-7 * dt));
+                if (tr.progress > 0.38) {
+                  this.playerPos.x += (dx / dist) * 1.45 * dt;
+                  this.playerPos.z += (dz / dist) * 1.45 * dt;
+                }
+              }
+            }
+            this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 14, dt);
+            this.pitch = THREE.MathUtils.damp(this.pitch, -0.02, 10, dt);
+            this.camera.position.set(this.playerPos.x, this.footY + EYE_HEIGHT, this.playerPos.z);
+            _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+            this.camera.quaternion.setFromEuler(_euler);
+
+            if (tr.progress >= 1) {
+              if (tr.isChapterExit) {
+                this.activeDoorTransition = null;
+                this.audio.playSpatialStinger(this.playerPos, 'portal');
+                const isFinal = this.world.activeChapterIndex >= CAMPAIGN_CHAPTERS.length - 1;
+                this.setGameState(isFinal ? 'escaped' : 'chapter_clear');
+              } else if (tr.targetBiome) {
+                const { dest, actualBiome } = this.world.warpThroughPortal(
+                  tr.targetBiome,
+                  this.playerPos,
+                  tr.doorKey,
+                );
+                this.playerPos.copy(dest);
+                this.footY = 0;
+                this.playerPos.y = EYE_HEIGHT;
+                this.velocity.set(0, 0, 0);
+                this.anomalies.glitchPulse = 0.42;
+                this.audio.playSpatialStinger(dest, 'portal');
+                this.showInspectMessage(
+                  `Stepped through the shifting door into ${this.world.getBiomeDisplayName(actualBiome)}.`,
+                  5.2,
+                  true,
+                );
+                this.pickNextAutoWaypoint();
+                this.activeDoorTransition = null;
+                this.emitHud();
+              }
+            }
+          } else {
+            this.updateMovement(dt, currentBiome);
+            this.world.updateAround(this.playerPos);
+
+            // Non-Euclidean Penrose Stair Loop check
+            const stairLoop = this.world.checkNonEuclideanStairLoop(this.playerPos, this.footY);
+            if (stairLoop) {
+              this.playerPos.copy(stairLoop.dest);
+              this.footY = 0;
+              this.playerPos.y = EYE_HEIGHT;
+              this.targetYaw += stairLoop.yawDelta;
+              this.yaw = this.targetYaw;
+              this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.34);
+              this.audio.playLayoutShiftGroan(stairLoop.dest);
+              this.showInspectMessage(stairLoop.message, 4.8, true);
+              this.pickNextAutoWaypoint();
+              this.emitHud();
+            }
           }
-          // Gently face & step forward toward the opening doorway as the other world is revealed
-          if (tr.lookPos) {
-            const dx = tr.lookPos.x - this.playerPos.x;
-            const dz = tr.lookPos.z - this.playerPos.z;
-            const dist = Math.hypot(dx, dz);
-            if (dist > 0.2) {
-              const desiredYaw = Math.atan2(-dx, -dz);
-              let diff = ((desiredYaw - this.targetYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
-              if (diff < -Math.PI) diff += Math.PI * 2;
-              this.targetYaw += diff * (1 - Math.exp(-7 * dt));
-              if (tr.progress > 0.38) {
-                this.playerPos.x += (dx / dist) * 1.45 * dt;
-                this.playerPos.z += (dz / dist) * 1.45 * dt;
+
+          // Survival Battery & Composure Tick
+          if (this.settings.flashlightOn && this.battery > 0) {
+            this.battery = Math.max(0, this.battery - dt * 1.45);
+          } else if (!this.settings.flashlightOn) {
+            this.battery = Math.min(100, this.battery + dt * 2.1);
+          }
+
+          const effectiveFlashlightOn =
+            this.settings.flashlightOn &&
+            this.battery > 0.5 &&
+            (this.battery > 16 || Math.sin(this.elapsed * 26) > -0.35);
+
+          // Track room visits & quietly mutate revisited rooms
+          const visitInfo = this.world.recordPlayerCell(this.playerPos);
+          this.currentVisitCount = visitInfo.visitCount;
+          if (visitInfo.justRevisited && this.elapsed - this.lastRevisitCueAt > 55) {
+            this.lastRevisitCueAt = this.elapsed;
+            this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.22);
+            this.audio.playSpatialStinger(this.playerPos, 'creak');
+            if (this.anomalies.aiPhase >= 2) {
+              this.showInspectMessage('You already passed through this room.', 4.2, true);
+            }
+            this.emitHud();
+          }
+
+          const activeBiome = visitInfo.cell?.biome ?? currentBiome;
+          this.anomalies.observePlayer(
+            dt,
+            activeBiome,
+            this.playerPos,
+            visitInfo.cell?.cx ?? Math.round(this.playerPos.x / CELL_SIZE),
+            visitInfo.cell?.cz ?? Math.round(this.playerPos.z / CELL_SIZE),
+            this.lastMoveSpeed,
+            this.lastSprinting,
+            effectiveFlashlightOn,
+            this.yaw,
+            visitInfo.justRevisited,
+            this.world,
+          );
+
+          this.camera.getWorldDirection(_forward);
+          this.world.animateWorld(dt, this.elapsed, this.playerPos, _forward);
+          this.currentInteractable = this.world.findNearestInteractable(this.playerPos, _forward, 3.6);
+
+          if (this.anomalies.aiPhase >= 1) {
+            this.layoutAutoTimer -= dt;
+            if (this.layoutAutoTimer <= 0) {
+              this.layoutAutoTimer =
+                this.anomalies.aiPhase === 1 ? 30 + Math.random() * 14 : 20 + Math.random() * 12;
+              const { shiftedCount, shiftOrigin } = this.world.shiftLayout(
+                this.playerPos,
+                _forward,
+                false,
+              );
+              if (shiftedCount > 0 && shiftOrigin) {
+                this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.25);
+                this.audio.playLayoutShiftGroan(shiftOrigin);
               }
             }
           }
-          this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 14, dt);
-          this.pitch = THREE.MathUtils.damp(this.pitch, -0.02, 10, dt);
-          this.camera.position.set(this.playerPos.x, this.footY + EYE_HEIGHT, this.playerPos.z);
-          _euler.set(this.pitch, this.yaw, 0, 'YXZ');
-          this.camera.quaternion.setFromEuler(_euler);
 
-          if (tr.progress >= 1) {
-            const { dest, actualBiome } = this.world.warpThroughPortal(
-              tr.targetBiome,
-              this.playerPos,
-              tr.doorKey,
-            );
-            this.playerPos.copy(dest);
-            this.footY = 0;
-            this.playerPos.y = EYE_HEIGHT;
-            this.velocity.set(0, 0, 0);
-            this.anomalies.glitchPulse = 0.42;
-            this.audio.playSpatialStinger(dest, 'portal');
-            const doorVoice = 'That door behind you is already gone. You walked straight into another trap.';
-            this.anomalies.voice.speakWhisper(doorVoice, this.elapsed, {
-              harsh: true,
-              forceInterrupt: true,
-            });
-            this.showInspectMessage(
-              `Stepped through the shifting door into ${this.world.getBiomeDisplayName(actualBiome)}. The door behind you now leads somewhere else.`,
-              5.8,
-              true,
-            );
-            this.pickNextAutoWaypoint();
-            this.activeDoorTransition = null;
-            this.emitHud();
-          }
-        } else {
-          this.updateMovement(dt, currentBiome);
-          this.world.updateAround(this.playerPos);
+          this.anomalies.update(
+            dt,
+            this.elapsed,
+            this.playerPos,
+            this.footY,
+            _forward,
+            activeBiome,
+            this.world,
+            this.audio,
+          );
 
-          // Check if player walked all the way through a 24m Dark Transition Corridor into a new level!
-          const tunnelWarp = this.world.checkTransitionTunnelArrival(this.playerPos);
-          if (tunnelWarp) {
-            this.playerPos.copy(tunnelWarp.dest);
-            this.footY = 0;
-            this.playerPos.y = EYE_HEIGHT;
-            this.velocity.set(0, 0, 0);
-            this.anomalies.glitchPulse = 0.35;
-            this.audio.playSpatialStinger(tunnelWarp.dest, 'portal');
-            this.anomalies.voice.speakWhisper(
-              'You kept walking through the dark. You should have turned back.',
-              this.elapsed,
-              { harsh: true, forceInterrupt: true },
-            );
-            this.showInspectMessage(
-              `Emerged from the dark transition corridor into ${this.world.getBiomeDisplayName(tunnelWarp.actualBiome)}.`,
-              5.5,
-              true,
-            );
-            this.pickNextAutoWaypoint();
-            this.emitHud();
-          }
-        }
-
-        // Track room visits & mutate rooms on 2nd+ pass into "NO EXIT / YOU CANNOT ESCAPE"
-        const visitInfo = this.world.recordPlayerCell(this.playerPos);
-        this.currentVisitCount = visitInfo.visitCount;
-        if (visitInfo.justRevisited) {
-          this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.35);
-          this.audio.playSpatialStinger(this.playerPos, 'creak');
-          if (this.anomalies.aiPhase >= 1) {
-            const loopLine = 'You already walked through this room. There is no exit.';
-            this.anomalies.voice.speakWhisper(loopLine, this.elapsed, {
-              harsh: this.anomalies.aiPhase >= 2,
-              forceInterrupt: true,
-            });
-            this.showInspectMessage(loopLine, 5.2, true);
-          }
-          this.emitHud();
-        }
-
-        // Feed full player telemetry (Pw, Lw, path heatmap, camera paranoia checks) to Predator Brain!
-        const activeBiome = visitInfo.cell?.biome ?? currentBiome;
-        this.anomalies.observePlayer(
-          dt,
-          activeBiome,
-          this.playerPos,
-          visitInfo.cell?.cx ?? Math.round(this.playerPos.x / CELL_SIZE),
-          visitInfo.cell?.cz ?? Math.round(this.playerPos.z / CELL_SIZE),
-          this.lastMoveSpeed,
-          this.lastSprinting,
-          this.settings.flashlightOn,
-          this.yaw,
-          visitInfo.justRevisited,
-          this.world,
-        );
-
-        this.camera.getWorldDirection(_forward);
-
-        // Animate Backrooms shrinking/distortion, shifting rooms, and tracking mannequins/bunnies
-        this.world.animateWorld(dt, this.elapsed, this.playerPos, _forward);
-
-        // Find nearest interactable prop or World-Threshold Portal Door in front of player
-        this.currentInteractable = this.world.findNearestInteractable(this.playerPos, _forward, 3.6);
-
-        // Silent background non-Euclidean layout rearrangement behind the player (only once AI awakens past Phase 0!)
-        if (this.anomalies.aiPhase >= 1) {
-          this.layoutAutoTimer -= dt;
-          if (this.layoutAutoTimer <= 0) {
-            this.layoutAutoTimer =
-              this.anomalies.aiPhase === 1 ? 30 + Math.random() * 14 : 20 + Math.random() * 12;
-            const { shiftedCount, shiftOrigin } = this.world.shiftLayout(
-              this.playerPos,
-              _forward,
-              false,
-            );
-            if (shiftedCount > 0 && shiftOrigin) {
-              this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.25);
-              this.audio.playLayoutShiftGroan(shiftOrigin);
+          // Autonomous Gemini 4 Hydrogen Director & On-The-Go Level Synthesizer Loop
+          if (this.anomalies.godMode || this.anomalies.aiPhase >= 1) {
+            this.directorTimer -= dt;
+            if (this.directorTimer <= 0) {
+              this.directorTimer = this.anomalies.godMode
+                ? this.world.campaignMode
+                  ? 22 + Math.random() * 8
+                  : 15 + Math.random() * 6
+                : 32 + Math.random() * 12;
+              void this.runAutonomousDirectorPulse();
             }
           }
+
+          // In GOD MODE Endless Nightmare (non-campaign), autonomously invent & warp into brand-new 3D levels on the go!
+          if (this.anomalies.godMode && !this.world.campaignMode) {
+            this.autoLevelTimer -= dt;
+            if (this.autoLevelTimer <= 0) {
+              this.autoLevelTimer = 42 + Math.random() * 16;
+              void this.synthesizeAutonomousLevel('AUTONOMOUS REALITY SHIFT');
+            }
+          }
+
+          // Psychological Composure Drain vs. Calm Recovery (Predator's goal: make you yield!)
+          const threatDrain =
+            (this.anomalies.blackoutActive ? 2.4 : 0) +
+            (this.anomalies.active ? 2.6 : 0) +
+            (this.anomalies.dread01 > 0.65 ? (this.anomalies.dread01 - 0.65) * 4.5 : 0);
+          if (threatDrain > 0.1 && !this.anomalies.visualizerOpen) {
+            this.composure = Math.max(0, this.composure - threatDrain * dt);
+          } else {
+            this.composure = Math.min(100, this.composure + dt * 1.9);
+          }
+
+          if (this.composure <= 0.2 && this.world.campaignMode && !this.anomalies.visualizerOpen) {
+            this.audio.playAiResistanceGlitch(true);
+            this.setGameState('yielded');
+          }
+
+          const isHostileZone = this.anomalies.adaptedHostileBiome === activeBiome;
+          const activeErosion01 = this.anomalies.brain.getSigmoidErosion(activeBiome);
+          const traumaScript = this.anomalies.brain.getTraumaScript(activeBiome);
+          const allLights = this.world.getAllLights();
+          const { nearestFlickeringPos, nearestLightPos } = this.lighting.update(
+            dt,
+            this.elapsed,
+            this.camera,
+            _forward,
+            activeBiome,
+            allLights,
+            effectiveFlashlightOn,
+            this.anomalies.active,
+            isHostileZone,
+            this.anomalies.blackoutActive,
+            activeErosion01,
+            traumaScript.erosionTintHex,
+            this.world.activeNeuralSpec,
+          );
+
+          this.audio.update(
+            dt,
+            this.elapsed,
+            this.camera,
+            _forward,
+            activeBiome,
+            nearestFlickeringPos ?? nearestLightPos,
+            Boolean(nearestFlickeringPos),
+            this.anomalies.dread01,
+            this.anomalies.beingChased,
+            this.anomalies.aiIntelligence01,
+          );
         }
 
-        this.anomalies.update(
-          dt,
-          this.elapsed,
-          this.playerPos,
-          this.footY,
-          _forward,
-          activeBiome,
-          this.world,
-          this.audio,
-        );
+        const useDualConsoleView =
+          this.anomalies.visualizerOpen &&
+          this.aiPovRect !== null &&
+          this.aiPovRect.width > 24 &&
+          this.aiPovRect.height > 24;
 
-        const isHostileZone = this.anomalies.adaptedHostileBiome === activeBiome;
-        const activeErosion01 = this.anomalies.brain.getSigmoidErosion(activeBiome);
-        const traumaScript = this.anomalies.brain.getTraumaScript(activeBiome);
-        const allLights = this.world.getAllLights();
-        const { nearestFlickeringPos, nearestLightPos } = this.lighting.update(
-          dt,
-          this.elapsed,
-          this.camera,
-          _forward,
-          activeBiome,
-          allLights,
-          this.settings.flashlightOn,
-          this.anomalies.active,
-          isHostileZone,
-          this.anomalies.blackoutActive,
-          activeErosion01,
-          traumaScript.erosionTintHex,
-          this.world.activeNeuralSpec,
-        );
+        if (useDualConsoleView && this.aiPovRect) {
+          // Zero-Stall GPU Scissor-Rect Dual-Camera Render for the Exclusive AI Console:
+          // Renders the live 3D AI POV directly into the left monitor + live Subject Cam below it!
+          const canvasRect = this.renderer.domElement.getBoundingClientRect();
+          const cw = Math.max(1, canvasRect.width);
+          const ch = Math.max(1, canvasRect.height);
 
-        this.audio.update(
-          dt,
-          this.elapsed,
-          this.camera,
-          _forward,
-          activeBiome,
-          nearestFlickeringPos ?? nearestLightPos,
-          Boolean(nearestFlickeringPos),
-          this.anomalies.dread01,
-          this.anomalies.beingChased,
-          this.anomalies.aiIntelligence01,
-        );
+          this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          this.renderer.toneMappingExposure = 1.06;
 
-        if (this.vhsPass && this.composer) {
+          const prevClearColor = this.renderer.getClearColor(_prevClearColor);
+          const prevClearAlpha = this.renderer.getClearAlpha();
+          this.renderer.setScissorTest(false);
+          this.renderer.setViewport(0, 0, cw, ch);
+          this.renderer.setClearColor(this.consoleClearColor, 1);
+          this.renderer.clear(true, true, true);
+          this.renderer.setScissorTest(true);
+
+          // 1. Live 3D AI POV Monitor (Entity Eyes / Ambush Corner Cam / Predatory Overwatch)
+          const povPose = this.anomalies.getStalkerPovPose(
+            this.playerPos,
+            this.footY,
+            _forward,
+            this.world,
+            this.aiPovMode,
+          );
+          const pr = this.aiPovRect;
+          const povX = Math.max(0, pr.x - canvasRect.left);
+          const povY = Math.max(0, ch - (pr.y - canvasRect.top + pr.height));
+          const povW = Math.max(1, Math.min(cw - povX, pr.width));
+          const povH = Math.max(1, Math.min(ch - povY, pr.height));
+
+          this.aiPovCamera.aspect = povW / povH;
+          this.aiPovCamera.fov = this.aiPovMode === 'entity_eyes' ? 68 : 62;
+          this.aiPovCamera.position.copy(povPose.eyePos);
+          this.aiPovCamera.lookAt(povPose.lookAt);
+          this.aiPovCamera.updateProjectionMatrix();
+
+          this.renderer.setViewport(povX, povY, povW, povH);
+          this.renderer.setScissor(povX, povY, povW, povH);
+          if (this.aiPovMode === 'entity_eyes') {
+            this.anomalies.setStalkerMeshVisibleForPov(true);
+          }
+          this.renderer.render(this.scene, this.aiPovCamera);
+          if (this.aiPovMode === 'entity_eyes') {
+            this.anomalies.setStalkerMeshVisibleForPov(false);
+          }
+
+          // 2. Live 3D Subject Cam (First-Person Player Feed)
+          if (
+            this.subjectCamRect &&
+            this.subjectCamRect.width > 24 &&
+            this.subjectCamRect.height > 24
+          ) {
+            const sr = this.subjectCamRect;
+            const subX = Math.max(0, sr.x - canvasRect.left);
+            const subY = Math.max(0, ch - (sr.y - canvasRect.top + sr.height));
+            const subW = Math.max(1, Math.min(cw - subX, sr.width));
+            const subH = Math.max(1, Math.min(ch - subY, sr.height));
+
+            const prevAspect = this.camera.aspect;
+            this.camera.aspect = subW / subH;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setViewport(subX, subY, subW, subH);
+            this.renderer.setScissor(subX, subY, subW, subH);
+            this.renderer.render(this.scene, this.camera);
+            this.camera.aspect = prevAspect;
+            this.camera.updateProjectionMatrix();
+          }
+
+          this.renderer.setScissorTest(false);
+          this.renderer.setViewport(0, 0, cw, ch);
+          this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+        } else if (this.vhsPass && this.composer) {
+          // Single-pass ACES Filmic + Alien: Isolation grading + God-Mode Reality Fracture & Crimson Lockdown
+          this.renderer.toneMapping = THREE.NoToneMapping;
           this.vhsPass.uniforms.uTime.value = this.elapsed;
           this.vhsPass.uniforms.uGlitch.value = this.anomalies.glitchPulse;
+          this.vhsPass.uniforms.uFracture.value = this.anomalies.fracturePulse;
+          this.vhsPass.uniforms.uCrimson.value = this.anomalies.crimsonIntensity;
           this.composer.render();
         } else {
+          this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
           this.renderer.render(this.scene, this.camera);
         }
 

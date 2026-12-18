@@ -145,6 +145,7 @@ export interface MaterialLibrary {
   intakeTerminalScreen: THREE.MeshStandardMaterial;
 
   stampPlayerIdentity: (name: string | null, city: string) => void;
+  stampCustomGraffiti: (headline: string, subline: string) => void;
   createFluorescentMaterial: (colorHex: number, intensity?: number) => THREE.MeshStandardMaterial;
   synthesizeLevelMaterials: (spec: SynthesizedLevelBlueprint) => SynthesizedMaterialPack;
   dispose: () => void;
@@ -1430,40 +1431,41 @@ export function createMaterialLibrary(
 
   const hallwayWall = track(new THREE.MeshStandardMaterial({
     map: wallClean.map, normalMap: wallClean.normal, normalScale: new THREE.Vector2(0.85, 0.85),
-    roughnessMap: wallClean.rough, roughness: 0.88, metalness: 0.02,
+    roughnessMap: wallClean.rough, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.55,
   }));
   const hallwayWallStained = track(new THREE.MeshStandardMaterial({
     map: wallStained.map, normalMap: wallStained.normal, normalScale: new THREE.Vector2(0.95, 0.95),
-    roughnessMap: wallStained.rough, roughness: 0.84, metalness: 0.02,
+    roughnessMap: wallStained.rough, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.58,
   }));
   const hallwayPillar = track(new THREE.MeshStandardMaterial({
     map: wallPillar.map, normalMap: wallPillar.normal, normalScale: new THREE.Vector2(0.75, 0.75),
-    roughness: 0.86, metalness: 0.02,
+    roughness: 0.86, metalness: 0.02, envMapIntensity: 0.55,
   }));
   const hallwayCarpet = track(new THREE.MeshStandardMaterial({
     map: carpet.map, normalMap: carpet.normal, normalScale: new THREE.Vector2(1.1, 1.1),
-    roughness: 0.95, metalness: 0,
+    roughness: 0.96, metalness: 0, envMapIntensity: 0.42,
   }));
   const acousticCeiling = track(new THREE.MeshStandardMaterial({
     map: acoustic.map, normalMap: acoustic.normal, normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.92, metalness: 0.03,
+    roughness: 0.94, metalness: 0.02, envMapIntensity: 0.45,
   }));
-  const baseboard = track(new THREE.MeshStandardMaterial({ color: 0x362f23, roughness: 0.56, metalness: 0.08 }));
+  const baseboard = track(new THREE.MeshStandardMaterial({ color: 0x362f23, roughness: 0.46, metalness: 0.1, envMapIntensity: 0.95 }));
 
   const wetPuddle = track(new THREE.MeshPhysicalMaterial({
-    color: 0x101214, alphaMap: radialAlpha, transparent: true, opacity: 0.44,
-    roughness: 0.24, metalness: 0.08, clearcoat: 0.25, clearcoatRoughness: 0.22,
+    color: 0x0b0e12, alphaMap: radialAlpha, transparent: true, opacity: 0.54,
+    roughness: 0.07, metalness: 0.12, clearcoat: isSoftwareGl ? 0 : 1.0, clearcoatRoughness: 0.06,
+    envMapIntensity: 1.75,
     depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   }));
   const aoContactShadow = track(new THREE.MeshBasicMaterial({
-    color: 0x040404, alphaMap: radialAlpha, transparent: true, opacity: 0.62,
+    color: 0x040404, alphaMap: radialAlpha, transparent: true, opacity: 0.54,
     depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   }));
 
-  // Gritty glare-free Mall Materials (NO blinding plastic clearcoat!)
+  // Physically-Calibrated Satin Mall Terrazzo (catches realistic skylight & fixture reflections!)
   const mallTerrazzo = track(new THREE.MeshStandardMaterial({
-    map: terrazzo.map, normalMap: terrazzo.normal, normalScale: new THREE.Vector2(0.75, 0.75),
-    roughnessMap: terrazzo.rough, roughness: 0.68, metalness: 0.04,
+    map: terrazzo.map, normalMap: terrazzo.normal, normalScale: new THREE.Vector2(0.72, 0.72),
+    roughnessMap: terrazzo.rough, roughness: 0.34, metalness: 0.06, envMapIntensity: 1.25,
   }));
   const mallFascia = track(new THREE.MeshStandardMaterial({
     color: 0x2a2f36, roughness: 0.78, metalness: 0.2,
@@ -1487,44 +1489,45 @@ export function createMaterialLibrary(
     map: genEscalatorTex(aniso, textures), roughness: 0.54, metalness: 0.55,
   }));
 
-  // Gritty Dark Poolrooms Materials (weathered satin ceramic & dark murky water — ZERO irritating glare!)
+  // Physically-Based Glazed Ceramic Poolrooms & Mirror-Shimmer Water
   const poolTileWhite = track(new THREE.MeshStandardMaterial({
-    map: poolWhite.map, normalMap: poolWhite.normal, normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.48, metalness: 0.04,
+    map: poolWhite.map, normalMap: poolWhite.normal, normalScale: new THREE.Vector2(0.92, 0.92),
+    roughness: 0.24, metalness: 0.05, envMapIntensity: 1.35,
   }));
   const poolTileAqua = track(new THREE.MeshStandardMaterial({
-    map: poolAqua.map, normalMap: poolAqua.normal, normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.48, metalness: 0.04,
+    map: poolAqua.map, normalMap: poolAqua.normal, normalScale: new THREE.Vector2(0.92, 0.92),
+    roughness: 0.22, metalness: 0.06, envMapIntensity: 1.4,
   }));
   const poolWaterSurface = track(new THREE.MeshStandardMaterial({
     map: poolWaterTex, emissiveMap: poolWaterTex, emissive: new THREE.Color(0x164c59), emissiveIntensity: 0.12,
-    roughness: 0.34, metalness: 0.08, transparent: true, opacity: 0.76,
+    roughness: 0.14, metalness: 0.14, envMapIntensity: 1.65, transparent: true, opacity: 0.78,
   }));
   const poolWaterDark = track(new THREE.MeshStandardMaterial({
     map: poolWaterDarkTex, emissiveMap: poolWaterDarkTex, emissive: new THREE.Color(0x06161c), emissiveIntensity: 0.06,
-    roughness: 0.36, metalness: 0.1, transparent: true, opacity: 0.86,
+    roughness: 0.18, metalness: 0.14, envMapIntensity: 1.45, transparent: true, opacity: 0.88,
   }));
   const poolWaterRippleOverlay = track(new THREE.MeshStandardMaterial({
     color: 0x0e444e,
     normalMap: houseExtra.waterRippleNorm,
     normalScale: new THREE.Vector2(0.42, 0.42),
-    roughness: 0.18,
-    metalness: 0.14,
+    roughness: 0.1,
+    metalness: 0.18,
+    envMapIntensity: 1.7,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.36,
     depthWrite: false,
   }));
 
-  // School Materials
+  // School Materials (waxed corridor linoleum + metallic lockers catching ceiling tube reflections)
   const schoolLinoleum = track(new THREE.MeshStandardMaterial({
-    map: school.floorMap, normalMap: school.floorNorm, normalScale: new THREE.Vector2(0.7, 0.7),
-    roughness: 0.56, metalness: 0.04,
+    map: school.floorMap, normalMap: school.floorNorm, normalScale: new THREE.Vector2(0.65, 0.65),
+    roughness: 0.28, metalness: 0.06, envMapIntensity: 1.3,
   }));
   const schoolWall = track(new THREE.MeshStandardMaterial({
     map: school.wallMap, normalMap: school.wallNorm, normalScale: new THREE.Vector2(0.9, 0.9),
-    roughness: 0.86, metalness: 0.03,
+    roughness: 0.84, metalness: 0.02, envMapIntensity: 0.58,
   }));
-  const lockerMetal = track(new THREE.MeshStandardMaterial({ color: 0x3b4d49, roughness: 0.46, metalness: 0.52 }));
+  const lockerMetal = track(new THREE.MeshStandardMaterial({ color: 0x3b4d49, roughness: 0.34, metalness: 0.62, envMapIntensity: 1.35 }));
   const chalkboardNormal = track(new THREE.MeshStandardMaterial({
     map: genChalkboard(false, aniso, textures), roughness: 0.88, metalness: 0.02,
   }));
@@ -1562,11 +1565,11 @@ export function createMaterialLibrary(
     roughness: 0.88, metalness: 0.02,
   }));
   const houseWoodFloor = track(new THREE.MeshStandardMaterial({
-    map: house.floorMap, normalMap: house.floorNorm, normalScale: new THREE.Vector2(1.0, 1.0),
-    roughness: 0.58, metalness: 0.04,
+    map: house.floorMap, normalMap: house.floorNorm, normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.34, metalness: 0.05, envMapIntensity: 1.2,
   }));
   const houseKitchenFloor = track(new THREE.MeshStandardMaterial({
-    map: houseExtra.kitchenFloor, roughness: 0.52, metalness: 0.04,
+    map: houseExtra.kitchenFloor, roughness: 0.32, metalness: 0.05, envMapIntensity: 1.25,
   }));
   const houseCeiling = track(new THREE.MeshStandardMaterial({ color: 0xb6aea2, roughness: 0.94, metalness: 0 }));
   const houseRug = track(new THREE.MeshStandardMaterial({ color: 0x5c2422, roughness: 0.96, metalness: 0 }));
@@ -1639,17 +1642,18 @@ export function createMaterialLibrary(
     map: doorPanelTex.map, normalMap: doorPanelTex.normal, normalScale: new THREE.Vector2(0.95, 0.95),
     roughness: 0.64, metalness: 0.05,
   }));
-  const brassHardware = track(new THREE.MeshStandardMaterial({ color: 0xb6954c, roughness: 0.36, metalness: 0.8 }));
+  const brassHardware = track(new THREE.MeshStandardMaterial({ color: 0xb6954c, roughness: 0.26, metalness: 0.88, envMapIntensity: 1.45 }));
   const storefrontShutter = track(new THREE.MeshStandardMaterial({
     map: shutter.map, normalMap: shutter.normal, normalScale: new THREE.Vector2(1.3, 1.3),
-    roughness: 0.48, metalness: 0.68,
+    roughness: 0.44, metalness: 0.72, envMapIntensity: 1.2,
   }));
   const storefrontGlass = track(new THREE.MeshPhysicalMaterial({
-    color: 0x0c1218, roughness: 0.22, metalness: 0.1, transparent: true, opacity: 0.36, depthWrite: false,
+    color: 0x0c1218, roughness: 0.12, metalness: 0.14, clearcoat: isSoftwareGl ? 0 : 0.9,
+    envMapIntensity: 1.5, transparent: true, opacity: 0.36, depthWrite: false,
   }));
   const darkInterior = track(new THREE.MeshStandardMaterial({ color: 0x040507, roughness: 0.98, metalness: 0 }));
-  const brushedAluminum = track(new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.38, metalness: 0.72 }));
-  const darkSteel = track(new THREE.MeshStandardMaterial({ color: 0x1e2226, roughness: 0.5, metalness: 0.65 }));
+  const brushedAluminum = track(new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.3, metalness: 0.82, envMapIntensity: 1.4 }));
+  const darkSteel = track(new THREE.MeshStandardMaterial({ color: 0x1e2226, roughness: 0.42, metalness: 0.74, envMapIntensity: 1.25 }));
   const warmWood = track(new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.62, metalness: 0.04 }));
   const soil = track(new THREE.MeshStandardMaterial({ color: 0x201a14, roughness: 0.98, metalness: 0 }));
   const palmLeaf = track(new THREE.MeshStandardMaterial({ color: 0x233d28, roughness: 0.62, side: THREE.DoubleSide }));
@@ -1772,8 +1776,9 @@ export function createMaterialLibrary(
       map: makeTex(c, 2, 1, aniso, true, textures, true),
       normalMap: makeTex(heightToNormalCanvas(cH, 2.2), 2, 1, aniso, false, textures, true),
       normalScale: new THREE.Vector2(0.7, 0.7),
-      roughness: 0.28,
-      metalness: 0.04,
+      roughness: 0.2,
+      metalness: 0.06,
+      envMapIntensity: 1.4,
     }));
   })();
 
@@ -1862,8 +1867,9 @@ export function createMaterialLibrary(
     }
     return track(new THREE.MeshStandardMaterial({
       map: makeTex(c, 2, 2, aniso, true, textures),
-      roughness: 0.22,
-      metalness: 0.08,
+      roughness: 0.18,
+      metalness: 0.09,
+      envMapIntensity: 1.45,
     }));
   })();
 
@@ -2192,8 +2198,9 @@ export function createMaterialLibrary(
       map: makeTex(c, 2, 2, aniso, true, textures),
       normalMap: makeTex(heightToNormalCanvas(cH, 1.8), 2, 2, aniso, false, textures),
       normalScale: new THREE.Vector2(0.5, 0.5),
-      roughness: 0.34,
-      metalness: 0.04,
+      roughness: 0.22,
+      metalness: 0.06,
+      envMapIntensity: 1.4,
     }));
   })();
 
@@ -2212,6 +2219,7 @@ export function createMaterialLibrary(
     return track(new THREE.MeshStandardMaterial({
       map: makeTex(c, 2, 1, aniso, true, textures, true),
       roughness: 0.78,
+      envMapIntensity: 0.65,
     }));
   })();
 
@@ -2227,14 +2235,16 @@ export function createMaterialLibrary(
     return track(new THREE.MeshStandardMaterial({
       map: makeTex(c, 3, 3, aniso, true, textures),
       roughness: 0.92,
+      envMapIntensity: 0.45,
     }));
   })();
 
   // 8. Emerald Corridor Glossy Floor + Neon Baseboard Strip + Frosted Rainbow Glass-Block Wall
   const emeraldGlossFloor = track(new THREE.MeshStandardMaterial({
     color: 0x0a100c,
-    roughness: 0.14,
-    metalness: 0.18,
+    roughness: 0.1,
+    metalness: 0.24,
+    envMapIntensity: 1.75,
   }));
 
   const emeraldDarkWall = track(new THREE.MeshStandardMaterial({
@@ -2406,6 +2416,14 @@ export function createMaterialLibrary(
    * Live 3D World Identity Hijack: repaints all corrupted signage, chalkboards, directories,
    * static CRT monitors, the facility terminal, and the 3D wall graffiti decal IN PLACE!
    */
+  const stampCustomGraffiti = (headline: string, subline: string) => {
+    paintGraffitiCanvas(
+      headline.trim().toUpperCase().slice(0, 34) || 'WE SEE YOU',
+      subline.trim().toUpperCase().slice(0, 38) || 'DO NOT TURN AROUND',
+    );
+    graffitiTex.needsUpdate = true;
+  };
+
   const stampPlayerIdentity = (rawName: string | null, city: string) => {
     const hasName = Boolean(rawName && rawName.trim().length >= 2);
     const upperName = hasName ? rawName!.trim().toUpperCase().slice(0, 16) : '';
@@ -2646,6 +2664,7 @@ export function createMaterialLibrary(
     nameGraffitiMat,
     intakeTerminalScreen,
     stampPlayerIdentity,
+    stampCustomGraffiti,
     createFluorescentMaterial,
     synthesizeLevelMaterials: (spec: SynthesizedLevelBlueprint): SynthesizedMaterialPack => {
       const localTextures: THREE.Texture[] = [];

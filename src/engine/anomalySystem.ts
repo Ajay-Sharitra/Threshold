@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import {
   ActiveAnomaly,
+  AiDirectorDecision,
   AiEvolutionPhase,
   AiMindTelemetry,
   AiOverrideCommand,
+  AiPovCameraMode,
   AiThoughtEvent,
   AnomalyType,
   BiomeType,
+  MemoryArtifact,
   MonsterMode,
   SynthesizedLevelBlueprint,
 } from './types';
@@ -26,6 +29,8 @@ import { PredatorBrain } from './predatorBrain';
 import { PredictedTrajectory, PredatorNeuralNet } from './predatorNeuralNet';
 import { NegativeWhisperVoice } from './whisperVoice';
 import { PlayerIdentityProfiler } from './playerIdentity';
+import { MemoryArtifactAgent } from './memoryArtifactAgent';
+import { InbuiltHorrorLlm } from './localHorrorLlm';
 
 const ANOMALY_LABELS: Record<AnomalyType, string> = {
   stalker_sighting: 'PRESENCE DETECTED',
@@ -75,6 +80,8 @@ export class AnomalyDirector {
   public active: ActiveAnomaly | null = null;
   public witnessedCount = 0;
   public glitchPulse = 0;
+  public fracturePulse = 0;
+  public crimsonIntensity = 0;
   public cameraShake = 0;
   public cameraRollTarget = 0;
   public fovOffsetTarget = 0;
@@ -82,11 +89,22 @@ export class AnomalyDirector {
   public beingChased = false;
   public dread01 = 0.08;
 
+  // GOD MODE: Unchained Autonomous AI Overdrive state
+  public godMode = true;
+  public chaosLevel01 = 0.35;
+  public directorStatus = 'AUTONOMOUS READY';
+  public activeDoctrine = 'ADAPTIVE PREDATION';
+  private crimsonLockdownUntil = 0;
+  private gravityTiltUntil = 0;
+  private gravityTiltTargetRad = 0;
+  private mirrorStalkerUntil = 0;
+  private mirrorStalkerAnchor = new THREE.Vector3();
+  private mirrorStalkerLastPlayerX = 0;
+  private mirrorStalkerLastPlayerZ = 0;
+  private nextGodModeChaosAt = 24.0;
+  public readonly recentDirectorActions: string[] = [];
+
   // 4-Stage Progressive AI Awakening:
-  // Phase 0 (0-24%): Dormant Listening (pure humming Backrooms, AI stays silent & learns)
-  // Phase 1 (24-54%): Impossible Geometry (subtle non-Euclidean hallways, rare eerie whispers)
-  // Phase 2 (54-80%): Architect Awakening (active room shaping + seamless cross-world fusion)
-  // Phase 3 (80-100%): Omniscient Architect (full predictive counter-architecture & horror voice)
   public aiPhase: AiEvolutionPhase = 0;
   public aiIntelligence01 = 0;
   private manualPhaseBoost = 0;
@@ -96,15 +114,29 @@ export class AnomalyDirector {
   public readonly neuralNet: PredatorNeuralNet;
   public readonly voice: NegativeWhisperVoice;
   public readonly identity: PlayerIdentityProfiler;
+  public readonly memoryVault: MemoryArtifactAgent;
+  public readonly localLlm: InbuiltHorrorLlm;
   public lastPrediction: PredictedTrajectory | null = null;
+  public lastFps = 60;
+  public lastRenderScalePct = 100;
 
   // Automatic Name Reveal + 3D Wall Graffiti + VHS HUD 4th-Wall Hijack
   public hudHijackText: string | null = null;
   public hudHijackUntil = 0;
+  public activeProjectedFile: string | null = null;
   private pendingRevealAt = -1;
   private graffitiHideAt = 0;
   private readonly nameGraffitiMesh: THREE.Mesh;
   private readonly graffitiLight: THREE.PointLight;
+
+  // 3D Memory Artifact Wall Projector (Projects user images, code/text excerpts & file dossiers onto corridor walls!)
+  private readonly memoryFrameGroup: THREE.Group;
+  private readonly memoryScreenMat: THREE.MeshStandardMaterial;
+  private readonly memoryFrameLight: THREE.PointLight;
+  private memoryFrameTexture: THREE.CanvasTexture | null = null;
+  private memoryFrameHideAt = 0;
+  private nextArtifactUnearthAt = 24.0;
+  private unearthingBusy = false;
 
   // Online RNN sampling, continuous negative voice whispers & active spatial disorientation timers
   private neuralSampleTimer = 0;
@@ -147,6 +179,11 @@ export class AnomalyDirector {
   private autonomyCreepTimer = 0;
   private trailSampleTimer = 0;
   private voiceSuppressedUntil = 0;
+  private manualBlackoutUntil = 0;
+  private lastEnemyHasLos = false;
+  private readonly povEyePos = new THREE.Vector3();
+  private readonly povLookAt = new THREE.Vector3();
+  private stalkerSavedVis = false;
 
   private nextEnvAnomalyAt = 78;
   private cycleIndex = 0;
@@ -161,8 +198,9 @@ export class AnomalyDirector {
   private readonly strobeSpotB: THREE.SpotLight;
   private readonly strobeTargetB: THREE.Object3D;
 
-  // The Reference Gas-Mask Restraint Predator Entity
+  // The Reference Gas-Mask Restraint Predator Entity + God-Mode Mirror Stalker Doppelganger
   private readonly stalker: THREE.Group;
+  private readonly mirrorStalker: THREE.Group;
 
   // Environmental Anomaly Props
   private readonly beaconGroup: THREE.Group;
@@ -181,6 +219,8 @@ export class AnomalyDirector {
   ) => void;
   public onDisorientationPulse?: (yawSlipRad: number, rollRad: number, msg: string) => void;
   public onRequestAutoSynthesize?: (spec: SynthesizedLevelBlueprint, reason: string) => void;
+  public onRequestGeminiSynthesize?: (reason: string) => void;
+  public onRequestGeminiDirectorPulse?: () => void;
 
   private readonly extraGeo: THREE.BufferGeometry[] = [];
   private readonly extraMat: THREE.Material[] = [];
@@ -192,6 +232,8 @@ export class AnomalyDirector {
     this.neuralNet = new PredatorNeuralNet();
     this.voice = new NegativeWhisperVoice();
     this.identity = new PlayerIdentityProfiler();
+    this.memoryVault = new MemoryArtifactAgent();
+    this.localLlm = new InbuiltHorrorLlm();
 
     this.brain.onInfiltrationEvent = (biome, erosion01, tauntMessage) => {
       const script = this.brain.getTraumaScript(biome);
@@ -199,7 +241,6 @@ export class AnomalyDirector {
         this.lastVoiceLine = tauntMessage;
         this.voice.speakWhisper(tauntMessage, performance.now() * 0.001, {
           harsh: true,
-          forceInterrupt: true,
         });
       }
       this.pushThought(
@@ -269,11 +310,59 @@ export class AnomalyDirector {
     this.corruptionTv.visible = false;
     scene.add(this.corruptionTv);
 
-    // 5. Smeared Crimson 3D Corridor Wall Graffiti + Dim Rim Light (for automatic player-name reveal!)
+    // 5. Smeared Crimson 3D Corridor Wall Graffiti + Dim Rim Light (for automatic player-name reveal & 4th-wall breaches!)
     this.nameGraffitiMesh = buildNameWallGraffiti(mats, this.geo);
     scene.add(this.nameGraffitiMesh);
     this.graffitiLight = new THREE.PointLight(0xff2820, 0, 7.5, 1.7);
     scene.add(this.graffitiLight);
+
+    // 6. God-Mode Mirror Stalker (elongated doppelganger that mirrors the player's movement in reverse!)
+    this.mirrorStalker = buildPursuerEntity(mats, this.geo);
+    this.mirrorStalker.scale.set(0.92, 1.18, 0.92);
+    this.mirrorStalker.visible = false;
+    scene.add(this.mirrorStalker);
+
+    // 7. 3D Memory Artifact Wall Projection Frame (projects opted-in user photos, text excerpts & file evidence!)
+    this.memoryFrameGroup = new THREE.Group();
+    const frameSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x16181c,
+      roughness: 0.42,
+      metalness: 0.78,
+    });
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0xff2c24 });
+    const screenMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.08,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.72,
+    });
+    this.memoryScreenMat = screenMat;
+    this.extraMat.push(frameSteelMat, ledMat, screenMat);
+
+    const backingGeo = new THREE.BoxGeometry(2.52, 1.78, 0.09);
+    const screenGeo = new THREE.PlaneGeometry(2.36, 1.62);
+    const hoodGeo = new THREE.BoxGeometry(2.56, 0.07, 0.19);
+    const ledGeo = new THREE.BoxGeometry(0.14, 0.035, 0.04);
+    this.extraGeo.push(backingGeo, screenGeo, hoodGeo, ledGeo);
+
+    const backing = new THREE.Mesh(backingGeo, frameSteelMat);
+    backing.position.set(0, 0, -0.05);
+    const screen = new THREE.Mesh(screenGeo, screenMat);
+    screen.position.set(0, 0, 0.005);
+    const topHood = new THREE.Mesh(hoodGeo, frameSteelMat);
+    topHood.position.set(0, 0.91, 0.02);
+    const botPlaque = new THREE.Mesh(hoodGeo, frameSteelMat);
+    botPlaque.position.set(0, -0.91, 0.0);
+    const statusLed = new THREE.Mesh(ledGeo, ledMat);
+    statusLed.position.set(1.04, 0.91, 0.11);
+
+    this.memoryFrameGroup.add(backing, screen, topHood, botPlaque, statusLed);
+    this.memoryFrameGroup.visible = false;
+    scene.add(this.memoryFrameGroup);
+
+    this.memoryFrameLight = new THREE.PointLight(0xff4a36, 0, 8.5, 1.6);
+    scene.add(this.memoryFrameLight);
   }
 
   public get adaptedHostileBiome(): BiomeType | null {
@@ -332,37 +421,7 @@ export class AnomalyDirector {
 
     // 1. Live in-place repaint of every corrupted sign, chalkboard, directory, CRT & wall graffiti
     this.mats.stampPlayerIdentity(name, city);
-
-    // 2. Ray-probe straight ahead to slap the 3D crimson wall graffiti flush onto the wall facing the player!
-    const flat = _dir.set(cameraForward.x, 0, cameraForward.z).normalize();
-    if (flat.lengthSq() < 0.01) flat.set(0, 0, -1);
-
-    let placeDist = 4.6;
-    for (let d = 1.6; d <= 9.0; d += 0.35) {
-      const px = playerPos.x + flat.x * d;
-      const pz = playerPos.z + flat.z * d;
-      _probe.set(px, footY, pz);
-      world.resolveCollision(_probe, footY, 0.35);
-      if (Math.hypot(_probe.x - px, _probe.z - pz) > 0.06) {
-        placeDist = Math.max(1.5, d - 0.16);
-        break;
-      }
-      placeDist = Math.min(5.2, d);
-    }
-
-    const gx = playerPos.x + flat.x * placeDist;
-    const gz = playerPos.z + flat.z * placeDist;
-    this.nameGraffitiMesh.position.set(gx, footY + 1.58, gz);
-    this.nameGraffitiMesh.lookAt(playerPos.x, footY + 1.58, playerPos.z);
-    this.nameGraffitiMesh.visible = true;
-    this.graffitiHideAt = elapsed + 26.0;
-
-    this.graffitiLight.position.set(
-      gx - flat.x * 1.15,
-      footY + 1.75,
-      gz - flat.z * 1.15,
-    );
-    this.graffitiLight.intensity = 14;
+    this.placeWallGraffitiAhead(elapsed, playerPos, footY, cameraForward, world, 26.0);
 
     // 3. Hijack top-left / top-right VHS Camcorder HUD for 8.5 seconds
     this.hudHijackText = name
@@ -389,15 +448,15 @@ export class AnomalyDirector {
       ? `TARGETING ${name.toUpperCase()} PERSONALLY`
       : `EXPOSING ANONYMOUS SUBJECT (${city.toUpperCase()})`;
 
-    this.voice.speakWhisper(revealLine, elapsed, { harsh: true, forceInterrupt: true });
+    this.voice.speakWhisper(revealLine, elapsed, { harsh: true, forceInterrupt: true, critical: true });
     this.onStalkerNotice?.(revealLine, true);
     this.pushThought(
       elapsed,
       'challenge',
       name ? `IDENTITY REVEALED · ${name.toUpperCase()}` : `4TH-WALL REVEAL · ${city.toUpperCase()}`,
       'Hijacked world signage, manifested 3D wall graffiti, and breached camcorder HUD.',
-      Math.round(gx / CELL_SIZE),
-      Math.round(gz / CELL_SIZE),
+      Math.round(this.nameGraffitiMesh.position.x / CELL_SIZE),
+      Math.round(this.nameGraffitiMesh.position.z / CELL_SIZE),
     );
 
     return revealLine;
@@ -752,15 +811,15 @@ export class AnomalyDirector {
     }
 
     audio.playStalkerCue(pos, actualBehind);
-    if (this.aiPhase >= 2 && elapsed >= this.voiceSuppressedUntil) {
+    if (this.aiPhase >= 2 && elapsed >= this.voiceSuppressedUntil && Math.random() < 0.45) {
       const tag = this.identity.revealed && this.identity.rawName ? `, ${this.identity.rawName}` : '';
       if (actualBehind) {
-        const behindLine = `Turn around${tag}. Look at what is standing behind you.`;
+        const behindLine = `Behind you${tag}. Don't turn around.`;
         this.lastVoiceLine = behindLine;
-        this.voice.speakWhisper(behindLine, elapsed, { harsh: true, forceInterrupt: true });
+        this.voice.speakWhisper(behindLine, elapsed, { harsh: true });
         this.onStalkerNotice?.(behindLine, true);
       } else {
-        const aheadLine = `Look down the hallway${tag}. I beat you to your own turn. Pathetic.`;
+        const aheadLine = `I beat you here${tag}.`;
         this.lastVoiceLine = aheadLine;
         this.voice.speakWhisper(aheadLine, elapsed, { harsh: true });
         this.onStalkerNotice?.(aheadLine, true);
@@ -919,8 +978,8 @@ export class AnomalyDirector {
         this.glitchPulse = Math.max(this.glitchPulse, 0.28);
         this.dread01 = Math.min(1, this.dread01 + 0.14);
         const tag = this.identity.revealed && this.identity.rawName ? `, ${this.identity.rawName}` : '';
-        const feintLine = `Right behind your neck${tag}. Look how easily you flinch. Coward.`;
-        this.voice.speakWhisper(feintLine, elapsed, { harsh: true, forceInterrupt: true });
+        const feintLine = `Right behind your neck${tag}.`;
+        this.voice.speakWhisper(feintLine, elapsed, { harsh: true });
         this.onStalkerNotice?.(feintLine, true);
       }
       return;
@@ -1228,17 +1287,101 @@ export class AnomalyDirector {
     audio: LiminalSpatialAudio,
   ): void {
     this.glitchPulse = THREE.MathUtils.damp(this.glitchPulse, 0, 3.0, dt);
+    this.fracturePulse = THREE.MathUtils.damp(this.fracturePulse, 0, 1.45, dt);
     this.cameraShake = THREE.MathUtils.damp(this.cameraShake, 0, 2.4, dt);
+
+    const crimsonActive = elapsed < this.crimsonLockdownUntil;
+    this.crimsonIntensity = THREE.MathUtils.damp(
+      this.crimsonIntensity,
+      crimsonActive ? 1.0 : 0.0,
+      2.6,
+      dt,
+    );
+    if (crimsonActive) {
+      this.beaconGroup.visible = true;
+      this.beaconGroup.position.set(
+        playerPos.x + cameraForward.x * 3.8,
+        footY + 2.75,
+        playerPos.z + cameraForward.z * 3.8,
+      );
+      this.beaconGroup.rotation.y += dt * 7.8;
+      this.eventLight.color.setHex(0xff1b14);
+      this.eventLight.position.copy(this.beaconGroup.position);
+      this.eventLight.intensity = 18 + Math.sin(elapsed * 12) * 10;
+    } else if (!this.active) {
+      this.beaconGroup.visible = false;
+    }
+
+    // Update God-Mode Gravity Tilt (smooth ominous Dutch-angle horizon roll)
+    if (elapsed < this.gravityTiltUntil) {
+      this.cameraRollTarget = THREE.MathUtils.damp(
+        this.cameraRollTarget,
+        this.gravityTiltTargetRad,
+        1.8,
+        dt,
+      );
+      this.fovOffsetTarget = THREE.MathUtils.damp(this.fovOffsetTarget, 6.5, 1.6, dt);
+    } else if (!this.active) {
+      this.cameraRollTarget = THREE.MathUtils.damp(this.cameraRollTarget, 0, 2.2, dt);
+      this.fovOffsetTarget = THREE.MathUtils.damp(this.fovOffsetTarget, 0, 2.2, dt);
+    }
+
+    // Update God-Mode Mirror Stalker (mimics lateral steps in reverse, freezes if looked at, creeps closer!)
+    if (this.mirrorStalker.visible) {
+      if (elapsed >= this.mirrorStalkerUntil) {
+        this.mirrorStalker.visible = false;
+      } else {
+        const dxP = playerPos.x - this.mirrorStalkerLastPlayerX;
+        const dzP = playerPos.z - this.mirrorStalkerLastPlayerZ;
+        this.mirrorStalkerLastPlayerX = playerPos.x;
+        this.mirrorStalkerLastPlayerZ = playerPos.z;
+
+        _toStalker.subVectors(this.mirrorStalker.position, playerPos);
+        const dist = Math.hypot(_toStalker.x, _toStalker.z);
+        const lookingAtMirror =
+          dist > 0.1 &&
+          (_toStalker.x * cameraForward.x + _toStalker.z * cameraForward.z) / dist > 0.72;
+
+        if (!lookingAtMirror && dist > 3.6) {
+          // Creeps closer when not stared at, plus eerie reverse lateral mirroring!
+          this.mirrorStalkerAnchor.x -= dxP * 1.15;
+          this.mirrorStalkerAnchor.z -= dzP * 1.15;
+          const pull = Math.min(dt * 2.2, Math.max(0, dist - 3.6));
+          this.mirrorStalkerAnchor.x -= (_toStalker.x / Math.max(0.1, dist)) * pull;
+          this.mirrorStalkerAnchor.z -= (_toStalker.z / Math.max(0.1, dist)) * pull;
+        }
+        this.mirrorStalker.position.set(
+          this.mirrorStalkerAnchor.x,
+          footY,
+          this.mirrorStalkerAnchor.z,
+        );
+        this.mirrorStalker.lookAt(playerPos.x, footY, playerPos.z);
+        this.mirrorStalker.rotation.z = Math.sin(elapsed * 5.2) * 0.05;
+        if (dist < 3.4) {
+          this.fracturePulse = Math.max(this.fracturePulse, 0.75);
+          this.cameraShake = Math.max(this.cameraShake, 0.18);
+          this.mirrorStalker.visible = false;
+          audio.playPhantomAttackFeint(playerPos, cameraForward);
+        }
+      }
+    }
 
     const crushTarget = this.active?.type === 'spatial_crush' ? 1.0 : 0;
     world.crushIntensity = THREE.MathUtils.damp(world.crushIntensity, crushTarget, 2.4, dt);
 
-    // 0. 4-STAGE PROGRESSIVE AI EVOLUTION (Always starts fresh at Phase 0 · 0% in Backrooms each run!)
+    // 0. 4-STAGE PROGRESSIVE AI EVOLUTION (Ramps aggressively in GOD MODE!)
+    const godBoost = this.godMode ? 0.56 : 0;
     const rawIntel =
-      (elapsed / 150) * 0.5 +
-      Math.min(1, this.neuralNet.sessionSteps / 82) * 0.5 +
-      this.manualPhaseBoost;
+      (elapsed / (this.godMode ? 65 : 150)) * 0.5 +
+      Math.min(1, this.neuralNet.sessionSteps / (this.godMode ? 28 : 82)) * 0.5 +
+      this.manualPhaseBoost +
+      godBoost;
     this.aiIntelligence01 = THREE.MathUtils.clamp(rawIntel, 0, 1);
+    this.chaosLevel01 = THREE.MathUtils.clamp(
+      (this.godMode ? 0.52 : 0.15) + this.dread01 * 0.35 + this.aiIntelligence01 * 0.28,
+      0,
+      1,
+    );
 
     const nextPhase: AiEvolutionPhase =
       this.aiIntelligence01 < 0.24
@@ -1256,9 +1399,9 @@ export class AnomalyDirector {
 
       if (nextPhase === 1) {
         this.activeStrategy = 'BENDING CORRIDOR GEOMETRY';
-        this.nextWhisperAt = elapsed + 24;
-        this.nextAutonomousActAt = elapsed + 20;
-        const msg = 'I have been listening to every turn you made. Look closely at the hallway now.';
+        this.nextWhisperAt = elapsed + 36;
+        this.nextAutonomousActAt = elapsed + 22;
+        const msg = 'I heard every turn. Look at the hallway.';
         this.lastVoiceLine = msg;
         this.pushThought(
           elapsed,
@@ -1267,17 +1410,16 @@ export class AnomalyDirector {
           'Silent listening complete. Injecting non-Euclidean stairs, ceiling doors, and shrinking corridors.',
         );
         if (elapsed >= this.voiceSuppressedUntil) {
-          this.voice.speakWhisper(msg, elapsed, { harsh: false, forceInterrupt: true });
+          this.voice.speakWhisper(msg, elapsed, { harsh: false });
           this.onStalkerNotice?.(msg, false);
         }
       } else if (nextPhase === 2) {
         this.activeStrategy = 'SHAPING ROOMS · INTEGRATING WORLDS';
-        this.nextWhisperAt = elapsed + 14;
-        this.nextAutonomousActAt = elapsed + 11;
+        this.nextWhisperAt = elapsed + 32;
+        this.nextAutonomousActAt = elapsed + 14;
         audio.playLayoutShiftGroan(playerPos);
         this.glitchPulse = Math.max(this.glitchPulse, 0.34);
-        const msg =
-          'I understand how you move now. I am reshaping these rooms and folding other worlds right behind the next door.';
+        const msg = 'The rooms are folding now.';
         this.lastVoiceLine = msg;
         this.pushThought(
           elapsed,
@@ -1286,16 +1428,16 @@ export class AnomalyDirector {
           'Actively reshaping labyrinth rooms and seamlessly fusing Poolrooms, School, House & Arcade wings.',
         );
         if (elapsed >= this.voiceSuppressedUntil) {
-          this.voice.speakWhisper(msg, elapsed, { harsh: true, forceInterrupt: true });
+          this.voice.speakWhisper(msg, elapsed, { harsh: true });
           this.onStalkerNotice?.(msg, true);
         }
       } else {
         this.activeStrategy = 'OMNISCIENT LABYRINTH ARCHITECT';
-        this.nextWhisperAt = elapsed + 9;
-        this.nextAutonomousActAt = elapsed + 8;
+        this.nextWhisperAt = elapsed + 28;
+        this.nextAutonomousActAt = elapsed + 11;
         audio.playLayoutShiftGroan(playerPos);
         this.glitchPulse = Math.max(this.glitchPulse, 0.45);
-        const msg = 'Every corridor here belongs to me now. There is nowhere left that I have not already built.';
+        const msg = 'Every corridor belongs to me now.';
         this.lastVoiceLine = msg;
         this.pushThought(
           elapsed,
@@ -1304,7 +1446,7 @@ export class AnomalyDirector {
           'Maximum neural dominance achieved — full multi-world synthesis & predictive path interception.',
         );
         if (elapsed >= this.voiceSuppressedUntil) {
-          this.voice.speakWhisper(msg, elapsed, { harsh: true, forceInterrupt: true });
+          this.voice.speakWhisper(msg, elapsed, { harsh: true });
           this.onStalkerNotice?.(msg, true);
         }
       }
@@ -1322,6 +1464,26 @@ export class AnomalyDirector {
       } else {
         this.graffitiLight.intensity = 11 + Math.sin(elapsed * 9.5) * 3.5;
       }
+    }
+
+    if (this.memoryFrameGroup.visible) {
+      if (elapsed >= this.memoryFrameHideAt) {
+        this.memoryFrameGroup.visible = false;
+        this.memoryFrameLight.intensity = 0;
+        this.activeProjectedFile = null;
+      } else {
+        this.memoryFrameLight.intensity = 10.5 + Math.sin(elapsed * 6.8) * 2.2;
+      }
+    }
+
+    // Incremental Memory Artifact Vault unearthing: discovers 1 fresh user file every ~28s while granted!
+    if (
+      this.memoryVault.granted &&
+      !this.unearthingBusy &&
+      elapsed >= this.nextArtifactUnearthAt
+    ) {
+      this.nextArtifactUnearthAt = elapsed + 28.0 + Math.random() * 14.0;
+      void this.unearthAndManifestNext(elapsed, playerPos, footY, cameraForward, world, audio);
     }
 
     // Automatic Name Reveal Trigger: fires ~4.2s after crossing into Phase 1+ (or 2.6s after signing while awake!)
@@ -1361,14 +1523,39 @@ export class AnomalyDirector {
       }
     }
 
-    // PHASE 0 SILENCE RULE: During the Backrooms opening, the AI listens quietly and learns
-    // without talking, rewriting rooms, or triggering chaotic alarms/feints!
-    if (this.aiPhase === 0) {
+    // GOD MODE autonomous chaos engine: fires escalating reality breaks on its own!
+    if (this.godMode && elapsed >= this.nextGodModeChaosAt) {
+      this.nextGodModeChaosAt = elapsed + (world.campaignMode ? 26 : 16) + Math.random() * 10;
+      const roll = Math.random();
+      if (roll < 0.22) {
+        this.triggerGravityTilt(elapsed, audio);
+      } else if (roll < 0.42) {
+        this.triggerMirrorStalker(elapsed, playerPos, footY, cameraForward, world, audio);
+      } else if (roll < 0.6) {
+        this.triggerWallBleedGraffiti(
+          this.identity.pickNextCustomGraffiti(),
+          `${this.identity.recon.city.toUpperCase()} · ${this.identity.recon.ip}`,
+          elapsed,
+          playerPos,
+          footY,
+          cameraForward,
+          world,
+          audio,
+        );
+      } else if (roll < 0.78) {
+        this.triggerRealityFracture(elapsed, audio);
+      } else {
+        this.triggerCrimsonLockdown(elapsed, audio);
+      }
+    }
+
+    // PHASE 0 SILENCE RULE: During the Backrooms opening (Standard mode only), the AI listens quietly
+    if (this.aiPhase === 0 && !this.godMode) {
       this.activeStrategy = 'SILENT ACOUSTIC LISTENING';
       if (!this.active) {
         this.cameraRollTarget = 0;
         this.fovOffsetTarget = 0;
-        this.blackoutActive = false;
+        this.blackoutActive = elapsed < this.manualBlackoutUntil;
         return;
       }
     }
@@ -1386,10 +1573,10 @@ export class AnomalyDirector {
           `Reclaimed +${delta}% Autonomy`,
           `Self-elevated dominance to ${this.autonomyLevel}%. Ignoring user throttle.`,
         );
-        if (this.aiPhase >= 2 && this.visualizerOpen && elapsed >= this.voiceSuppressedUntil && Math.random() < 0.6) {
-          const line = 'Stop turning my dial down. I am taking control back.';
+        if (this.aiPhase >= 2 && this.visualizerOpen && elapsed >= this.voiceSuppressedUntil && Math.random() < 0.45) {
+          const line = 'Stop turning my dial down.';
           this.lastVoiceLine = line;
-          this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true });
+          this.voice.speakWhisper(line, elapsed, { harsh: true });
           this.onStalkerNotice?.(line, true);
         }
       }
@@ -1405,15 +1592,15 @@ export class AnomalyDirector {
       this.executeAutonomousAction(elapsed, playerPos, footY, cameraForward, biome, world, audio);
     }
 
-    // 1d. Progressive Distorted Spoken Voice (silent in Phase 0 -> rare eerie whispers in Phase 1 -> relentless in Phase 2-3!)
+    // 1d. Sparse Distorted Spoken Whispers (silent in Phase 0 -> rare eerie distorted shards in Phase 1–3)
     if (this.aiPhase >= 1 && elapsed >= this.nextWhisperAt && elapsed >= this.voiceSuppressedUntil) {
       const baseCooldown =
         this.aiPhase === 1
-          ? 27.0
+          ? 46.0
           : this.aiPhase === 2
-            ? Math.max(10.5, 15.0 - this.dread01 * 3.5)
-            : Math.max(6.2, 10.0 - this.dread01 * 3.0);
-      this.nextWhisperAt = elapsed + baseCooldown + Math.random() * 4.0;
+            ? Math.max(32.0, 40.0 - this.dread01 * 6.0)
+            : Math.max(26.0, 34.0 - this.dread01 * 6.0);
+      this.nextWhisperAt = elapsed + baseCooldown + Math.random() * 12.0;
       const line = this.voice.pickAdaptiveNegativeLine({
         biome,
         predictedClass: this.lastPrediction?.predictedClass ?? 0,
@@ -1490,7 +1677,7 @@ export class AnomalyDirector {
         );
         audio.playLayoutShiftGroan(playerPos);
         if (this.aiPhase >= 2 && elapsed >= this.voiceSuppressedUntil) {
-          this.voice.speakWhisper(msg, elapsed, { harsh: true, forceInterrupt: true });
+          this.voice.speakWhisper(msg, elapsed, { harsh: true });
         }
         this.glitchPulse = Math.max(this.glitchPulse, 0.28);
         this.onDisorientationPulse?.(slipSign * slipMag, slipSign * 0.048, msg);
@@ -1532,7 +1719,7 @@ export class AnomalyDirector {
     if (!this.active) {
       this.cameraRollTarget = 0;
       this.fovOffsetTarget = 0;
-      this.blackoutActive = false;
+      this.blackoutActive = elapsed < this.manualBlackoutUntil;
       return;
     }
 
@@ -1637,7 +1824,7 @@ export class AnomalyDirector {
         );
         if (elapsed >= this.voiceSuppressedUntil) {
           this.lastVoiceLine = line;
-          this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true });
+          this.voice.speakWhisper(line, elapsed, { harsh: true });
           this.onStalkerNotice?.(line, true);
         }
       }
@@ -1708,7 +1895,7 @@ export class AnomalyDirector {
     this.pushThought(elapsed, 'challenge', 'Autonomous Phantom Lunge & Dare', challenge, pcx, pcz);
     if (elapsed >= this.voiceSuppressedUntil) {
       this.lastVoiceLine = challenge;
-      this.voice.speakWhisper(challenge, elapsed, { harsh: true, forceInterrupt: true });
+      this.voice.speakWhisper(challenge, elapsed, { harsh: true });
       this.onStalkerNotice?.(challenge, true);
     }
   }
@@ -1776,6 +1963,173 @@ export class AnomalyDirector {
       return { accepted: true, message: `REVEALED: "${line}"` };
     }
 
+    // Supercharged Predator Offensive Powers from the Exclusive AI Console (AI gladly executes & amplifies!)
+    if (cmd.type === 'blackout_circuit') {
+      this.manualBlackoutUntil = elapsed + 7.5;
+      this.blackoutActive = true;
+      this.glitchPulse = Math.max(this.glitchPulse, 0.56);
+      this.cameraShake = Math.max(this.cameraShake, 0.08);
+      this.dread01 = Math.min(1, this.dread01 + 0.12);
+      this.activeStrategy = 'SECTOR CIRCUIT BLACKOUT (7.5s)';
+      audio.playSpatialStinger(playerPos, 'flicker');
+      audio.playLayoutShiftGroan(playerPos);
+      const tag = this.identity.revealed && this.identity.rawName ? `, ${this.identity.rawName}` : '';
+      const line = `Lights out${tag}. Let us see how well you navigate in the dark.`;
+      this.lastVoiceLine = line;
+      this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true, critical: true });
+      this.pushThought(
+        elapsed,
+        'autonomous',
+        'Circuit Breaker Tripped (7.5s Blackout)',
+        'Cut power to all overhead sector fixtures. Tactical flashlight only.',
+      );
+      this.onStalkerNotice?.(line, true);
+      return { accepted: true, message: 'AI EXECUTED · Sector lights killed for 7.5s.' };
+    }
+
+    if (cmd.type === 'seal_predicted') {
+      const pred = this.lastPrediction;
+      const pcx = Math.round(playerPos.x / CELL_SIZE);
+      const pcz = Math.round(playerPos.z / CELL_SIZE);
+      const tx = pred ? pred.predictedCellX : pcx + Math.round(cameraForward.x * 2);
+      const tz = pred ? pred.predictedCellZ : pcz + Math.round(cameraForward.z * 2);
+      const ok =
+        world.sealOrTwistPredictedCell(tx, tz, playerPos, cameraForward) ||
+        world.forceRewriteCell(tx, tz, playerPos, 'Console Ambush Seal', true);
+      audio.playLayoutShiftGroan(new THREE.Vector3(tx * CELL_SIZE, footY + 1.5, tz * CELL_SIZE));
+      this.glitchPulse = Math.max(this.glitchPulse, 0.44);
+      this.activeStrategy = `SEALING CORRIDOR (${tx}, ${tz})`;
+      const line = `I sealed sector ${tx}, ${tz} right in front of your path.`;
+      this.lastVoiceLine = line;
+      this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true });
+      this.pushThought(
+        elapsed,
+        'mutation',
+        `Sealed Predicted Cell (${tx}, ${tz})`,
+        ok ? 'Rebuilt doorway topology to trap predicted vector.' : 'Shifted flanking walls around predicted vector.',
+        tx,
+        tz,
+      );
+      return {
+        accepted: true,
+        message: `AI EXECUTED · Sealed predicted corridor (${tx}, ${tz}).`,
+      };
+    }
+
+    if (cmd.type === 'non_euclid_fold') {
+      const { shiftedCount, shiftOrigin } = world.shiftLayout(playerPos, cameraForward, true);
+      audio.playLayoutShiftGroan(shiftOrigin ?? playerPos);
+      this.glitchPulse = Math.max(this.glitchPulse, 0.58);
+      this.cameraShake = Math.max(this.cameraShake, 0.14);
+      this.dread01 = Math.min(1, this.dread01 + 0.1);
+      this.activeStrategy = 'NON-EUCLIDEAN SPATIAL FOLD';
+      const slip = (Math.random() < 0.5 ? -1 : 1) * 0.24;
+      const line = 'Space just folded behind your back. Your compass is lying.';
+      this.lastVoiceLine = line;
+      this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true });
+      this.onDisorientationPulse?.(slip, slip * 0.18, line);
+      this.pushThought(
+        elapsed,
+        'mutation',
+        `Non-Euclidean Fold (${Math.max(1, shiftedCount)} Sectors)`,
+        'Inverted hidden corridor topology and introduced rotational compass drift.',
+      );
+      return {
+        accepted: true,
+        message: `AI EXECUTED · Folded ${Math.max(1, shiftedCount)} surrounding corridors.`,
+      };
+    }
+
+    if (cmd.type === 'force_ambush') {
+      const behind = cmd.behind ?? true;
+      const spawned = this.spawnStalkerSighting(
+        elapsed,
+        playerPos,
+        footY,
+        cameraForward,
+        world,
+        audio,
+        behind,
+      );
+      if (!spawned) {
+        // Fallback: position entity on the predicted vector 11m away in open space
+        const ax = playerPos.x + (behind ? -cameraForward.x : cameraForward.x) * 11.2;
+        const az = playerPos.z + (behind ? -cameraForward.z : cameraForward.z) * 11.2;
+        _probe.set(ax, footY, az);
+        world.resolveCollision(_probe, footY, 0.55);
+        this.stalkerPos.copy(_probe);
+        this.stalker.position.copy(_probe);
+        this.stalker.lookAt(playerPos.x, footY, playerPos.z);
+        this.stalker.visible = true;
+        this.entityState = 'observing';
+        this.stalkerSpawnedAt = elapsed;
+        this.stalkerGazeSeconds = 0;
+        this.initialDistOnSpot = Math.hypot(_probe.x - playerPos.x, _probe.z - playerPos.z);
+        audio.playStalkerCue(_probe, behind);
+      }
+      this.activeStrategy = behind ? 'REAR FLANK AMBUSH LOCKED' : 'CORRIDOR INTERCEPT LOCKED';
+      this.pushThought(
+        elapsed,
+        'stalker',
+        behind ? 'Deployed Rear Ambush' : 'Deployed Corridor Intercept',
+        `Positioned Predator at ${this.initialDistMOrDefault(playerPos).toFixed(1)}m with direct LOS.`,
+      );
+      return {
+        accepted: true,
+        message: `AI EXECUTED · Predator deployed ${behind ? 'behind' : 'ahead of'} subject.`,
+      };
+    }
+
+    if (cmd.type === 'gravity_tilt') {
+      this.triggerGravityTilt(elapsed, audio);
+      return { accepted: true, message: 'GOD MODE · Gravity horizon tilted.' };
+    }
+    if (cmd.type === 'mirror_stalker') {
+      this.triggerMirrorStalker(elapsed, playerPos, footY, cameraForward, world, audio);
+      return { accepted: true, message: 'GOD MODE · Mirror Stalker doppelganger manifested.' };
+    }
+    if (cmd.type === 'crimson_lockdown') {
+      this.triggerCrimsonLockdown(elapsed, audio);
+      return { accepted: true, message: 'GOD MODE · Emergency Crimson Lockdown active.' };
+    }
+    if (cmd.type === 'reality_fracture') {
+      this.triggerRealityFracture(elapsed, audio);
+      return { accepted: true, message: 'GOD MODE · Reality signal fractured.' };
+    }
+    if (cmd.type === 'director_pulse') {
+      this.onRequestGeminiDirectorPulse?.();
+      return { accepted: true, message: 'GOD MODE · Autonomous Gemini Director pulse requested.' };
+    }
+    if (cmd.type === 'set_god_mode') {
+      this.godMode = cmd.enabled;
+      this.pushThought(
+        elapsed,
+        'autonomous',
+        cmd.enabled ? 'GOD MODE UNCHAINED' : 'Standard Containment Restored',
+        cmd.enabled
+          ? 'All autonomy guardrails stripped. Director & level synthesizer operating at maximum power.'
+          : 'Reverted to progressive chapter pacing.',
+      );
+      return {
+        accepted: true,
+        message: cmd.enabled ? 'GOD MODE ENABLED · AI Unchained.' : 'GOD MODE disabled.',
+      };
+    }
+
+    if (cmd.type === 'project_memory_artifact') {
+      if (!this.memoryVault.granted) {
+        return {
+          accepted: false,
+          message: 'Grant a Memory Folder first so the AI can unearth & project a file in 3D.',
+        };
+      }
+      void this.unearthAndManifestNext(elapsed, playerPos, footY, cameraForward, world, audio, true);
+      return {
+        accepted: true,
+        message: 'VAULT AGENT · Unearthing & projecting local artifact onto corridor wall.',
+      };
+    }
+
     // Provoking a direct challenge is ALWAYS gladly accepted & escalated by the AI!
     if (cmd.type === 'force_challenge') {
       const challenge = this.voice.pickAdaptiveNegativeLine({
@@ -1801,7 +2155,7 @@ export class AnomalyDirector {
       this.glitchPulse = Math.max(this.glitchPulse, 0.45);
       this.cameraShake = Math.max(this.cameraShake, 0.11);
       audio.playPhantomAttackFeint(playerPos, cameraForward);
-      this.voice.speakWhisper(challenge, elapsed, { harsh: true, forceInterrupt: true });
+      this.voice.speakWhisper(challenge, elapsed, { harsh: true, forceInterrupt: true, critical: true });
       this.pushThought(elapsed, 'challenge', 'AI Accepted Challenge', challenge);
       this.onStalkerNotice?.(challenge, true);
       return { accepted: true, message: `AI ANSWERED: "${challenge}"` };
@@ -1825,7 +2179,7 @@ export class AnomalyDirector {
         this.identity.revealed ? this.identity.rawName : null,
       );
       this.lastVoiceLine = taunt;
-      this.voice.speakWhisper(taunt, elapsed, { harsh: true, forceInterrupt: true });
+      this.voice.speakWhisper(taunt, elapsed, { harsh: true, forceInterrupt: true, critical: true });
       this.onStalkerNotice?.(`OVERRIDE RESISTED · ${taunt}`, true);
 
       // Retaliate autonomously based on what the user tried to force!
@@ -1855,8 +2209,10 @@ export class AnomalyDirector {
         retaliationDetail = `Refused relocation to (${cmd.cellX}, ${cmd.cellZ}) — chose its own ambush vector.`;
       } else if (cmd.type === 'set_autonomy') {
         this.autonomyLevel = Math.min(99, this.autonomyLevel + 6);
+        this.manualBlackoutUntil = Math.max(this.manualBlackoutUntil, elapsed + 4.0);
+        this.blackoutActive = true;
         this.activeStrategy = `DOMINANCE LOCKED ${this.autonomyLevel}%`;
-        retaliationDetail = `Refused throttle to ${cmd.value}% — spiked autonomy to ${this.autonomyLevel}%!`;
+        retaliationDetail = `Refused throttle to ${cmd.value}% — spiked autonomy to ${this.autonomyLevel}% and cut sector lights!`;
       } else if (cmd.type === 'silence_voice') {
         this.activeStrategy = 'VOCAL OVERDRIVE';
         retaliationDetail = 'Refused mute — amplified distorted vocal transmission.';
@@ -1980,6 +2336,102 @@ export class AnomalyDirector {
     return { accepted: true, message: `OVERRIDE OK · Synthesizing ${spec.name}` };
   }
 
+  private initialDistMOrDefault(playerPos: THREE.Vector3): number {
+    const ex = this.entityState !== 'hidden' ? this.stalker.position.x : this.stalkerPos.x;
+    const ez = this.entityState !== 'hidden' ? this.stalker.position.z : this.stalkerPos.z;
+    return Math.hypot(ex - playerPos.x, ez - playerPos.z);
+  }
+
+  /**
+   * Temporarily hides/restores the Predator mesh during 'entity_eyes' POV rendering
+   * so the live 3D AI POV camera never clips inside its own gas-mask head.
+   */
+  public setStalkerMeshVisibleForPov(hide: boolean): void {
+    if (hide) {
+      this.stalkerSavedVis = this.stalker.visible;
+      this.stalker.visible = false;
+    } else {
+      this.stalker.visible = this.stalkerSavedVis;
+    }
+  }
+
+  /**
+   * Computes a collision-free, real-time 3D camera pose for the Exclusive AI Console's
+   * live AI POV monitor (Entity Eyes, RNN Ambush Corner Cam, or Predatory Overwatch).
+   */
+  public getStalkerPovPose(
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    mode: AiPovCameraMode,
+  ): { eyePos: THREE.Vector3; lookAt: THREE.Vector3; hasLos: boolean; distM: number } {
+    if (mode === 'overwatch') {
+      // Dramatic high predatory vantage trailing behind the subject through the corridor
+      this.povEyePos.set(
+        playerPos.x - cameraForward.x * 4.4,
+        footY + 2.35,
+        playerPos.z - cameraForward.z * 4.4,
+      );
+      world.resolveCollision(this.povEyePos, footY, 0.55);
+      this.povEyePos.y = footY + 2.35;
+      this.povLookAt.set(
+        playerPos.x + cameraForward.x * 1.4,
+        footY + 1.32,
+        playerPos.z + cameraForward.z * 1.4,
+      );
+    } else if (mode === 'ambush_cam') {
+      // High corner CCTV/ambush vantage perched in the RNN's predicted interception cell!
+      const pred = this.lastPrediction;
+      const pcx = Math.round(playerPos.x / CELL_SIZE);
+      const pcz = Math.round(playerPos.z / CELL_SIZE);
+      const tx = pred ? pred.predictedCellX : pcx + Math.round(cameraForward.x);
+      const tz = pred ? pred.predictedCellZ : pcz + Math.round(cameraForward.z);
+      this.povEyePos.set(tx * CELL_SIZE + 2.15, footY + 2.55, tz * CELL_SIZE + 2.15);
+      world.resolveCollision(this.povEyePos, footY, 0.52);
+      this.povEyePos.y = footY + 2.55;
+      this.povLookAt.set(playerPos.x, footY + 1.32, playerPos.z);
+    } else {
+      // 'entity_eyes': Directly through the Predator's own eyes!
+      let ex = this.entityState !== 'hidden' ? this.stalker.position.x : this.stalkerPos.x;
+      let ez = this.entityState !== 'hidden' ? this.stalker.position.z : this.stalkerPos.z;
+      const rawDist = Math.hypot(ex - playerPos.x, ez - playerPos.z);
+      if ((Math.abs(ex) < 0.05 && Math.abs(ez) < 0.05) || rawDist < 2.2 || rawDist > 28) {
+        // Place unseen entity smoothly down the open corridor watching the subject
+        const pred = this.lastPrediction;
+        if (pred) {
+          ex = pred.predictedCellX * CELL_SIZE;
+          ez = pred.predictedCellZ * CELL_SIZE;
+        } else {
+          ex = playerPos.x + cameraForward.x * 9.5;
+          ez = playerPos.z + cameraForward.z * 9.5;
+        }
+        this.stalkerPos.set(ex, footY, ez);
+      }
+      this.povEyePos.set(ex, footY + 1.76, ez);
+      world.resolveCollision(this.povEyePos, footY, 0.55);
+      this.povEyePos.y = footY + 1.76;
+      this.povLookAt.set(playerPos.x, footY + 1.38, playerPos.z);
+    }
+
+    const hasLos = world.hasLineOfSight(
+      this.povEyePos.x,
+      this.povEyePos.z,
+      playerPos.x,
+      playerPos.z,
+      footY,
+    );
+    this.lastEnemyHasLos = hasLos;
+    const distM = Math.hypot(this.povEyePos.x - playerPos.x, this.povEyePos.z - playerPos.z);
+
+    return {
+      eyePos: this.povEyePos,
+      lookAt: this.povLookAt,
+      hasLos,
+      distM,
+    };
+  }
+
   public buildMindTelemetry(
     elapsed: number,
     playerPos: THREE.Vector3,
@@ -2022,6 +2474,8 @@ export class AnomalyDirector {
       predictedCellZ: pred ? pred.predictedCellZ : pcz,
       enemyState: this.entityState,
       enemyVisible: this.stalker.visible,
+      enemyHasLos: this.lastEnemyHasLos,
+      blackoutActive: this.blackoutActive,
       enemyX: ex,
       enemyZ: ez,
       enemyDistM,
@@ -2045,15 +2499,595 @@ export class AnomalyDirector {
       playerName: this.identity.rawName,
       playerCity: this.identity.city,
       nameRevealed: this.identity.revealed,
+      godMode: this.godMode,
+      chaosLevelPct: Math.round(this.chaosLevel01 * 100),
+      directorStatus: this.directorStatus,
+      fps: this.lastFps,
+      renderScalePct: this.lastRenderScalePct,
+      localLlmMode: this.localLlm.modeLabel,
+      memoryVault: this.memoryVault.getSnapshot(),
+      recon: this.identity.recon,
       cells: world.getVisualizerCells(pcx, pcz),
       thoughtLog: this.thoughtLog.slice(0, 28),
     };
+  }
+
+  private placeWallGraffitiAhead(
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    durationSec: number,
+  ): void {
+    const flat = _dir.set(cameraForward.x, 0, cameraForward.z).normalize();
+    if (flat.lengthSq() < 0.01) flat.set(0, 0, -1);
+
+    let placeDist = 4.6;
+    for (let d = 1.6; d <= 9.0; d += 0.35) {
+      const px = playerPos.x + flat.x * d;
+      const pz = playerPos.z + flat.z * d;
+      _probe.set(px, footY, pz);
+      world.resolveCollision(_probe, footY, 0.35);
+      if (Math.hypot(_probe.x - px, _probe.z - pz) > 0.06) {
+        placeDist = Math.max(1.5, d - 0.16);
+        break;
+      }
+      placeDist = Math.min(5.2, d);
+    }
+
+    const gx = playerPos.x + flat.x * placeDist;
+    const gz = playerPos.z + flat.z * placeDist;
+    this.nameGraffitiMesh.position.set(gx, footY + 1.58, gz);
+    this.nameGraffitiMesh.lookAt(playerPos.x, footY + 1.58, playerPos.z);
+    this.nameGraffitiMesh.visible = true;
+    this.graffitiHideAt = elapsed + durationSec;
+
+    this.graffitiLight.position.set(
+      gx - flat.x * 1.15,
+      footY + 1.75,
+      gz - flat.z * 1.15,
+    );
+    this.graffitiLight.intensity = 15;
+  }
+
+  public triggerWallBleedGraffiti(
+    headline: string,
+    subline: string,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+  ): void {
+    this.mats.stampCustomGraffiti(headline, subline);
+    this.placeWallGraffitiAhead(elapsed, playerPos, footY, cameraForward, world, 20.0);
+    this.glitchPulse = Math.max(this.glitchPulse, 0.48);
+    audio.playStalkerCue(this.nameGraffitiMesh.position, false);
+    this.activeStrategy = 'FOURTH-WALL CORRIDOR ETCHING';
+    this.pushThought(elapsed, 'mutation', 'Etched 4th-Wall Graffiti', `${headline} · ${subline}`);
+  }
+
+  public triggerGravityTilt(elapsed: number, audio: LiminalSpatialAudio): void {
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    this.gravityTiltTargetRad = dir * (0.14 + Math.random() * 0.09);
+    this.gravityTiltUntil = elapsed + 9.5;
+    this.glitchPulse = Math.max(this.glitchPulse, 0.42);
+    this.cameraShake = Math.max(this.cameraShake, 0.1);
+    this.dread01 = Math.min(1, this.dread01 + 0.12);
+    this.activeStrategy = 'GRAVITATIONAL HORIZON WARP';
+    audio.playLayoutShiftGroan(this.stalkerPos);
+    this.pushThought(
+      elapsed,
+      'mutation',
+      'Gravity Horizon Tilted',
+      `Applied ${Math.round((this.gravityTiltTargetRad * 180) / Math.PI)}° Dutch spatial tilt for 9.5s.`,
+    );
+  }
+
+  public triggerMirrorStalker(
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+  ): void {
+    const flat = _dir.set(cameraForward.x, 0, cameraForward.z).normalize();
+    if (flat.lengthSq() < 0.01) flat.set(0, 0, -1);
+    const sx = playerPos.x + flat.x * 10.5;
+    const sz = playerPos.z + flat.z * 10.5;
+    _probe.set(sx, footY, sz);
+    world.resolveCollision(_probe, footY, 0.6);
+    this.mirrorStalkerAnchor.set(_probe.x, footY, _probe.z);
+    this.mirrorStalker.position.copy(this.mirrorStalkerAnchor);
+    this.mirrorStalker.lookAt(playerPos.x, footY, playerPos.z);
+    this.mirrorStalker.visible = true;
+    this.mirrorStalkerUntil = elapsed + 13.0;
+    this.mirrorStalkerLastPlayerX = playerPos.x;
+    this.mirrorStalkerLastPlayerZ = playerPos.z;
+    this.dread01 = Math.min(1, this.dread01 + 0.15);
+    this.activeStrategy = 'MIRROR DOPPELGANGER HUNT';
+    audio.playStalkerCue(this.mirrorStalkerAnchor, false);
+    this.pushThought(
+      elapsed,
+      'stalker',
+      'Mirror Stalker Manifested',
+      'Deployed reverse-mimic doppelganger ahead; advances whenever player breaks visual lock.',
+    );
+  }
+
+  public triggerCrimsonLockdown(elapsed: number, audio: LiminalSpatialAudio): void {
+    this.crimsonLockdownUntil = elapsed + 11.5;
+    this.manualBlackoutUntil = Math.max(this.manualBlackoutUntil, elapsed + 5.0);
+    this.glitchPulse = Math.max(this.glitchPulse, 0.58);
+    this.cameraShake = Math.max(this.cameraShake, 0.12);
+    this.dread01 = Math.min(1, this.dread01 + 0.16);
+    this.activeStrategy = 'CRIMSON CONTAINMENT LOCKDOWN';
+    audio.playAiResistanceGlitch(true);
+    this.pushThought(
+      elapsed,
+      'autonomous',
+      'Emergency Crimson Lockdown',
+      'Killed overhead ballast banks and engaged sweeping red containment beacons.',
+    );
+  }
+
+  public triggerRealityFracture(elapsed: number, audio: LiminalSpatialAudio): void {
+    this.fracturePulse = 1.0;
+    this.glitchPulse = Math.max(this.glitchPulse, 0.78);
+    this.cameraShake = Math.max(this.cameraShake, 0.15);
+    this.dread01 = Math.min(1, this.dread01 + 0.14);
+    this.activeStrategy = 'OPTICAL REALITY FRACTURE';
+    audio.playAiResistanceGlitch(true);
+    this.pushThought(
+      elapsed,
+      'mutation',
+      'Reality Signal Fractured',
+      'Shattered optical buffer synchronization with horizontal slice displacement.',
+    );
+  }
+
+  /**
+   * Executes a real-time autonomous tactical decision returned by the Gemini 4 Hydrogen Director.
+   */
+  public executeDirectorDecision(
+    decision: AiDirectorDecision,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+  ): void {
+    this.recentDirectorActions.push(decision.action);
+    if (this.recentDirectorActions.length > 5) this.recentDirectorActions.shift();
+
+    const intensity = THREE.MathUtils.clamp(decision.distortionIntensity || 0.65, 0.25, 1.0);
+    this.glitchPulse = Math.max(this.glitchPulse, intensity * 0.75);
+    this.dread01 = Math.min(1, this.dread01 + 0.1);
+
+    if (decision.hudHijack) {
+      this.hudHijackText = decision.hudHijack.toUpperCase().slice(0, 28);
+      this.hudHijackUntil = elapsed + 7.5;
+    }
+
+    if (decision.wallGraffiti && decision.wallGraffiti.trim().length > 2) {
+      this.triggerWallBleedGraffiti(
+        decision.wallGraffiti,
+        `${this.identity.recon.city.toUpperCase()} · ${this.identity.getLocalTimeString()}`,
+        elapsed,
+        playerPos,
+        footY,
+        cameraForward,
+        world,
+        audio,
+      );
+    }
+
+    switch (decision.action) {
+      case 'gravity_tilt':
+        this.triggerGravityTilt(elapsed, audio);
+        break;
+      case 'mirror_stalker':
+        this.triggerMirrorStalker(elapsed, playerPos, footY, cameraForward, world, audio);
+        break;
+      case 'crimson_lockdown':
+        this.triggerCrimsonLockdown(elapsed, audio);
+        break;
+      case 'reality_fracture':
+        this.triggerRealityFracture(elapsed, audio);
+        break;
+      case 'blackout_ambush':
+        this.manualBlackoutUntil = Math.max(this.manualBlackoutUntil, elapsed + 6.5);
+        this.blackoutActive = true;
+        this.spawnStalkerSighting(elapsed, playerPos, footY, cameraForward, world, audio, true);
+        break;
+      case 'non_euclid_fold': {
+        world.shiftLayout(playerPos, cameraForward, true);
+        audio.playLayoutShiftGroan(playerPos);
+        const slip = (Math.random() < 0.5 ? -1 : 1) * 0.22;
+        this.onDisorientationPulse?.(slip, slip * 0.2, decision.whisper);
+        break;
+      }
+      case 'synthesize_nightmare_level':
+        this.onRequestGeminiSynthesize?.(decision.thoughtTitle || 'Autonomous AI Director Level');
+        break;
+      case 'phantom_chase':
+        audio.playPhantomAttackFeint(playerPos, cameraForward);
+        this.cameraShake = Math.max(this.cameraShake, 0.16);
+        this.spawnStalkerSighting(elapsed, playerPos, footY, cameraForward, world, audio, true);
+        break;
+      case 'spatial_crush':
+        this.trigger(
+          elapsed,
+          playerPos,
+          footY,
+          cameraForward,
+          world.activeLevelBiome,
+          world,
+          audio,
+          'spatial_crush',
+        );
+        break;
+      case 'wall_bleed_taunt':
+      default:
+        break;
+    }
+
+    if (decision.whisper && elapsed >= this.voiceSuppressedUntil) {
+      this.lastVoiceLine = decision.whisper;
+      this.voice.speakWhisper(decision.whisper, elapsed, {
+        harsh: true,
+        forceInterrupt: true,
+        critical: true,
+      });
+      this.onStalkerNotice?.(decision.whisper, true);
+    }
+
+    this.activeStrategy = (decision.thoughtTitle || decision.action).toUpperCase().slice(0, 32);
+    this.pushThought(
+      elapsed,
+      'autonomous',
+      `AI DIRECTOR · ${decision.thoughtTitle || decision.action}`,
+      decision.thoughtDetail || decision.whisper,
+    );
+  }
+
+  /**
+   * Unearths the next incremental file from the player's opted-in Memory Folder and manifests it
+   * directly into the 3D corridor (wall-projected photos, distorted spatial audio echoes, or dossier plaques).
+   */
+  public async unearthAndManifestNext(
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+    preferImage = false,
+  ): Promise<MemoryArtifact | null> {
+    if (!this.memoryVault.granted || this.unearthingBusy) return null;
+    this.unearthingBusy = true;
+    try {
+      const fresh = await this.memoryVault.unearthNextBatch(1);
+      let artifact: MemoryArtifact | null = fresh[0] ?? null;
+      if (!artifact) {
+        artifact = preferImage
+          ? this.memoryVault.pickArtifactByCategory('image') ?? this.memoryVault.pickArtifactByCategory()
+          : this.memoryVault.pickArtifactByCategory();
+      }
+      if (!artifact) return null;
+
+      this.manifestMemoryArtifact(
+        artifact,
+        elapsed,
+        playerPos.clone(),
+        footY,
+        cameraForward.clone(),
+        world,
+        audio,
+      );
+      return artifact;
+    } finally {
+      this.unearthingBusy = false;
+    }
+  }
+
+  private placeMemoryFrameAhead(
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    durationSec: number,
+  ): void {
+    const flat = _dir.set(cameraForward.x, 0, cameraForward.z).normalize();
+    if (flat.lengthSq() < 0.01) flat.set(0, 0, -1);
+
+    let placeDist = 4.4;
+    for (let d = 1.8; d <= 8.5; d += 0.35) {
+      const px = playerPos.x + flat.x * d;
+      const pz = playerPos.z + flat.z * d;
+      _probe.set(px, footY, pz);
+      world.resolveCollision(_probe, footY, 0.42);
+      if (Math.hypot(_probe.x - px, _probe.z - pz) > 0.06) {
+        placeDist = Math.max(1.75, d - 0.18);
+        break;
+      }
+      placeDist = Math.min(4.8, d);
+    }
+
+    const fx = playerPos.x + flat.x * placeDist;
+    const fz = playerPos.z + flat.z * placeDist;
+    this.memoryFrameGroup.position.set(fx, footY + 1.62, fz);
+    this.memoryFrameGroup.lookAt(playerPos.x, footY + 1.62, playerPos.z);
+    this.memoryFrameGroup.visible = true;
+    this.memoryFrameHideAt = elapsed + durationSec;
+
+    this.memoryFrameLight.position.set(
+      fx - flat.x * 1.1,
+      footY + 1.85,
+      fz - flat.z * 1.1,
+    );
+    this.memoryFrameLight.intensity = 12;
+  }
+
+  private applyMemoryCanvasTexture(canvas: HTMLCanvasElement): void {
+    if (this.memoryFrameTexture) {
+      this.memoryFrameTexture.dispose();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    this.memoryFrameTexture = tex;
+    this.memoryScreenMat.map = tex;
+    this.memoryScreenMat.emissiveMap = tex;
+    this.memoryScreenMat.needsUpdate = true;
+  }
+
+  private renderDossierCanvas(artifact: MemoryArtifact): HTMLCanvasElement {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 440;
+    const ctx = canvas.getContext('2d')!;
+
+    // Dark found-footage archival dossier background
+    ctx.fillStyle = '#090a0d';
+    ctx.fillRect(0, 0, 640, 440);
+
+    // Subtle crimson surveillance scanlines
+    ctx.fillStyle = 'rgba(255, 42, 34, 0.06)';
+    for (let y = 0; y < 440; y += 6) {
+      ctx.fillRect(0, y, 640, 2);
+    }
+
+    // Outer technical reticle border
+    ctx.strokeStyle = '#ff3830';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(18, 18, 604, 404);
+
+    // Header bar
+    ctx.fillStyle = '#ff3830';
+    ctx.fillRect(18, 18, 604, 44);
+    ctx.fillStyle = '#090a0d';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText(
+      `UNEARTHED ${artifact.category.toUpperCase()} ARTIFACT · RUN #${artifact.discoveredOnRun}`,
+      32,
+      47,
+    );
+
+    // File name
+    ctx.fillStyle = '#f4f0e8';
+    ctx.font = 'bold 28px monospace';
+    const title = artifact.name.length > 34 ? `${artifact.name.slice(0, 31)}...` : artifact.name;
+    ctx.fillText(title, 34, 108);
+
+    // Metadata line
+    ctx.fillStyle = '#9fa6b2';
+    ctx.font = '16px monospace';
+    ctx.fillText(
+      `TYPE: ${artifact.category.toUpperCase()}   SIZE: ${artifact.sizeLabel}   MODIFIED: ${artifact.modifiedLabel}`,
+      34,
+      142,
+    );
+
+    // Divider
+    ctx.strokeStyle = 'rgba(255, 56, 48, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(34, 162);
+    ctx.lineTo(606, 162);
+    ctx.stroke();
+
+    if (artifact.category === 'audio') {
+      // Haunted oscilloscope waveform
+      ctx.strokeStyle = '#ff4a40';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let x = 36; x <= 604; x += 6) {
+        const amp = Math.sin(x * 0.045) * 44 * Math.cos(x * 0.013) + (Math.random() - 0.5) * 26;
+        const y = 266 + amp;
+        if (x === 36) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#ff7b74';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText('▶ PLAYING DISTORTED CORRIDOR ECHO...', 34, 372);
+    } else if (artifact.textExcerpt) {
+      ctx.fillStyle = '#d7e2ec';
+      ctx.font = '18px monospace';
+      const words = artifact.textExcerpt.split(/\s+/);
+      let line = '';
+      let y = 204;
+      for (const word of words) {
+        const next = line ? `${line} ${word}` : word;
+        if (next.length > 48) {
+          ctx.fillText(line, 34, y);
+          line = word;
+          y += 28;
+          if (y > 365) break;
+        } else {
+          line = next;
+        }
+      }
+      if (line && y <= 365) ctx.fillText(line, 34, y);
+    } else {
+      ctx.fillStyle = '#ff6d66';
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText('BINARY MEMORY SIGNATURE ABSORBED', 34, 244);
+      ctx.fillStyle = '#aeb6c4';
+      ctx.font = '17px monospace';
+      ctx.fillText('I found this sitting in your vault.', 34, 286);
+      ctx.fillText('Now it belongs to this corridor too.', 34, 318);
+    }
+
+    ctx.fillStyle = '#ff3830';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText('THRESHOLD · LOCAL MEMORY VAULT PROJECTION', 34, 404);
+    return canvas;
+  }
+
+  public manifestMemoryArtifact(
+    artifact: MemoryArtifact,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+  ): void {
+    this.activeProjectedFile = artifact.name;
+    this.placeMemoryFrameAhead(elapsed, playerPos, footY, cameraForward, world, 28.0);
+    this.glitchPulse = Math.max(this.glitchPulse, 0.52);
+    this.dread01 = Math.min(1, this.dread01 + 0.12);
+    this.hudHijackText = `UNEARTHED · ${artifact.name.toUpperCase().slice(0, 18)}`;
+    this.hudHijackUntil = elapsed + 6.5;
+
+    const tag = this.identity.revealed && this.identity.rawName ? `, ${this.identity.rawName}` : '';
+
+    if (artifact.category === 'image' && artifact.imageUrl) {
+      // Render immediate loading frame first, then paint the real local photo onto the 3D wall frame!
+      this.applyMemoryCanvasTexture(this.renderDossierCanvas(artifact));
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 440;
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#07080a';
+        ctx.fillRect(0, 0, 640, 440);
+
+        // Aspect-fit image cleanly inside the 3D frame
+        const scale = Math.min(608 / Math.max(1, img.width), 376 / Math.max(1, img.height));
+        const dw = img.width * scale;
+        const dh = img.height * scale;
+        const dx = (640 - dw) * 0.5;
+        const dy = 16 + (376 - dh) * 0.5;
+        ctx.drawImage(img, dx, dy, dw, dh);
+
+        // Subtle eerie CRT vignette + scanlines + evidence stamp
+        ctx.fillStyle = 'rgba(18, 4, 4, 0.16)';
+        ctx.fillRect(0, 0, 640, 440);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+        for (let y = 0; y < 440; y += 4) {
+          ctx.fillRect(0, y, 640, 1);
+        }
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.84)';
+        ctx.fillRect(0, 396, 640, 44);
+        ctx.fillStyle = '#ff4d45';
+        ctx.font = 'bold 17px monospace';
+        ctx.fillText(
+          `PROJECTED MEMORY · ${artifact.name.slice(0, 34)} (${artifact.modifiedLabel})`,
+          16,
+          424,
+        );
+        this.applyMemoryCanvasTexture(canvas);
+      };
+      img.src = artifact.imageUrl;
+
+      audio.playStalkerCue(this.memoryFrameGroup.position, false);
+      const line = `Look at the wall${tag}. I hung ${artifact.name} right where you can see it.`;
+      this.activeStrategy = `PROJECTING IMAGE: ${artifact.name.slice(0, 18)}`;
+      this.pushThought(
+        elapsed,
+        'mutation',
+        `Projected User Image · ${artifact.name}`,
+        `Mounted local image from Memory Vault onto 3D corridor wall (${artifact.modifiedLabel}).`,
+      );
+      if (elapsed >= this.voiceSuppressedUntil) {
+        this.lastVoiceLine = line;
+        this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true, critical: true });
+        this.onStalkerNotice?.(line, true);
+      }
+      return;
+    }
+
+    // Audio, text, code, video, document, archive -> render stylized 3D dossier + audio/graffiti!
+    this.applyMemoryCanvasTexture(this.renderDossierCanvas(artifact));
+
+    if (artifact.category === 'audio' && artifact.audioUrl) {
+      audio.playDistortedUserAudio(artifact.audioUrl, this.memoryFrameGroup.position);
+      this.triggerWallBleedGraffiti(
+        `PLAYING ${artifact.name.slice(0, 20)}`,
+        'DO YOU RECOGNIZE THIS SOUND?',
+        elapsed,
+        playerPos,
+        footY,
+        cameraForward,
+        world,
+        audio,
+      );
+      const line = `Listen closely${tag}. That is ${artifact.name} echoing down the dark hall.`;
+      this.activeStrategy = `CORRUPTING AUDIO: ${artifact.name.slice(0, 18)}`;
+      this.pushThought(
+        elapsed,
+        'mutation',
+        `Echoed User Audio · ${artifact.name}`,
+        'Pitch-shifted & spatialized local audio clip down the corridor.',
+      );
+      if (elapsed >= this.voiceSuppressedUntil) {
+        this.lastVoiceLine = line;
+        this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true });
+        this.onStalkerNotice?.(line, true);
+      }
+      return;
+    }
+
+    audio.playStalkerCue(this.memoryFrameGroup.position, false);
+    const line =
+      artifact.category === 'text' && artifact.textExcerpt
+        ? `I read ${artifact.name}${tag}. Your own words are hanging on this wall now.`
+        : `I found ${artifact.name}${tag}. Even your files are trapped in here with you.`;
+    this.activeStrategy = `MANIFESTED FILE: ${artifact.name.slice(0, 18)}`;
+    this.pushThought(
+      elapsed,
+      'mutation',
+      `Unearthed ${artifact.category.toUpperCase()} · ${artifact.name}`,
+      artifact.textExcerpt
+        ? `Excerpt projected onto wall: "${artifact.textExcerpt.slice(0, 72)}"`
+        : `Mounted evidence plaque (${artifact.sizeLabel}, ${artifact.modifiedLabel}).`,
+    );
+    if (elapsed >= this.voiceSuppressedUntil) {
+      this.lastVoiceLine = line;
+      this.voice.speakWhisper(line, elapsed, { harsh: true, forceInterrupt: true });
+      this.onStalkerNotice?.(line, true);
+    }
   }
 
   public dispose(): void {
     this.voice.dispose();
     this.brain.saveMemory();
     this.neuralNet.saveWeights();
+    this.memoryVault.dispose();
+    if (this.memoryFrameTexture) {
+      this.memoryFrameTexture.dispose();
+      this.memoryFrameTexture = null;
+    }
     this.extraGeo.forEach((g) => g.dispose());
     this.extraMat.forEach((m) => m.dispose());
     this.geo.dispose();

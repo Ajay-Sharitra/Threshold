@@ -8,26 +8,135 @@ import { LiminalEngine } from './engine/LiminalEngine';
 import {
   AiMindTelemetry,
   AiOverrideCommand,
+  AiPovCameraMode,
+  BiomePreference,
   EngineSettings,
+  GameScreenState,
   HudSnapshot,
+  MemoryVaultSnapshot,
+  SubjectEnvironmentRecon,
+  SubjectIntakeProfile,
+  ViewportRect,
 } from './engine/types';
+import {
+  CAMPAIGN_CHAPTERS,
+  CampaignSaveData,
+  loadCampaignSave,
+  saveCampaignProgress,
+} from './engine/gameCampaign';
 import { CamcorderHud } from './components/CamcorderHud';
 import { AiMindVisualizer } from './components/AiMindVisualizer';
 import { ExitClearanceTerminal } from './components/ExitClearanceTerminal';
+import { GameScreens } from './components/GameScreens';
+import { PreGameDossier } from './components/PreGameDossier';
+
+const SETTINGS_STORAGE_KEY = 'threshold_settings_v1';
+
+export interface DesktopZipStatus {
+  ready: boolean;
+  fileName: string;
+  sizeMb: string | null;
+  downloadUrl: string;
+}
 
 const INITIAL_SETTINGS: EngineSettings = {
-  biomePreference: 'seamless',
+  biomePreference: 'backrooms',
   vhsPreset: '1996',
   monsterMode: 'stalking',
   flashlightOn: true,
   audioEnabled: true,
   audioVolume: 0.72,
-  autoWalk: true,
+  autoWalk: false,
+  godMode: true,
+  resolutionPreset: 'native',
+  renderScalePct: 100,
+  displayMode: 'windowed',
+  graphicsQuality: 'high',
+  shadowsEnabled: true,
+  adaptiveDrs: true,
+  showFpsCounter: false,
+  fov: 72,
+  mouseSensitivity: 1.0,
+  invertY: false,
+  headBob: true,
+};
+
+function loadPersistedSettings(): EngineSettings {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return INITIAL_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<EngineSettings>;
+    return {
+      ...INITIAL_SETTINGS,
+      ...parsed,
+      autoWalk: false,
+    };
+  } catch {
+    return INITIAL_SETTINGS;
+  }
+}
+
+function persistSettings(settings: EngineSettings): void {
+  try {
+    const { autoWalk: _omit, ...toSave } = settings;
+    void _omit;
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(toSave));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+const FIRST_CHAPTER = CAMPAIGN_CHAPTERS[0];
+
+const INITIAL_RECON: SubjectEnvironmentRecon = {
+  ip: 'Scanning...',
+  city: 'Scanning...',
+  region: '',
+  country: '',
+  isp: 'Probing network...',
+  asn: '',
+  latitude: null,
+  longitude: null,
+  geoSource: 'browser',
+  serverHost: typeof window !== 'undefined' ? window.location.host : 'localhost:3000',
+  serverNode: 'Probing...',
+  serverRegion: 'Resolving...',
+  serverRuntime: 'Express + Three.js',
+  serverService: 'threshold-core',
+  aiEngineOnline: false,
+  pingMs: 0,
+  gpuRenderer: 'Scanning GPU...',
+  cpuCores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4,
+  memoryGb: null,
+  osLabel: 'Detecting...',
+  browserLabel: 'Detecting...',
+  screenLabel: '1280×720',
+  timezone: 'UTC',
+  language: 'en-US',
+  networkType: 'Broadband',
+  batteryPct: null,
+  batteryCharging: null,
 };
 
 const INITIAL_HUD: HudSnapshot = {
-  biomeLabel: 'Level 0 · Backrooms',
-  biomeType: 'backrooms',
+  biomeLabel: FIRST_CHAPTER.title,
+  biomeType: FIRST_CHAPTER.biome,
+  chapterIndex: 0,
+  chapterNumberLabel: FIRST_CHAPTER.numberLabel,
+  chapterTitle: FIRST_CHAPTER.title,
+  chapterSubtitle: FIRST_CHAPTER.subtitle,
+  zoneName: 'Entry Vestibule',
+  campaignMode: true,
+  objectiveLabel: `${FIRST_CHAPTER.actionVerb} 3 ${FIRST_CHAPTER.objectivePlural} (0/3)`,
+  objectivesCompleted: 0,
+  objectivesRequired: 3,
+  exitUnlocked: false,
+  nearestTargetDistM: null,
+  nearestTargetAngleRad: 0,
+  nearestTargetLabel: null,
+  staminaPct: 100,
+  batteryPct: 100,
+  composurePct: 100,
   floorLevel: 1,
   cellX: 0,
   cellZ: 0,
@@ -43,9 +152,21 @@ const INITIAL_HUD: HudSnapshot = {
   aiPhase: 0,
   aiPhaseLabel: 'PHASE 0 · DORMANT LISTENING',
   aiIntelligencePct: 0,
+  godMode: true,
+  chaosLevelPct: 35,
+  directorStatus: 'AUTONOMOUS READY',
+  activeDoctrine: 'ADAPTIVE PREDATION',
+  synthesizedLevelsCount: 0,
   playerName: null,
+  playerCity: 'Scanning...',
+  playerIp: 'Scanning...',
   nameRevealed: false,
   hudHijackText: null,
+  vaultUnearthedCount: 0,
+  vaultTotalIndexed: 0,
+  activeProjectedFile: null,
+  fps: 60,
+  renderScalePct: 100,
   activeAnomalyLabel: null,
   interactionPrompt: null,
   inspectMessage: null,
@@ -55,36 +176,71 @@ const INITIAL_HUD: HudSnapshot = {
   webglFailed: false,
 };
 
+const INITIAL_VAULT: MemoryVaultSnapshot = {
+  granted: false,
+  folderLabel: null,
+  totalIndexed: 0,
+  unearthedCount: 0,
+  imageCount: 0,
+  audioCount: 0,
+  textCount: 0,
+  recentArtifacts: [],
+};
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<LiminalEngine | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [settings, setSettings] = useState<EngineSettings>(INITIAL_SETTINGS);
+  const [gameState, setGameState] = useState<GameScreenState>('intake');
+  const [recon, setRecon] = useState<SubjectEnvironmentRecon>(INITIAL_RECON);
+  const [reconLoading, setReconLoading] = useState(true);
+  const [memoryVault, setMemoryVault] = useState<MemoryVaultSnapshot>(INITIAL_VAULT);
+  const [campaignSave, setCampaignSave] = useState<CampaignSaveData>(() => loadCampaignSave());
+  const [settings, setSettings] = useState<EngineSettings>(() => loadPersistedSettings());
+  const [desktopZip, setDesktopZip] = useState<DesktopZipStatus>({
+    ready: false,
+    fileName: 'THRESHOLD-Windows-x64.zip',
+    sizeMb: null,
+    downloadUrl: '/api/download-windows-exe',
+  });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
-  const [dockOpen, setDockOpen] = useState(true);
   const [visualizerOpen, setVisualizerOpen] = useState(false);
+  const [povMode, setPovMode] = useState<AiPovCameraMode>('entity_eyes');
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [mindTelemetry, setMindTelemetry] = useState<AiMindTelemetry | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const hudRef = useRef(hud);
+  hudRef.current = hud;
+  const gameStateRef = useRef(gameState);
+  gameStateRef.current = gameState;
 
   const updateSettings = useCallback((partial: Partial<EngineSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...partial };
+      persistSettings(next);
       engineRef.current?.unlockAudio();
       engineRef.current?.updateSettings(next);
       return next;
     });
   }, []);
 
+  const resetSettings = useCallback(() => {
+    setSettings(() => {
+      persistSettings(INITIAL_SETTINGS);
+      engineRef.current?.unlockAudio();
+      engineRef.current?.updateSettings(INITIAL_SETTINGS);
+      return INITIAL_SETTINGS;
+    });
+  }, []);
+
   const setVisualizerState = useCallback(
     (nextOpen: boolean) => {
       setVisualizerOpen(nextOpen);
-      if (nextOpen) {
-        updateSettings({ autoWalk: true });
-      }
+      updateSettings({ autoWalk: nextOpen });
       engineRef.current?.setVisualizerOpen(nextOpen);
       if (nextOpen && engineRef.current) {
         setMindTelemetry(engineRef.current.getAiMindTelemetry());
@@ -96,9 +252,7 @@ export default function App() {
   const handleToggleVisualizer = useCallback(() => {
     setVisualizerOpen((prev) => {
       const next = !prev;
-      if (next) {
-        updateSettings({ autoWalk: true });
-      }
+      updateSettings({ autoWalk: next });
       engineRef.current?.setVisualizerOpen(next);
       if (next && engineRef.current) {
         setMindTelemetry(engineRef.current.getAiMindTelemetry());
@@ -106,6 +260,119 @@ export default function App() {
       return next;
     });
   }, [updateSettings]);
+
+  const handleStartChapter = useCallback((chapterIndex: number, resetClock: boolean) => {
+    setVisualizerOpen(false);
+    engineRef.current?.setVisualizerOpen(false);
+    engineRef.current?.unlockAudio();
+    engineRef.current?.startChapter(chapterIndex, resetClock);
+    setCampaignSave((prev) => {
+      const next: CampaignSaveData = {
+        ...prev,
+        currentChapter: chapterIndex,
+        highestUnlockedChapter: Math.max(prev.highestUnlockedChapter, chapterIndex),
+      };
+      saveCampaignProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handleStartGodModeEndless = useCallback(() => {
+    setVisualizerOpen(false);
+    engineRef.current?.setVisualizerOpen(false);
+    setSettings((prev) => ({ ...prev, godMode: true, autoWalk: false }));
+    engineRef.current?.startGodModeEndless();
+  }, []);
+
+  const handleStartSandbox = useCallback((biome: BiomePreference) => {
+    setVisualizerOpen(false);
+    engineRef.current?.setVisualizerOpen(false);
+    engineRef.current?.unlockAudio();
+    setSettings((prev) => ({ ...prev, biomePreference: biome, autoWalk: false }));
+    engineRef.current?.startSandboxMode(biome);
+  }, []);
+
+  const handleCompleteIntake = useCallback(
+    (profile: SubjectIntakeProfile, launchMode: 'god_endless' | 'campaign' | 'title') => {
+      setSettings((prev) => ({ ...prev, godMode: profile.godMode }));
+      engineRef.current?.applyIntakeProfile(profile);
+      if (launchMode === 'god_endless') {
+        handleStartGodModeEndless();
+      } else if (launchMode === 'campaign') {
+        handleStartChapter(0, true);
+      } else {
+        engineRef.current?.setGameState('title');
+      }
+    },
+    [handleStartChapter, handleStartGodModeEndless],
+  );
+
+  const handleOpenIntake = useCallback(() => {
+    engineRef.current?.setGameState('intake');
+  }, []);
+
+  const handleGrantMemoryFolder = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const w = window as unknown as {
+      thresholdDesktop?: { pickMemoryFolder?: () => Promise<unknown> };
+      showDirectoryPicker?: () => Promise<unknown>;
+    };
+    // Prefer native Desktop IPC or showDirectoryPicker when outside cross-origin iframes; fallback to universal webkitdirectory input
+    const canNativePick =
+      Boolean(w.thresholdDesktop?.pickMemoryFolder) ||
+      (typeof w.showDirectoryPicker === 'function' && window.self === window.top);
+    if (canNativePick) {
+      void engine.grantMemoryFolderInteractive().then((snap) => {
+        setMemoryVault(snap);
+        if (visualizerOpen) {
+          setMindTelemetry(engine.getAiMindTelemetry());
+        }
+        if (!snap.granted && !w.thresholdDesktop?.pickMemoryFolder) {
+          folderInputRef.current?.click();
+        }
+      });
+    } else {
+      folderInputRef.current?.click();
+    }
+  }, [visualizerOpen]);
+
+  const handleFolderInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0 || !engineRef.current) return;
+      const engine = engineRef.current;
+      void engine.ingestMemoryFileList(files).then((snap) => {
+        setMemoryVault(snap);
+        if (visualizerOpen) {
+          setMindTelemetry(engine.getAiMindTelemetry());
+        }
+      });
+      e.target.value = '';
+    },
+    [visualizerOpen],
+  );
+
+  const handleProjectMemoryArtifact = useCallback(() => {
+    engineRef.current?.projectNextMemoryArtifact();
+  }, []);
+
+  const handleResume = useCallback(() => {
+    engineRef.current?.unlockAudio();
+    engineRef.current?.setGameState('playing');
+  }, []);
+
+  const handleOpenPause = useCallback(() => {
+    if (gameStateRef.current === 'playing') {
+      engineRef.current?.setGameState('paused');
+    }
+  }, []);
+
+  const handleReturnToTitle = useCallback(() => {
+    setVisualizerOpen(false);
+    engineRef.current?.setVisualizerOpen(false);
+    engineRef.current?.setGameState('title');
+  }, []);
 
   const handleAiOverride = useCallback((cmd: AiOverrideCommand) => {
     if (!engineRef.current) {
@@ -116,8 +383,24 @@ export default function App() {
     return result;
   }, []);
 
+  const handleUpdateConsoleViewports = useCallback(
+    (aiPov: ViewportRect | null, subjectCam: ViewportRect | null) => {
+      engineRef.current?.setAiConsoleViewports(aiPov, subjectCam);
+    },
+    [],
+  );
+
+  const handleChangePovMode = useCallback((mode: AiPovCameraMode) => {
+    setPovMode(mode);
+    engineRef.current?.setAiPovMode(mode);
+  }, []);
+
   const handleTriggerAnomaly = useCallback(() => {
     engineRef.current?.triggerAnomaly();
+  }, []);
+
+  const handleTriggerDirectorPulse = useCallback(() => {
+    engineRef.current?.triggerAutonomousDirectorPulse();
   }, []);
 
   const handleShiftLayout = useCallback(() => {
@@ -132,10 +415,6 @@ export default function App() {
     engineRef.current?.interact();
   }, []);
 
-  const handleEnterFirstPerson = useCallback(() => {
-    engineRef.current?.requestPointerLock();
-  }, []);
-
   const handleCloseIntake = useCallback(() => {
     setIntakeOpen(false);
     engineRef.current?.setInputPaused(false);
@@ -148,11 +427,12 @@ export default function App() {
     }
   }, []);
 
-  // Mount Three.js WebGL engine once inside isolated container
+  // Mount Three.js WebGL engine once inside isolated container & run live environment recon
   useEffect(() => {
     const container = canvasMountRef.current;
     if (!container) return;
 
+    let cancelled = false;
     try {
       const engine = new LiminalEngine(
         container,
@@ -160,10 +440,62 @@ export default function App() {
         (snapshot) => setHud(snapshot),
         (active) => setSettings((prev) => ({ ...prev, autoWalk: active })),
         () => setIntakeOpen(true),
+        (nextState) => {
+          setGameState(nextState);
+          if (nextState === 'chapter_clear') {
+            const nextChapterIdx = Math.min(
+              CAMPAIGN_CHAPTERS.length - 1,
+              hudRef.current.chapterIndex + 1,
+            );
+            setCampaignSave((prev) => {
+              const updated: CampaignSaveData = {
+                ...prev,
+                currentChapter: nextChapterIdx,
+                highestUnlockedChapter: Math.max(prev.highestUnlockedChapter, nextChapterIdx),
+              };
+              saveCampaignProgress(updated);
+              return updated;
+            });
+          } else if (nextState === 'escaped') {
+            const clearSec = Math.max(1, Math.round(hudRef.current.tapeSeconds));
+            setCampaignSave((prev) => {
+              const updated: CampaignSaveData = {
+                ...prev,
+                highestUnlockedChapter: CAMPAIGN_CHAPTERS.length - 1,
+                currentChapter: 0,
+                totalClears: prev.totalClears + 1,
+                bestClearTimeSec:
+                  prev.bestClearTimeSec === null
+                    ? clearSec
+                    : Math.min(prev.bestClearTimeSec, clearSec),
+              };
+              saveCampaignProgress(updated);
+              return updated;
+            });
+          }
+        },
       );
       engineRef.current = engine;
+      setRecon(engine.getReconSnapshot());
+      void engine.probeEnvironment().then((liveRecon) => {
+        if (!cancelled) {
+          setRecon(liveRecon);
+          setReconLoading(false);
+        }
+      });
+
+      // Check whether the packaged Windows x64 .EXE .ZIP build is ready for 1-click download
+      void fetch('/api/desktop-build-status')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: DesktopZipStatus | null) => {
+          if (!cancelled && data && typeof data.ready === 'boolean') {
+            setDesktopZip(data);
+          }
+        })
+        .catch(() => {});
 
       return () => {
+        cancelled = true;
         engine.dispose();
         engineRef.current = null;
       };
@@ -190,7 +522,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [visualizerOpen]);
 
-  // Global keyboard shortcuts (Space interact/portal, V AI Mind, F light, H dock, E event, R distort, G AI level, M audio)
+  // Global keyboard shortcuts scoped to active gameplay state
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -200,53 +532,74 @@ export default function App() {
         }
         return;
       }
+
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      if (e.code === 'Escape') {
+        if (visualizerOpen) {
+          setVisualizerState(false);
+        } else if (gameStateRef.current === 'playing') {
+          engineRef.current?.setGameState('paused');
+        } else if (gameStateRef.current === 'paused') {
+          engineRef.current?.setGameState('playing');
+        }
+        return;
+      }
+
+      if (gameStateRef.current !== 'playing') return;
 
       if (e.code === 'Space') {
         e.preventDefault();
         engineRef.current?.interact();
       } else if (e.code === 'KeyV') {
         handleToggleVisualizer();
-      } else if (e.code === 'Escape' && visualizerOpen) {
-        setVisualizerState(false);
       } else if (e.code === 'KeyF') {
         updateSettings({ flashlightOn: !settingsRef.current.flashlightOn });
-      } else if (e.code === 'KeyH') {
-        setDockOpen((prev) => !prev);
       } else if (e.code === 'KeyE') {
         engineRef.current?.triggerAnomaly();
       } else if (e.code === 'KeyR') {
         engineRef.current?.triggerLayoutShift();
       } else if (e.code === 'KeyG') {
         engineRef.current?.synthesizeNewNeuralLevel();
+      } else if (e.code === 'KeyX') {
+        engineRef.current?.triggerAutonomousDirectorPulse();
       } else if (e.code === 'KeyM') {
         updateSettings({ audioEnabled: !settingsRef.current.audioEnabled });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [updateSettings, handleToggleVisualizer, setVisualizerState, visualizerOpen, intakeOpen, handleCloseIntake]);
+  }, [
+    updateSettings,
+    handleToggleVisualizer,
+    setVisualizerState,
+    visualizerOpen,
+    intakeOpen,
+    handleCloseIntake,
+  ]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#09090b]">
       {/* Dedicated isolated WebGL canvas mount */}
       <div
         ref={canvasMountRef}
-        className="absolute inset-0 h-full w-full cursor-crosshair"
-        aria-label="Interactive 3D procedurally generated liminal horror viewport"
+        className={`absolute inset-0 h-full w-full ${
+          gameState === 'playing' && !visualizerOpen ? 'cursor-crosshair' : 'cursor-default'
+        }`}
+        aria-label="Interactive 3D liminal horror viewport"
       />
 
       {/* Graceful fallback if WebGL is unavailable */}
       {(webglError || hud.webglFailed) && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0c0d10] p-8 text-center">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c0d10] p-8 text-center">
           <div className="max-w-md space-y-3 border border-white/12 bg-[#14161a] p-6 rounded-xl">
             <h2 className="text-lg font-semibold text-[#f0ede2]">
               3D Graphics Context Unavailable
             </h2>
             <p className="text-sm text-white/70">
               {webglError ??
-                'The WebGL rendering context was interrupted. Reload the view to resume real-time liminal space generation.'}
+                'The WebGL rendering context was interrupted. Reload the view to resume real-time 3D rendering.'}
             </p>
             <button
               type="button"
@@ -259,6 +612,59 @@ export default function App() {
         </div>
       )}
 
+      {/* Hidden universal opt-in folder picker fallback (works in every browser & iframe) */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        onChange={handleFolderInputChange}
+        className="hidden"
+        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+      />
+
+      {/* Pre-Game Subject Reconnaissance & Psychological Intake Dossier */}
+      {!webglError && gameState === 'intake' && (
+        <PreGameDossier
+          recon={recon}
+          reconLoading={reconLoading}
+          memoryVault={memoryVault}
+          settings={settings}
+          desktopZip={desktopZip}
+          onUpdateSettings={updateSettings}
+          onResetSettings={resetSettings}
+          onGrantMemoryFolder={handleGrantMemoryFolder}
+          onCompleteIntake={handleCompleteIntake}
+        />
+      )}
+
+      {/* Title, Pause, Chapter Clear, Yielded Game Over, and Escaped Victory screens */}
+      {!webglError && !visualizerOpen && gameState !== 'intake' && (
+        <GameScreens
+          gameState={gameState}
+          hud={hud}
+          settings={settings}
+          campaignSave={campaignSave}
+          memoryVault={memoryVault}
+          desktopZip={desktopZip}
+          onStartChapter={handleStartChapter}
+          onStartGodModeEndless={handleStartGodModeEndless}
+          onStartSandbox={handleStartSandbox}
+          onOpenIntake={handleOpenIntake}
+          onGrantMemoryFolder={handleGrantMemoryFolder}
+          onProjectMemoryArtifact={handleProjectMemoryArtifact}
+          onResume={handleResume}
+          onReturnToTitle={handleReturnToTitle}
+          onOpenAiConsole={() => setVisualizerState(true)}
+          onUpdateSettings={updateSettings}
+          onResetSettings={resetSettings}
+          onTriggerAnomaly={handleTriggerAnomaly}
+          onTriggerDirectorPulse={handleTriggerDirectorPulse}
+          onShiftLayout={handleShiftLayout}
+          onSynthesizeLevel={handleSynthesizeLevel}
+          onSubmitSubjectName={handleSubmitTerminalName}
+        />
+      )}
+
       {/* Diegetic 1996 Backrooms Exit Clearance Terminal (triggered only by in-world 3D terminal) */}
       {!webglError && intakeOpen && (
         <ExitClearanceTerminal
@@ -268,31 +674,29 @@ export default function App() {
         />
       )}
 
-      {/* Live Enemy AI Mind Visualizer & Troubleshooting Console */}
+      {/* Exclusive Full-Workspace Predator AI Operations Console with Live 3D AI POV */}
       {!webglError && visualizerOpen && (
         <AiMindVisualizer
           telemetry={mindTelemetry}
+          hud={hud}
           autoWalk={settings.autoWalk}
+          povMode={povMode}
+          onChangePovMode={handleChangePovMode}
+          onUpdateViewports={handleUpdateConsoleViewports}
           onClose={() => setVisualizerState(false)}
           onOverride={handleAiOverride}
+          onGrantMemoryFolder={handleGrantMemoryFolder}
         />
       )}
 
-      {/* Camcorder HUD & Collapsible Bottom Dock */}
-      {!webglError && (
+      {/* Streamlined In-Game Survival HUD (visible only during active play) */}
+      {!webglError && gameState === 'playing' && !visualizerOpen && (
         <CamcorderHud
           hud={hud}
           settings={settings}
-          dockOpen={dockOpen}
-          visualizerOpen={visualizerOpen}
-          onToggleDock={() => setDockOpen((prev) => !prev)}
-          onToggleVisualizer={handleToggleVisualizer}
-          onUpdateSettings={updateSettings}
-          onTriggerAnomaly={handleTriggerAnomaly}
-          onShiftLayout={handleShiftLayout}
-          onSynthesizeLevel={handleSynthesizeLevel}
+          onOpenPause={handleOpenPause}
+          onOpenVisualizer={handleToggleVisualizer}
           onInteract={handleInteract}
-          onEnterFirstPerson={handleEnterFirstPerson}
         />
       )}
     </main>

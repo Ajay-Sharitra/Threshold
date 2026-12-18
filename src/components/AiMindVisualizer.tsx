@@ -1,29 +1,56 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Brain,
+  Camera,
   Cpu,
   Crosshair,
+  Eye,
   EyeOff,
   FastForward,
+  Flame,
+  FolderOpen,
+  Image as ImageIcon,
+  Lock,
   MessageSquareWarning,
   RefreshCw,
   ShieldAlert,
+  Terminal,
   UserRoundSearch,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
-import { AiMindTelemetry, AiOverrideCommand, AiThoughtEvent, BiomeType } from '../engine/types';
+import {
+  AiMindTelemetry,
+  AiOverrideCommand,
+  AiPovCameraMode,
+  AiThoughtEvent,
+  BiomeType,
+  HudSnapshot,
+  ViewportRect,
+} from '../engine/types';
 import { CELL_SIZE } from '../engine/worldGenerator';
 
 interface AiMindVisualizerProps {
   telemetry: AiMindTelemetry | null;
+  hud: HudSnapshot;
   autoWalk: boolean;
+  povMode: AiPovCameraMode;
+  onChangePovMode: (mode: AiPovCameraMode) => void;
+  onUpdateViewports: (aiPov: ViewportRect | null, subjectCam: ViewportRect | null) => void;
   onClose: () => void;
   onOverride: (cmd: AiOverrideCommand) => { accepted: boolean; message: string };
+  onGrantMemoryFolder: () => void;
 }
 
 type MapClickMode = 'rewrite_cell' | 'relocate_enemy';
+
+interface ConsoleLogLine {
+  id: number;
+  kind: 'cmd' | 'ok' | 'resist' | 'info';
+  text: string;
+}
 
 const MOVE_LABELS = ['ADVANCE', 'LEFT', 'RIGHT', '180°', 'FREEZE'];
 
@@ -51,7 +78,7 @@ const THOUGHT_STYLE: Record<
     borderClass: 'border-l-red-500',
   },
   mutation: {
-    tag: 'ROOM SHIFT',
+    tag: 'SHIFT',
     tagClass: 'text-amber-300',
     borderClass: 'border-l-amber-400',
   },
@@ -66,20 +93,26 @@ const THOUGHT_STYLE: Record<
     borderClass: 'border-l-violet-400',
   },
   autonomous: {
-    tag: 'AUTONOMOUS',
+    tag: 'AUTO',
     tagClass: 'text-orange-300',
     borderClass: 'border-l-orange-400',
   },
   override_ok: {
-    tag: 'OVERRIDE OK',
+    tag: 'EXEC',
     tagClass: 'text-emerald-300',
     borderClass: 'border-l-emerald-400',
   },
   prediction: {
-    tag: 'PREDICT',
+    tag: 'RNN',
     tagClass: 'text-sky-300',
     borderClass: 'border-l-sky-400',
   },
+};
+
+const POV_MODE_LABELS: Record<AiPovCameraMode, string> = {
+  entity_eyes: 'ENTITY EYES',
+  ambush_cam: 'AMBUSH CAM',
+  overwatch: 'OVERWATCH',
 };
 
 function formatSec(sec: number): string {
@@ -90,12 +123,20 @@ function formatSec(sec: number): string {
 
 export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
   telemetry,
+  hud,
   autoWalk,
+  povMode,
+  onChangePovMode,
+  onUpdateViewports,
   onClose,
   onOverride,
+  onGrantMemoryFolder,
 }) => {
+  const aiPovSlotRef = useRef<HTMLDivElement | null>(null);
+  const subjectCamSlotRef = useRef<HTMLDivElement | null>(null);
   const mapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const netCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cliScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [mapMode, setMapMode] = useState<MapClickMode>('rewrite_cell');
   const [feedback, setFeedback] = useState<{
@@ -105,8 +146,59 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
   } | null>(null);
   const [sliderDraft, setSliderDraft] = useState<number>(telemetry?.autonomyLevel ?? 84);
   const [nameDraft, setNameDraft] = useState<string>(telemetry?.playerName ?? '');
+  const [cliInput, setCliInput] = useState('');
+  const [cliLog, setCliLog] = useState<ConsoleLogLine[]>([
+    {
+      id: 1,
+      kind: 'info',
+      text: 'PREDATOR-OS v4.2 READY · Type "help" for commands (blackout, ambush, seal, fold, synth, evolve, pov).',
+    },
+  ]);
 
-  // Sync slider back to AI's real autonomy whenever the AI fights back & raises it!
+  const appendCli = useCallback((kind: ConsoleLogLine['kind'], text: string) => {
+    setCliLog((prev) => [...prev.slice(-26), { id: Date.now() + Math.random(), kind, text }]);
+  }, []);
+
+  // Keep CLI scrolled to bottom when new output arrives
+  useEffect(() => {
+    if (cliScrollRef.current) {
+      cliScrollRef.current.scrollTop = cliScrollRef.current.scrollHeight;
+    }
+  }, [cliLog]);
+
+  // Measure transparent WebGL cutouts and report exact screen rects to LiminalEngine for GPU scissor rendering
+  const syncViewportRects = useCallback(() => {
+    const povEl = aiPovSlotRef.current;
+    const subEl = subjectCamSlotRef.current;
+    const povR = povEl ? povEl.getBoundingClientRect() : null;
+    const subR = subEl ? subEl.getBoundingClientRect() : null;
+
+    onUpdateViewports(
+      povR && povR.width > 20 && povR.height > 20
+        ? { x: povR.left, y: povR.top, width: povR.width, height: povR.height }
+        : null,
+      subR && subR.width > 20 && subR.height > 20
+        ? { x: subR.left, y: subR.top, width: subR.width, height: subR.height }
+        : null,
+    );
+  }, [onUpdateViewports]);
+
+  useEffect(() => {
+    syncViewportRects();
+    const raf = requestAnimationFrame(syncViewportRects);
+    const ro = new ResizeObserver(syncViewportRects);
+    if (aiPovSlotRef.current) ro.observe(aiPovSlotRef.current);
+    if (subjectCamSlotRef.current) ro.observe(subjectCamSlotRef.current);
+    window.addEventListener('resize', syncViewportRects);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener('resize', syncViewportRects);
+      onUpdateViewports(null, null);
+    };
+  }, [syncViewportRects, onUpdateViewports]);
+
+  // Sync autonomy slider when AI fights back and raises its own dominance
   useEffect(() => {
     if (telemetry) {
       setSliderDraft(telemetry.autonomyLevel);
@@ -119,23 +211,123 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     }
   }, [telemetry?.playerName, nameDraft]);
 
-  const sendCommand = (cmd: AiOverrideCommand) => {
-    const res = onOverride(cmd);
-    setFeedback({
-      accepted: res.accepted,
-      message: res.message,
-      seq: Date.now(),
-    });
+  const sendCommand = useCallback(
+    (cmd: AiOverrideCommand) => {
+      const res = onOverride(cmd);
+      setFeedback({
+        accepted: res.accepted,
+        message: res.message,
+        seq: Date.now(),
+      });
+      appendCli(res.accepted ? 'ok' : 'resist', res.message);
+    },
+    [onOverride, appendCli],
+  );
+
+  const executeCliLine = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    appendCli('cmd', `> ${trimmed}`);
+    const parts = trimmed.split(/\s+/);
+    const verb = parts[0].toLowerCase();
+    const arg = parts.slice(1).join(' ');
+
+    if (verb === 'help' || verb === '?') {
+      appendCli(
+        'info',
+        'CMDS: blackout | ambush [ahead|behind] | seal | fold | synth | evolve | project | reveal | provoke | banish | mute | pov <eyes|ambush|overwatch> | name <text> | autonomy <15-100> | clear',
+      );
+      return;
+    }
+    if (verb === 'project' || verb === 'vault' || verb === 'file') {
+      sendCommand({ type: 'project_memory_artifact' });
+      return;
+    }
+    if (verb === 'clear') {
+      setCliLog([]);
+      return;
+    }
+    if (verb === 'blackout' || verb === 'lights') {
+      sendCommand({ type: 'blackout_circuit' });
+      return;
+    }
+    if (verb === 'ambush' || verb === 'hunt' || verb === 'spawn') {
+      sendCommand({ type: 'force_ambush', behind: arg.toLowerCase() !== 'ahead' });
+      return;
+    }
+    if (verb === 'seal' || verb === 'trap') {
+      sendCommand({ type: 'seal_predicted' });
+      return;
+    }
+    if (verb === 'fold' || verb === 'warp' || verb === 'shift') {
+      sendCommand({ type: 'non_euclid_fold' });
+      return;
+    }
+    if (verb === 'synth' || verb === 'level') {
+      sendCommand({ type: 'synthesize_level' });
+      return;
+    }
+    if (verb === 'evolve' || verb === 'phase') {
+      sendCommand({ type: 'advance_phase' });
+      return;
+    }
+    if (verb === 'reveal') {
+      sendCommand({ type: 'trigger_name_reveal' });
+      return;
+    }
+    if (verb === 'provoke' || verb === 'challenge' || verb === 'taunt') {
+      sendCommand({ type: 'force_challenge' });
+      return;
+    }
+    if (verb === 'banish') {
+      sendCommand({ type: 'banish_enemy' });
+      return;
+    }
+    if (verb === 'mute' || verb === 'silence') {
+      sendCommand({ type: 'silence_voice' });
+      return;
+    }
+    if (verb === 'name' && arg.length >= 2) {
+      setNameDraft(arg);
+      sendCommand({ type: 'set_player_name', name: arg });
+      return;
+    }
+    if (verb === 'autonomy' && arg) {
+      const n = Number(arg);
+      if (!Number.isNaN(n)) {
+        sendCommand({ type: 'set_autonomy', value: n });
+        return;
+      }
+    }
+    if (verb === 'pov') {
+      const m = arg.toLowerCase();
+      if (m === 'eyes' || m === 'entity') {
+        onChangePovMode('entity_eyes');
+        appendCli('ok', 'OPTICAL FEED → ENTITY EYES');
+        return;
+      }
+      if (m === 'ambush' || m === 'cctv') {
+        onChangePovMode('ambush_cam');
+        appendCli('ok', 'OPTICAL FEED → RNN AMBUSH CORNER CAM');
+        return;
+      }
+      if (m === 'overwatch' || m === 'chase') {
+        onChangePovMode('overwatch');
+        appendCli('ok', 'OPTICAL FEED → PREDATORY OVERWATCH');
+        return;
+      }
+    }
+    appendCli('resist', `UNKNOWN DIRECTIVE "${trimmed}" — type "help" for valid commands.`);
   };
 
-  // Draw Live Top-Down Tactical World Map (9x9 grid, walls, mutations, trails, RNN prediction, Enemy)
+  // Draw Live Top-Down Tactical Sector Map (9x9 grid, walls, mutations, trails, RNN prediction, Entity)
   useEffect(() => {
     const canvas = mapCanvasRef.current;
     if (!canvas || !telemetry) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const size = 276;
+    const size = 264;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== size * dpr || canvas.height !== size * dpr) {
       canvas.width = size * dpr;
@@ -143,8 +335,8 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const gridSpan = 9; // -4..+4 around player
-    const pad = 10;
+    const gridSpan = 9;
+    const pad = 8;
     const cellPx = (size - pad * 2) / gridSpan;
     const pcx = telemetry.playerCellX;
     const pcz = telemetry.playerCellZ;
@@ -155,12 +347,10 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       return [pad + gx * cellPx, pad + gz * cellPx];
     };
 
-    // Dark tactical background
-    ctx.fillStyle = '#090a0d';
+    ctx.fillStyle = '#07090d';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle radar grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.strokeStyle = 'rgba(148,163,184,0.08)';
     ctx.lineWidth = 1;
     for (let i = 0; i <= gridSpan; i++) {
       const p = pad + i * cellPx;
@@ -176,7 +366,6 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
 
     const pulse = 0.5 + 0.5 * Math.sin(telemetry.timestampSec * 7.5);
 
-    // Draw cells, corruption overlays, recent room mutations, and solid wall segments
     for (const c of telemetry.cells) {
       const col = c.cx - (pcx - 4);
       const row = c.cz - (pcz - 4);
@@ -185,29 +374,23 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       const x0 = pad + col * cellPx;
       const y0 = pad + row * cellPx;
 
-      ctx.fillStyle = BIOME_MAP_FILL[c.biome] ?? '#1a1b20';
+      ctx.fillStyle = BIOME_MAP_FILL[c.biome] ?? '#181b22';
       ctx.fillRect(x0 + 1, y0 + 1, cellPx - 2, cellPx - 2);
 
       if (c.corrupted) {
-        ctx.fillStyle = 'rgba(220, 48, 48, 0.24)';
+        ctx.fillStyle = 'rgba(220, 48, 48, 0.25)';
         ctx.fillRect(x0 + 1, y0 + 1, cellPx - 2, cellPx - 2);
       }
 
-      // Highlight rooms actively rewritten by the AI!
       if (c.mutatedAgoSec !== undefined && c.mutatedAgoSec < 18) {
         const fade = Math.max(0.15, 1 - c.mutatedAgoSec / 18);
         ctx.strokeStyle = `rgba(251, 191, 36, ${fade * (0.55 + pulse * 0.45)})`;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.8;
         ctx.strokeRect(x0 + 2.5, y0 + 2.5, cellPx - 5, cellPx - 5);
-
-        ctx.fillStyle = `rgba(251, 191, 36, ${fade * 0.85})`;
-        ctx.font = 'bold 7px monospace';
-        ctx.fillText('SHIFT', x0 + 3, y0 + cellPx - 4);
       }
 
-      // Actual solid wall segments
-      ctx.strokeStyle = c.corrupted ? '#f87171' : '#8b93a6';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = c.corrupted ? '#f87171' : '#8b95a8';
+      ctx.lineWidth = 1.8;
       if (!c.openN) {
         ctx.beginPath();
         ctx.moveTo(x0, y0);
@@ -247,10 +430,10 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       ctx.stroke();
     }
 
-    // Player movement trail (cyan)
+    // Player trail
     if (telemetry.playerTrail.length > 1) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       telemetry.playerTrail.forEach((pt, i) => {
         const [tx, ty] = worldToCanvas(pt.x, pt.z);
@@ -260,13 +443,13 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       ctx.stroke();
     }
 
-    // RNN Predicted Future Trajectory (dashed violet)
+    // RNN Predicted Trajectory
     if (telemetry.predictedWaypoints.length > 0) {
       const [px, py] = worldToCanvas(telemetry.playerX, telemetry.playerZ);
       ctx.save();
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = '#c084fc';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(px, py);
       for (const wp of telemetry.predictedWaypoints) {
@@ -277,10 +460,10 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       ctx.restore();
     }
 
-    // Enemy movement trail + target vector (crimson)
+    // Entity trail & vector
     if (telemetry.enemyTrail.length > 1) {
       ctx.strokeStyle = 'rgba(248, 113, 113, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       telemetry.enemyTrail.forEach((pt, i) => {
         const [tx, ty] = worldToCanvas(pt.x, pt.z);
@@ -302,32 +485,24 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     ctx.stroke();
     ctx.restore();
 
-    // Draw Enemy Marker (clamped near map edge if far away so you always know which direction it lurks!)
     const clampedEx = Math.max(pad + 6, Math.min(size - pad - 6, ex));
     const clampedEy = Math.max(pad + 6, Math.min(size - pad - 6, ey));
     ctx.save();
     ctx.translate(clampedEx, clampedEy);
     ctx.strokeStyle = telemetry.enemyVisible ? '#ff3b3b' : '#f97316';
-    ctx.fillStyle = telemetry.enemyVisible ? '#ff3b3b' : 'rgba(249, 115, 22, 0.35)';
+    ctx.fillStyle = telemetry.enemyVisible ? '#ff3b3b' : 'rgba(249, 115, 22, 0.38)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(0, -6.5);
-    ctx.lineTo(6.5, 0);
-    ctx.lineTo(0, 6.5);
-    ctx.lineTo(-6.5, 0);
+    ctx.moveTo(0, -6);
+    ctx.lineTo(6, 0);
+    ctx.lineTo(0, 6);
+    ctx.lineTo(-6, 0);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
-    // Pulsing threat ring
-    ctx.strokeStyle = `rgba(255, 59, 59, ${0.25 + pulse * 0.5})`;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 9 + pulse * 4, 0, Math.PI * 2);
-    ctx.stroke();
     ctx.restore();
 
-    // Draw Player Marker + Vision Cone
+    // Player Marker + Vision Cone
     const [px, py] = worldToCanvas(telemetry.playerX, telemetry.playerZ);
     const lookX = -Math.sin(telemetry.playerYaw);
     const lookZ = -Math.cos(telemetry.playerYaw);
@@ -335,20 +510,20 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
 
     ctx.save();
     ctx.translate(px, py);
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, cellPx * 1.45, lookAngle - 0.52, lookAngle + 0.52);
+    ctx.arc(0, 0, cellPx * 1.4, lookAngle - 0.52, lookAngle + 0.52);
     ctx.closePath();
     ctx.fill();
 
     ctx.rotate(lookAngle);
     ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
-    ctx.moveTo(6.5, 0);
-    ctx.lineTo(-4.5, -4);
-    ctx.lineTo(-2.5, 0);
-    ctx.lineTo(-4.5, 4);
+    ctx.moveTo(6, 0);
+    ctx.lineTo(-4, -3.8);
+    ctx.lineTo(-2.2, 0);
+    ctx.lineTo(-4, 3.8);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -361,8 +536,8 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = 276;
-    const h = 148;
+    const w = 310;
+    const h = 118;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
       canvas.width = w * dpr;
@@ -370,21 +545,20 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#090a0d';
+    ctx.fillStyle = '#07090d';
     ctx.fillRect(0, 0, w, h);
 
-    // Subsample hidden layers visually so every neuron stays crisp and readable
     const layers = [
       { vals: telemetry.nnInputs.slice(0, 14), x: 24, label: 'IN 14' },
-      { vals: telemetry.nnHidden.filter((_, i) => i % 2 === 0), x: 102, label: 'RNN 24' },
-      { vals: telemetry.nnMlp.filter((_, i) => i % 2 === 0), x: 178, label: 'MLP 16' },
-      { vals: telemetry.nnProbs, x: 246, label: 'OUT 5' },
+      { vals: telemetry.nnHidden.filter((_, i) => i % 2 === 0), x: 112, label: 'RNN 24' },
+      { vals: telemetry.nnMlp.filter((_, i) => i % 2 === 0), x: 200, label: 'MLP 16' },
+      { vals: telemetry.nnProbs, x: 282, label: 'OUT 5' },
     ];
 
-    const coords: Array<Array<{ x: number; y: number; v: number }>> = layers.map((layer) => {
+    const coords = layers.map((layer) => {
       const n = Math.max(1, layer.vals.length);
-      const top = 16;
-      const bottom = h - 18;
+      const top = 12;
+      const bottom = h - 16;
       return layer.vals.map((v, idx) => ({
         x: layer.x,
         y: n === 1 ? (top + bottom) * 0.5 : top + (idx / (n - 1)) * (bottom - top),
@@ -392,20 +566,19 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       }));
     });
 
-    // Draw live synaptic connections weighted by source * target activity
     for (let l = 0; l < coords.length - 1; l++) {
       const src = coords[l];
       const dst = coords[l + 1];
       for (let i = 0; i < src.length; i++) {
         for (let j = 0; j < dst.length; j++) {
           const strength = Math.abs(src[i].v * dst[j].v);
-          if (strength < 0.08) continue;
-          const alpha = Math.min(0.65, strength * 0.9);
+          if (strength < 0.09) continue;
+          const alpha = Math.min(0.62, strength * 0.85);
           ctx.strokeStyle =
             src[i].v * dst[j].v >= 0
               ? `rgba(192, 132, 252, ${alpha})`
               : `rgba(248, 113, 113, ${alpha})`;
-          ctx.lineWidth = Math.min(1.6, 0.5 + strength * 1.4);
+          ctx.lineWidth = Math.min(1.4, 0.45 + strength * 1.2);
           ctx.beginPath();
           ctx.moveTo(src[i].x, src[i].y);
           ctx.lineTo(dst[j].x, dst[j].y);
@@ -414,25 +587,24 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       }
     }
 
-    // Draw neuron nodes
     coords.forEach((layerNodes, lIdx) => {
       for (const node of layerNodes) {
         const mag = Math.min(1, Math.abs(node.v));
-        const r = lIdx === 3 ? 4.4 : 3.0 + mag * 1.4;
+        const r = lIdx === 3 ? 4.0 : 2.6 + mag * 1.2;
         ctx.fillStyle =
           lIdx === 3
-            ? `rgba(192, 132, 252, ${0.25 + mag * 0.75})`
+            ? `rgba(192, 132, 252, ${0.28 + mag * 0.72})`
             : node.v >= 0
-              ? `rgba(56, 189, 248, ${0.25 + mag * 0.75})`
-              : `rgba(248, 113, 113, ${0.25 + mag * 0.75})`;
+              ? `rgba(56, 189, 248, ${0.28 + mag * 0.72})`
+              : `rgba(248, 113, 113, ${0.28 + mag * 0.72})`;
         ctx.beginPath();
         ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillStyle = 'rgba(180,192,210,0.55)';
       ctx.font = '9px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(layers[lIdx].label, layers[lIdx].x, h - 4);
+      ctx.fillText(layers[lIdx].label, layers[lIdx].x, h - 3);
     });
     ctx.textAlign = 'left';
   }, [telemetry]);
@@ -440,10 +612,10 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
   const handleMapClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!telemetry || !mapCanvasRef.current) return;
     const rect = mapCanvasRef.current.getBoundingClientRect();
-    const rx = ((e.clientX - rect.left) / rect.width) * 276;
-    const ry = ((e.clientY - rect.top) / rect.height) * 276;
-    const pad = 10;
-    const cellPx = (276 - pad * 2) / 9;
+    const rx = ((e.clientX - rect.left) / rect.width) * 264;
+    const ry = ((e.clientY - rect.top) / rect.height) * 264;
+    const pad = 8;
+    const cellPx = (264 - pad * 2) / 9;
     const col = Math.floor((rx - pad) / cellPx);
     const row = Math.floor((ry - pad) / cellPx);
     if (col < 0 || col >= 9 || row < 0 || row >= 9) return;
@@ -456,50 +628,72 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
   if (!telemetry) return null;
 
   return (
-    <aside
-      aria-label="Enemy AI Mind Visualizer and Control Console"
-      className="fixed top-4 right-4 bottom-24 z-35 flex w-[min(620px,95vw)] flex-col overflow-hidden rounded-xl border border-red-500/30 bg-[#0b0c10]/96 text-[#e8e5dc] shadow-2xl"
+    <section
+      aria-label="Exclusive Predator AI Operations Console"
+      className="fixed inset-0 z-30 flex flex-col bg-transparent text-[#e5e8ef] select-none"
     >
-      {/* Top Diagnostic Header */}
-      <div className="flex items-center justify-between border-b border-white/10 bg-[#111218] px-4 py-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* OPAQUE TOP OPERATIONS HEADER BAR */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#252c38] bg-[#080a0e] px-4 py-2">
+        <div className="flex items-center gap-3 min-w-0">
           <Brain className="h-4 w-4 text-red-400 shrink-0" />
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="font-vhs text-xs font-semibold tracking-wider text-white truncate">
-                PREDATOR MIND · LIVE TROUBLESHOOTER
-              </h2>
+            <div className="flex items-center gap-3 font-vhs text-xs tracking-wider text-white">
+              <span className="font-semibold">PREDATOR CORE · EXCLUSIVE AI CONSOLE</span>
+              <span className="text-[#8a96aa] tabular-nums">
+                {hud.biomeLabel.toUpperCase()} · FL {hud.floorLevel}
+              </span>
               {autoWalk && (
-                <span className="font-vhs text-[10px] text-amber-300 whitespace-nowrap">
-                  · AUTO-WALK ON
-                </span>
+                <span className="text-amber-300 text-[11px]">SUBJECT AUTO-WALK</span>
               )}
             </div>
-            <p className="font-vhs text-[11px] text-red-300/90 truncate">
-              STRATEGY: {telemetry.activeStrategy}
-            </p>
+            <div className="flex flex-wrap items-center gap-3 font-vhs text-[11px] text-[#8f9bb0] truncate">
+              <span className="text-red-300">STRATEGY: {telemetry.activeStrategy}</span>
+              <span className="tabular-nums">
+                PHASE {telemetry.aiPhase}/3 · INTEL {telemetry.aiIntelligencePct}%
+              </span>
+              <span className="tabular-nums text-emerald-300">
+                {telemetry.fps} FPS · DRS {telemetry.renderScalePct}%
+              </span>
+              <span className="text-sky-300 truncate">{telemetry.localLlmMode}</span>
+            </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-1 text-xs text-white/80 hover:bg-white/[0.12] hover:text-white cursor-pointer shrink-0"
-          title="Close AI Mind Visualizer (V)"
-        >
-          <X className="h-3.5 w-3.5" />
-          <span>Close</span>
-        </button>
-      </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={telemetry.aiPhase >= 3}
+            onClick={() => sendCommand({ type: 'advance_phase' })}
+            className={`flex items-center gap-1.5 border px-2.5 py-1 font-vhs text-[11px] transition-colors ${
+              telemetry.aiPhase >= 3
+                ? 'border-white/10 bg-white/[0.02] text-white/35 cursor-not-allowed'
+                : 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/28 cursor-pointer'
+            }`}
+          >
+            <FastForward className="h-3.5 w-3.5" />
+            <span>{telemetry.aiPhase >= 3 ? 'MAX PHASE' : 'Evolve AI (+1)'}</span>
+          </button>
 
-      {/* Live Override Resistance / Acceptance Feedback Banner */}
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex items-center gap-1.5 border border-[#343e4f] bg-[#12161f] px-3 py-1 font-vhs text-[11px] text-white hover:bg-[#1b2230] cursor-pointer"
+            title="Return to First-Person View (V or Esc)"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Exit Console [V]</span>
+          </button>
+        </div>
+      </header>
+
+      {/* LIVE FEEDBACK STRIP */}
       {feedback && (
         <div
           key={feedback.seq}
-          className={`flex items-center gap-2 border-b px-4 py-1.5 font-vhs text-xs ${
+          className={`flex items-center gap-2 border-b px-4 py-1 font-vhs text-[11px] ${
             feedback.accepted
-              ? 'border-emerald-500/30 bg-emerald-950/75 text-emerald-200'
-              : 'border-red-500/45 bg-red-950/85 text-red-200'
+              ? 'border-emerald-500/35 bg-[#0a1d17] text-emerald-200'
+              : 'border-red-500/45 bg-[#230b0f] text-red-200'
           }`}
         >
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
@@ -507,136 +701,140 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-        {/* Progressive 4-Stage AI Awakening Tracker + Fast-Forward Troubleshooting Control */}
-        <div className="rounded-lg border border-white/10 bg-[#0d0e13] px-3 py-2.5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-vhs text-[11px] text-white/90">
-              <span>{telemetry.aiPhaseLabel}</span>
-              <span className="ml-2 text-amber-300">INTEL {telemetry.aiIntelligencePct}%</span>
+      {/* 3-COLUMN EXCLUSIVE WORKSPACE BODY */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.15fr_0.92fr_0.93fr]">
+        {/* COLUMN 1: LIVE 3D GPU-SCISSORED OPTICAL MONITORS (TRANSPARENT CUTOUTS!) */}
+        <div className="flex flex-col min-h-0 border-r border-[#252c38] bg-transparent">
+          {/* AI POV BEZEL HEADER (OPAQUE) */}
+          <div className="flex items-center justify-between gap-2 border-b border-[#252c38] bg-[#080a0e] px-3 py-1.5">
+            <div className="flex items-center gap-2 font-vhs text-[11px] text-red-300">
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              <span>AI OPTICAL POV · {POV_MODE_LABELS[povMode]}</span>
             </div>
-            <button
-              type="button"
-              disabled={telemetry.aiPhase >= 3}
-              onClick={() => sendCommand({ type: 'advance_phase' })}
-              className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-vhs text-[10px] transition-colors ${
-                telemetry.aiPhase >= 3
-                  ? 'border-white/10 bg-white/[0.03] text-white/35 cursor-not-allowed'
-                  : 'border-amber-400/50 bg-amber-500/18 text-amber-200 hover:bg-amber-500/30 cursor-pointer'
-              }`}
-              title="Advance AI evolution stage immediately for testing (Phase 0 -> 1 -> 2 -> 3)"
-            >
-              <FastForward className="h-3 w-3" />
-              <span>{telemetry.aiPhase >= 3 ? 'MAX PHASE' : 'Evolve AI (+1 Phase)'}</span>
-            </button>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5 font-vhs text-[9px]">
-            {(
-              [
-                [0, '0 · LISTEN'],
-                [1, '1 · IMPOSSIBLE'],
-                [2, '2 · FUSE WORLDS'],
-                [3, '3 · OMNISCIENT'],
-              ] as const
-            ).map(([p, label]) => {
-              const reached = telemetry.aiPhase >= p;
-              const active = telemetry.aiPhase === p;
-              return (
-                <div
-                  key={p}
-                  className={`rounded border px-1.5 py-1 text-center ${
-                    active
-                      ? 'border-amber-400/70 bg-amber-500/20 text-amber-200 font-semibold'
-                      : reached
-                        ? 'border-violet-400/35 bg-violet-500/12 text-violet-200/85'
-                        : 'border-white/8 bg-white/[0.02] text-white/40'
+            <div className="flex items-center gap-1">
+              {(['entity_eyes', 'ambush_cam', 'overwatch'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => onChangePovMode(m)}
+                  className={`border px-2 py-0.5 font-vhs text-[10px] cursor-pointer transition-colors ${
+                    povMode === m
+                      ? 'border-red-400/70 bg-red-500/20 text-red-100'
+                      : 'border-[#252c38] bg-[#0e1219] text-[#8d99ae] hover:text-white'
                   }`}
                 >
-                  {label}
-                </div>
-              );
-            })}
+                  {POV_MODE_LABELS[m]}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* Subject Identity Profiler & Dramatic On-Demand Name Reveal */}
-        <div className="rounded-lg border border-red-500/25 bg-[#120c10] px-3 py-2.5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-vhs text-[11px] text-rose-200">
-              <UserRoundSearch className="h-3.5 w-3.5 text-rose-400 shrink-0" />
-              <span>
-                SUBJECT:{' '}
-                <span className="font-semibold text-white">
-                  {telemetry.playerName ? telemetry.playerName.toUpperCase() : 'ANONYMOUS'}
-                </span>
+          {/* LIVE 3D AI POV MONITOR CUTOUT (100% TRANSPARENT TO SHOW WEBGL SCISSOR PASS!) */}
+          <div
+            ref={aiPovSlotRef}
+            className="relative flex-[1.55] min-h-[210px] bg-transparent overflow-hidden"
+          >
+            {/* Thin tactical SVG optical reticle over the live 3D AI POV */}
+            <svg
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+            >
+              <path d="M 3 12 L 3 4 L 11 4" fill="none" stroke="rgba(248,113,113,0.75)" strokeWidth="0.45" />
+              <path d="M 89 4 L 97 4 L 97 12" fill="none" stroke="rgba(248,113,113,0.75)" strokeWidth="0.45" />
+              <path d="M 3 88 L 3 96 L 11 96" fill="none" stroke="rgba(248,113,113,0.75)" strokeWidth="0.45" />
+              <path d="M 89 96 L 97 96 L 97 88" fill="none" stroke="rgba(248,113,113,0.75)" strokeWidth="0.45" />
+              <line x1="47" y1="50" x2="49" y2="50" stroke="rgba(248,113,113,0.65)" strokeWidth="0.35" />
+              <line x1="51" y1="50" x2="53" y2="50" stroke="rgba(248,113,113,0.65)" strokeWidth="0.35" />
+              <line x1="50" y1="47" x2="50" y2="49" stroke="rgba(248,113,113,0.65)" strokeWidth="0.35" />
+              <line x1="50" y1="51" x2="50" y2="53" stroke="rgba(248,113,113,0.65)" strokeWidth="0.35" />
+            </svg>
+
+            <div className="pointer-events-none absolute top-2.5 left-3 flex items-center gap-3 font-vhs text-[10px] text-red-200 drop-shadow">
+              <span className="tabular-nums">
+                DIST {telemetry.enemyDistM.toFixed(1)}M
               </span>
-              <span className="text-white/45">· {telemetry.playerCity.toUpperCase()}</span>
-              {telemetry.nameRevealed && (
-                <span className="text-red-400 font-semibold">· EXPOSED</span>
+              <span className={telemetry.enemyHasLos ? 'text-red-300 font-semibold' : 'text-amber-200'}>
+                {telemetry.enemyHasLos ? 'DIRECT LOS LOCKED' : 'WALL OCCLUDED · TRACKING'}
+              </span>
+              {telemetry.blackoutActive && (
+                <span className="text-amber-300 font-semibold">CIRCUIT BLACKOUT</span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => sendCommand({ type: 'trigger_name_reveal' })}
-              className="rounded-md border border-red-400/55 bg-red-500/22 px-2.5 py-0.5 font-vhs text-[10px] font-semibold text-red-100 hover:bg-red-500/35 cursor-pointer"
-              title="Trigger dramatic 3D wall graffiti, live sign hijack, HUD breach, and vocal name reveal"
-            >
-              Reveal Name Now
-            </button>
+
+            <div className="pointer-events-none absolute bottom-2 left-3 right-3 flex items-center justify-between font-vhs text-[10px] text-white/80 drop-shadow tabular-nums">
+              <span>
+                ENTITY STATE: {telemetry.enemyState.toUpperCase()} · POS ({telemetry.enemyX.toFixed(0)},{' '}
+                {telemetry.enemyZ.toFixed(0)})
+              </span>
+              <span>
+                RNN TARGET: {telemetry.nnPredictedLabel} ({telemetry.nnAccuracyPct}%)
+              </span>
+            </div>
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (nameDraft.trim().length >= 2) {
-                sendCommand({ type: 'set_player_name', name: nameDraft.trim() });
-              }
-            }}
-            className="flex items-center gap-1.5"
+
+          {/* SUBJECT CAM BEZEL HEADER (OPAQUE) */}
+          <div className="flex items-center justify-between border-y border-[#252c38] bg-[#080a0e] px-3 py-1.5">
+            <div className="flex items-center gap-2 font-vhs text-[11px] text-sky-300">
+              <Camera className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                SUBJECT CAM ·{' '}
+                {telemetry.playerName ? telemetry.playerName.toUpperCase() : 'UNIDENTIFIED'}
+              </span>
+            </div>
+            <span className="font-vhs text-[10px] text-[#8d99ae] tabular-nums">
+              CELL ({telemetry.playerCellX}, {telemetry.playerCellZ}) · {formatSec(telemetry.timestampSec)}
+            </span>
+          </div>
+
+          {/* LIVE 3D SUBJECT CAM CUTOUT (100% TRANSPARENT TO SHOW PLAYER WEBGL SCISSOR PASS!) */}
+          <div
+            ref={subjectCamSlotRef}
+            className="relative flex-1 min-h-[140px] bg-transparent overflow-hidden"
           >
-            <input
-              type="text"
-              maxLength={20}
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              placeholder="Set player name (or sign 3D hallway terminal)..."
-              className="flex-1 rounded border border-white/15 bg-black/55 px-2.5 py-1 font-vhs text-[11px] text-white placeholder:text-white/35 focus:border-rose-400/70 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={nameDraft.trim().length < 2}
-              className="rounded-md border border-white/20 bg-white/[0.08] px-2.5 py-1 font-vhs text-[10px] text-white hover:bg-white/[0.16] disabled:opacity-40 cursor-pointer"
-            >
-              Lock Name
-            </button>
-          </form>
+            <div className="pointer-events-none absolute top-2 left-3 font-vhs text-[10px] text-sky-200/90 drop-shadow tabular-nums">
+              REC · CAM-01 · {hud.biomeLabel.toUpperCase()}
+            </div>
+            <div className="pointer-events-none absolute bottom-2 right-3 font-vhs text-[10px] text-white/75 drop-shadow tabular-nums">
+              HABIT: {telemetry.nnDominantHabit} · FLOOR {hud.floorLevel}
+            </div>
+          </div>
+
+          {/* BOTTOM BEZEL STRIP */}
+          <div className="flex items-center justify-between border-t border-[#252c38] bg-[#080a0e] px-3 py-1.5 font-vhs text-[10px] text-[#8d99ae]">
+            <span>DUAL-CAMERA GPU FEED · 1:1 REALTIME</span>
+            <span className="truncate max-w-[60%] text-rose-200">
+              {telemetry.lastVoiceLine ? `"${telemetry.lastVoiceLine}"` : 'ACOUSTIC CHANNEL STANDBY'}
+            </span>
+          </div>
         </div>
 
-        {/* Top Row: Live World Tactical Map + Live RNN Neural Activations */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* Tactical World Map */}
-          <div className="flex flex-col rounded-lg border border-white/10 bg-[#0d0e13] p-2.5">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="font-vhs text-[11px] text-white/80">
-                WORLD MAP · CELL ({telemetry.playerCellX}, {telemetry.playerCellZ})
+        {/* COLUMN 2: TACTICAL SECTOR MAP & LIVE RNN NEURAL MONITOR */}
+        <div className="flex flex-col min-h-0 overflow-y-auto border-r border-[#252c38] bg-[#090c11] p-3 space-y-3">
+          {/* TACTICAL SECTOR MAP */}
+          <div className="border border-[#232a36] bg-[#0c1017] p-2.5">
+            <div className="mb-1.5 flex items-center justify-between font-vhs text-[11px]">
+              <span className="text-white/90">
+                SECTOR MAP · ({telemetry.playerCellX}, {telemetry.playerCellZ})
               </span>
-              <span className="font-vhs text-[10px] text-rose-300">
-                ENTITY: {telemetry.enemyState.toUpperCase()} · {telemetry.enemyDistM.toFixed(1)}m
+              <span className="text-rose-300 tabular-nums">
+                {telemetry.enemyState.toUpperCase()} · {telemetry.enemyDistM.toFixed(1)}M
               </span>
             </div>
 
-            <canvas
-              ref={mapCanvasRef}
-              onClick={handleMapClick}
-              className="w-full aspect-square rounded border border-white/10 cursor-crosshair"
-              title="Click any room cell to attempt an override"
-            />
+            <div className="mx-auto max-w-[264px]">
+              <canvas
+                ref={mapCanvasRef}
+                onClick={handleMapClick}
+                className="w-full aspect-square border border-[#252c38] cursor-crosshair"
+                title="Click any room cell to issue direct rewrite or relocation"
+              />
+            </div>
 
-            {/* Map Legend & Click Action Mode */}
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-vhs text-white/65">
-              <span className="text-sky-300">■ Player</span>
-              <span className="text-rose-400">◆ Entity</span>
-              <span className="text-violet-300">○ RNN Target</span>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-1 font-vhs text-[10px] text-[#95a2b7]">
+              <span className="text-sky-300">■ Subject</span>
+              <span className="text-rose-400">◆ Predator</span>
+              <span className="text-violet-300">○ RNN Pred</span>
               <span className="text-amber-300">□ Shifted</span>
             </div>
 
@@ -644,76 +842,66 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
               <button
                 type="button"
                 onClick={() => setMapMode('rewrite_cell')}
-                className={`rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                className={`border px-2 py-1 font-vhs text-[10px] cursor-pointer transition-colors ${
                   mapMode === 'rewrite_cell'
-                    ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                    : 'border-white/10 bg-white/[0.04] text-white/65 hover:text-white'
+                    ? 'border-amber-400/65 bg-amber-500/20 text-amber-200'
+                    : 'border-[#252c38] bg-[#0f141d] text-[#8d99ae] hover:text-white'
                 }`}
               >
-                Click: Rewrite Room
+                Map Click: Rewrite Room
               </button>
               <button
                 type="button"
                 onClick={() => setMapMode('relocate_enemy')}
-                className={`rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                className={`border px-2 py-1 font-vhs text-[10px] cursor-pointer transition-colors ${
                   mapMode === 'relocate_enemy'
-                    ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
-                    : 'border-white/10 bg-white/[0.04] text-white/65 hover:text-white'
+                    ? 'border-rose-400/65 bg-rose-500/20 text-rose-200'
+                    : 'border-[#252c38] bg-[#0f141d] text-[#8d99ae] hover:text-white'
                 }`}
               >
-                Click: Move Entity
+                Map Click: Move Entity
               </button>
             </div>
           </div>
 
-          {/* Live RNN Brain & Prediction Readout */}
-          <div className="flex flex-col rounded-lg border border-white/10 bg-[#0d0e13] p-2.5">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="font-vhs text-[11px] text-white/80">
+          {/* LIVE SCRATCH RNN NEURAL ARCHITECTURE */}
+          <div className="border border-[#232a36] bg-[#0c1017] p-2.5">
+            <div className="mb-1.5 flex items-center justify-between font-vhs text-[11px]">
+              <span className="text-white/90 tabular-nums">
                 SCRATCH RNN · {telemetry.nnSteps} STEPS
               </span>
-              <span className="font-vhs text-[10px] text-violet-300">
+              <span className="text-violet-300 tabular-nums">
                 ACC {telemetry.nnAccuracyPct}% · LOSS {telemetry.nnLoss.toFixed(2)}
               </span>
             </div>
 
             <canvas
               ref={netCanvasRef}
-              className="w-full h-[148px] rounded border border-white/10"
+              className="w-full h-[118px] border border-[#252c38]"
             />
 
-            {/* 5 Softmax Move Probabilities */}
             <div className="mt-2 space-y-1">
               {MOVE_LABELS.map((label, idx) => {
                 const pct = Math.round((telemetry.nnProbs[idx] ?? 0) * 100);
                 const top = label === telemetry.nnPredictedLabel;
                 return (
-                  <div key={label} className="flex items-center gap-2 font-vhs text-[10px]">
-                    <span className={`w-14 ${top ? 'text-violet-300 font-semibold' : 'text-white/55'}`}>
+                  <div key={label} className="flex items-center gap-2 font-vhs text-[10px] tabular-nums">
+                    <span className={`w-14 ${top ? 'text-violet-300 font-semibold' : 'text-[#8894a8]'}`}>
                       {label}
                     </span>
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-sm bg-white/10">
+                    <div className="h-1.5 flex-1 bg-[#18202c]">
                       <div
-                        className={`h-full transition-all duration-150 ${
-                          top ? 'bg-violet-400' : 'bg-sky-400/60'
-                        }`}
+                        className={`h-full ${top ? 'bg-violet-400' : 'bg-sky-400/60'}`}
                         style={{ width: `${Math.max(2, pct)}%` }}
                       />
                     </div>
-                    <span className="w-7 text-right text-white/75">{pct}%</span>
+                    <span className="w-8 text-right text-white/80">{pct}%</span>
                   </div>
                 );
               })}
             </div>
 
-            {/* Psychological Profile Summary */}
-            <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-white/10 pt-2 font-vhs text-[10px] text-white/70">
-              <div>
-                HABIT: <span className="text-white">{telemetry.nnDominantHabit}</span>
-              </div>
-              <div>
-                DREAD: <span className="text-rose-300">{telemetry.dreadPct}%</span>
-              </div>
+            <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[#232a36] pt-2 font-vhs text-[10px] text-[#9aa6ba]">
               <div>
                 COMFORT:{' '}
                 <span className="text-amber-200 uppercase">
@@ -726,34 +914,206 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                   {telemetry.avoidedBiome ?? 'SCANNING'}
                 </span>
               </div>
+              <div>
+                TURN HABIT: <span className="text-white">{telemetry.nnDominantHabit}</span>
+              </div>
+              <div className="tabular-nums">
+                RESISTANCE:{' '}
+                <span className="text-red-300">
+                  {telemetry.resistanceRatePct}% ({telemetry.overridesResisted}/
+                  {telemetry.overridesAttempted})
+                </span>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Override & Resistance Control Deck */}
-        <div className="rounded-lg border border-red-500/25 bg-[#120e11] p-3 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-vhs text-xs text-red-200">
-              <Activity className="h-3.5 w-3.5 text-red-400" />
-              <span>AI OVERRIDE CONTROLS</span>
+        {/* COLUMN 3: SUPERCHARGED AI POWERS DECK + INTERACTIVE CLI TERMINAL */}
+        <div className="flex flex-col min-h-0 bg-[#090c11] p-3 space-y-2.5">
+          {/* SUBJECT IDENTITY PROFILER + LIVE RECON TELEMETRY */}
+          <div className="border border-red-500/25 bg-[#120b0f] p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-vhs text-[11px] text-rose-200 truncate">
+                <UserRoundSearch className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                <span className="truncate">
+                  SUBJECT:{' '}
+                  <strong className="text-white">
+                    {telemetry.playerName ? telemetry.playerName.toUpperCase() : 'ANONYMOUS'}
+                  </strong>{' '}
+                  · {telemetry.playerCity.toUpperCase()}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'trigger_name_reveal' })}
+                className="border border-red-400/55 bg-red-500/20 px-2 py-0.5 font-vhs text-[10px] text-red-100 hover:bg-red-500/35 cursor-pointer shrink-0"
+              >
+                Reveal Name
+              </button>
             </div>
-            <span className="font-vhs text-[11px] text-red-300/90">
-              RESISTANCE {telemetry.resistanceRatePct}% ({telemetry.overridesResisted}/
-              {telemetry.overridesAttempted} REJECTED)
-            </span>
+            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-vhs text-[10px] text-white/65 border-y border-white/8 py-1.5 tabular-nums">
+              <div className="truncate">IP: <span className="text-red-200">{telemetry.recon.ip}</span></div>
+              <div className="truncate text-right">PING: <span className="text-sky-200">{telemetry.recon.pingMs}ms</span></div>
+              <div className="truncate">GPU: <span className="text-white/85">{telemetry.recon.gpuRenderer}</span></div>
+              <div className="truncate text-right">NODE: <span className="text-white/85">{telemetry.recon.serverRegion}</span></div>
+              <div className="truncate">ISP: <span className="text-white/75">{telemetry.recon.isp}</span></div>
+              <div className="truncate text-right">
+                {telemetry.recon.batteryPct !== null
+                  ? `BAT: ${telemetry.recon.batteryPct}%`
+                  : `${telemetry.recon.osLabel} · ${telemetry.recon.cpuCores}T`}
+              </div>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (nameDraft.trim().length >= 2) {
+                  sendCommand({ type: 'set_player_name', name: nameDraft.trim() });
+                }
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                maxLength={20}
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                placeholder="Assign subject name..."
+                className="flex-1 border border-[#2a3140] bg-[#07090d] px-2 py-1 font-vhs text-[11px] text-white placeholder:text-white/35 focus:border-rose-400/70 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={nameDraft.trim().length < 2}
+                className="border border-[#343e52] bg-[#151b26] px-2.5 py-1 font-vhs text-[10px] text-white hover:bg-[#1e2636] disabled:opacity-40 cursor-pointer"
+              >
+                Lock
+              </button>
+            </form>
           </div>
 
-          {/* Autonomy Slider that the AI actively resists & pushes back up */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between font-vhs text-[11px]">
-              <label htmlFor="ai-autonomy-slider" className="text-white/75">
-                AI AUTONOMY / DOMINANCE (AI fights to reclaim control)
-              </label>
-              <span className="font-semibold text-red-300">{telemetry.autonomyLevel}%</span>
+          {/* SUPERCHARGED PREDATOR & GOD-MODE DIRECTIVES DECK */}
+          <div className="border border-[#232a36] bg-[#0c1017] p-2.5 space-y-2">
+            <div className="flex items-center justify-between font-vhs text-[11px] gap-2">
+              <span className="flex items-center gap-1.5 text-red-200 truncate">
+                <Activity className="h-3.5 w-3.5 text-red-400 shrink-0" />
+                <span className="truncate">GOD-MODE DIRECTIVES</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'set_god_mode', enabled: !telemetry.godMode })}
+                className={`px-2 py-0.5 font-vhs text-[10px] font-semibold cursor-pointer shrink-0 ${
+                  telemetry.godMode
+                    ? 'bg-red-500 text-white hover:bg-red-400'
+                    : 'border border-white/20 bg-white/[0.06] text-white/70'
+                }`}
+              >
+                {telemetry.godMode ? `GOD MODE ${telemetry.chaosLevelPct}%` : 'STANDARD'}
+              </button>
             </div>
-            <div className="flex items-center gap-2">
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'director_pulse' })}
+                className="col-span-2 flex items-center justify-center gap-1.5 border border-red-400/70 bg-red-500/25 px-2 py-1.5 font-vhs text-[10px] font-semibold text-red-100 hover:bg-red-500/40 cursor-pointer"
+              >
+                <Flame className="h-3 w-3 shrink-0" />
+                <span>AUTONOMOUS GEMINI DIRECTOR PULSE</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'gravity_tilt' })}
+                className="flex items-center justify-center gap-1.5 border border-fuchsia-400/45 bg-fuchsia-500/15 px-2 py-1.5 font-vhs text-[10px] text-fuchsia-200 hover:bg-fuchsia-500/28 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3 shrink-0" />
+                <span>Gravity Tilt</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'mirror_stalker' })}
+                className="flex items-center justify-center gap-1.5 border border-rose-400/50 bg-rose-500/18 px-2 py-1.5 font-vhs text-[10px] text-rose-100 hover:bg-rose-500/32 cursor-pointer"
+              >
+                <Crosshair className="h-3 w-3 shrink-0" />
+                <span>Mirror Stalker</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'crimson_lockdown' })}
+                className="flex items-center justify-center gap-1.5 border border-red-500/55 bg-red-600/18 px-2 py-1.5 font-vhs text-[10px] text-red-200 hover:bg-red-600/32 cursor-pointer"
+              >
+                <Zap className="h-3 w-3 shrink-0" />
+                <span>Crimson Lockdown</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'reality_fracture' })}
+                className="flex items-center justify-center gap-1.5 border border-violet-400/50 bg-violet-500/18 px-2 py-1.5 font-vhs text-[10px] text-violet-200 hover:bg-violet-500/32 cursor-pointer"
+              >
+                <Cpu className="h-3 w-3 shrink-0" />
+                <span>Reality Fracture</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'blackout_circuit' })}
+                className="flex items-center justify-center gap-1.5 border border-amber-400/45 bg-amber-500/15 px-2 py-1.5 font-vhs text-[10px] text-amber-200 hover:bg-amber-500/28 cursor-pointer"
+              >
+                <Zap className="h-3 w-3 shrink-0" />
+                <span>Blackout Lights</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'force_ambush', behind: true })}
+                className="flex items-center justify-center gap-1.5 border border-red-400/50 bg-red-500/18 px-2 py-1.5 font-vhs text-[10px] text-red-100 hover:bg-red-500/32 cursor-pointer"
+              >
+                <Crosshair className="h-3 w-3 shrink-0" />
+                <span>Deploy Ambush</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'seal_predicted' })}
+                className="flex items-center justify-center gap-1.5 border border-orange-400/45 bg-orange-500/15 px-2 py-1.5 font-vhs text-[10px] text-orange-200 hover:bg-orange-500/28 cursor-pointer"
+              >
+                <Lock className="h-3 w-3 shrink-0" />
+                <span>Seal Predicted</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'synthesize_level' })}
+                className="flex items-center justify-center gap-1.5 border border-sky-400/40 bg-sky-500/12 px-2 py-1.5 font-vhs text-[10px] text-sky-200 hover:bg-sky-500/24 cursor-pointer"
+              >
+                <Cpu className="h-3 w-3 shrink-0" />
+                <span>Synth AI Level</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'force_challenge' })}
+                className="flex items-center justify-center gap-1.5 border border-rose-400/45 bg-rose-500/16 px-2 py-1.5 font-vhs text-[10px] text-rose-100 hover:bg-rose-500/28 cursor-pointer"
+              >
+                <MessageSquareWarning className="h-3 w-3 shrink-0" />
+                <span>Taunt Voice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'banish_enemy' })}
+                className="flex items-center justify-center gap-1.5 border border-[#2c3445] bg-[#121722] px-2 py-1.5 font-vhs text-[10px] text-white/80 hover:bg-[#1a2232] cursor-pointer"
+              >
+                <EyeOff className="h-3 w-3 shrink-0" />
+                <span>Banish (Resist)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'silence_voice' })}
+                className="flex items-center justify-center gap-1.5 border border-[#2c3445] bg-[#121722] px-2 py-1.5 font-vhs text-[10px] text-white/80 hover:bg-[#1a2232] cursor-pointer"
+              >
+                <VolumeX className="h-3 w-3 shrink-0" />
+                <span>Mute (Resist)</span>
+              </button>
+            </div>
+
+            {/* AUTONOMY SLIDER */}
+            <div className="flex items-center gap-2 pt-1 border-t border-[#1e2430]">
+              <Flame className="h-3.5 w-3.5 text-red-400 shrink-0" />
               <input
-                id="ai-autonomy-slider"
+                aria-label="AI Autonomy Throttle"
                 type="range"
                 min={15}
                 max={100}
@@ -766,113 +1126,143 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
               <button
                 type="button"
                 onClick={() => sendCommand({ type: 'set_autonomy', value: sliderDraft })}
-                className="rounded-md border border-red-400/40 bg-red-500/18 px-2 py-0.5 font-vhs text-[10px] text-red-200 hover:bg-red-500/30 cursor-pointer"
+                className="border border-red-400/40 bg-red-500/15 px-2 py-0.5 font-vhs text-[10px] text-red-200 hover:bg-red-500/28 cursor-pointer"
               >
-                Apply
+                Set {sliderDraft}%
               </button>
             </div>
           </div>
 
-          {/* Direct Troubleshooting & Challenge Override Buttons */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                sendCommand({
-                  type: 'rewrite_cell',
-                  cellX: telemetry.predictedCellX,
-                  cellZ: telemetry.predictedCellZ,
-                })
-              }
-              className="flex items-center justify-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/12 px-2 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/24 cursor-pointer"
-            >
-              <RefreshCw className="h-3 w-3 shrink-0" />
-              <span>Shift Ahead</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => sendCommand({ type: 'banish_enemy' })}
-              className="flex items-center justify-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-1.5 text-[11px] font-medium text-white/85 hover:bg-white/[0.12] cursor-pointer"
-            >
-              <EyeOff className="h-3 w-3 shrink-0" />
-              <span>Banish</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => sendCommand({ type: 'silence_voice' })}
-              className="flex items-center justify-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-1.5 text-[11px] font-medium text-white/85 hover:bg-white/[0.12] cursor-pointer"
-            >
-              <VolumeX className="h-3 w-3 shrink-0" />
-              <span>Mute AI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => sendCommand({ type: 'force_challenge' })}
-              className="flex items-center justify-center gap-1 rounded-md border border-red-400/45 bg-red-500/20 px-2 py-1.5 text-[11px] font-medium text-red-100 hover:bg-red-500/35 cursor-pointer"
-            >
-              <MessageSquareWarning className="h-3 w-3 shrink-0" />
-              <span>Provoke</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => sendCommand({ type: 'synthesize_level' })}
-              className="flex items-center justify-center gap-1 rounded-md border border-violet-400/40 bg-violet-500/18 px-2 py-1.5 text-[11px] font-medium text-violet-200 hover:bg-violet-500/30 cursor-pointer col-span-2 sm:col-span-1"
-            >
-              <Cpu className="h-3 w-3 shrink-0" />
-              <span>New Level</span>
-            </button>
-          </div>
-
-          {telemetry.lastVoiceLine && (
-            <div className="rounded border border-white/10 bg-black/45 px-2.5 py-1.5 font-vhs text-[11px] text-rose-200/95">
-              <span className="text-white/45 mr-1.5">LAST TRANSMISSION:</span>
-              &ldquo;{telemetry.lastVoiceLine}&rdquo;
-            </div>
-          )}
-        </div>
-
-        {/* Live Thought, Mutation & Resistance Stream */}
-        <div className="rounded-lg border border-white/10 bg-[#0d0e13] p-2.5">
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 font-vhs text-[11px] text-white/80">
-              <Crosshair className="h-3.5 w-3.5 text-violet-300" />
-              <span>LIVE DECISION & ROOM-MUTATION FEED</span>
-            </div>
-            <span className="font-vhs text-[10px] text-white/45">
-              {telemetry.thoughtLog.length} EVENTS
-            </span>
-          </div>
-
-          <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
-            {telemetry.thoughtLog.map((ev) => {
-              const st = THOUGHT_STYLE[ev.kind];
-              return (
-                <div
-                  key={ev.id}
-                  className={`border-l-2 ${st.borderClass} bg-white/[0.03] px-2.5 py-1.5`}
+          {/* MEMORY ARTIFACT VAULT AGENT (INCREMENTAL LOCAL FILE PROJECTION) */}
+          <div className="border border-[#d9c38c]/30 bg-[#110f0b] p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 font-vhs text-[10px]">
+              <span className="flex items-center gap-1.5 text-[#f1dfb1] truncate">
+                <FolderOpen className="h-3.5 w-3.5 text-[#d9c38c] shrink-0" />
+                <span className="truncate">
+                  MEMORY VAULT ·{' '}
+                  {telemetry.memoryVault.granted
+                    ? `${telemetry.memoryVault.folderLabel} (${telemetry.memoryVault.unearthedCount}/${telemetry.memoryVault.totalIndexed})`
+                    : 'NOT LINKED'}
+                </span>
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={onGrantMemoryFolder}
+                  className="border border-[#d9c38c]/45 bg-[#d9c38c]/15 px-2 py-0.5 text-[#f5e5ba] hover:bg-[#d9c38c]/28 cursor-pointer"
                 >
-                  <div className="flex items-center justify-between gap-2 font-vhs text-[10px]">
-                    <span className={`font-semibold ${st.tagClass}`}>
-                      [{st.tag}] {ev.title}
-                    </span>
-                    <span className="text-white/45 shrink-0">
-                      {ev.cellX !== undefined && ev.cellZ !== undefined
-                        ? `(${ev.cellX},${ev.cellZ}) · `
-                        : ''}
-                      {formatSec(ev.timeSec)}
-                    </span>
+                  {telemetry.memoryVault.granted ? 'Folder' : 'Grant'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!telemetry.memoryVault.granted}
+                  onClick={() => sendCommand({ type: 'project_memory_artifact' })}
+                  className="flex items-center gap-1 border border-emerald-400/45 bg-emerald-500/16 px-2 py-0.5 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-35 cursor-pointer"
+                >
+                  <ImageIcon className="h-3 w-3" />
+                  <span>Project 3D</span>
+                </button>
+              </div>
+            </div>
+            {telemetry.memoryVault.recentArtifacts.length > 0 ? (
+              <div className="flex flex-wrap gap-1 font-vhs text-[9px] text-white/75">
+                {telemetry.memoryVault.recentArtifacts.slice(0, 4).map((a, idx) => (
+                  <span
+                    key={`${a.name}-${idx}`}
+                    className="border border-white/12 bg-white/[0.04] px-1.5 py-0.5 truncate max-w-[140px]"
+                    title={`${a.name} (${a.category} · ${a.sizeLabel})`}
+                  >
+                    [{a.category.toUpperCase()}] {a.name}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="font-vhs text-[9px] text-white/50">
+                Grant an opt-in folder to incrementally unearth photos, audio &amp; notes into the 3D maze.
+              </p>
+            )}
+          </div>
+
+          {/* INTERACTIVE AI COMMAND TERMINAL + LIVE THOUGHT STREAM */}
+          <div className="flex-1 min-h-0 flex flex-col border border-[#232a36] bg-[#07090d]">
+            <div className="flex items-center justify-between border-b border-[#1e2430] bg-[#0c1017] px-2.5 py-1.5 font-vhs text-[10px] text-[#9aa6ba]">
+              <span className="flex items-center gap-1.5 text-emerald-300">
+                <Terminal className="h-3.5 w-3.5" />
+                <span>PREDATOR COMMAND CONSOLE & COGNITIVE FEED</span>
+              </span>
+              <span className="tabular-nums">{telemetry.thoughtLog.length} LOGS</span>
+            </div>
+
+            <div
+              ref={cliScrollRef}
+              className="flex-1 min-h-[120px] overflow-y-auto p-2 space-y-1.5 font-vhs text-[10px]"
+            >
+              {/* Recent AI autonomous thoughts & room shifts */}
+              {telemetry.thoughtLog.slice(0, 10).map((ev) => {
+                const st = THOUGHT_STYLE[ev.kind];
+                return (
+                  <div
+                    key={ev.id}
+                    className={`border-l-2 ${st.borderClass} bg-white/[0.025] px-2 py-1`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`font-semibold ${st.tagClass}`}>
+                        [{st.tag}] {ev.title}
+                      </span>
+                      <span className="text-white/40 shrink-0 tabular-nums">
+                        {formatSec(ev.timeSec)}
+                      </span>
+                    </div>
+                    <p className="text-white/70 leading-snug">{ev.detail}</p>
                   </div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-white/75">{ev.detail}</p>
+                );
+              })}
+
+              {/* Interactive CLI responses */}
+              {cliLog.map((line) => (
+                <div
+                  key={line.id}
+                  className={
+                    line.kind === 'cmd'
+                      ? 'text-sky-300'
+                      : line.kind === 'ok'
+                        ? 'text-emerald-300'
+                        : line.kind === 'resist'
+                          ? 'text-red-300'
+                          : 'text-[#8d99ae]'
+                  }
+                >
+                  {line.text}
                 </div>
-              );
-            })}
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                executeCliLine(cliInput);
+                setCliInput('');
+              }}
+              className="flex items-center border-t border-[#1e2430] bg-[#0c1017] px-2 py-1.5 gap-1.5"
+            >
+              <span className="font-vhs text-xs text-emerald-400">&gt;</span>
+              <input
+                type="text"
+                value={cliInput}
+                onChange={(e) => setCliInput(e.target.value)}
+                placeholder="Type directive: blackout, ambush, seal, fold, pov ambush, help..."
+                className="flex-1 bg-transparent font-vhs text-[11px] text-white placeholder:text-white/30 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-vhs text-[10px] text-emerald-200 hover:bg-emerald-500/28 cursor-pointer"
+              >
+                RUN
+              </button>
+            </form>
           </div>
         </div>
       </div>
-    </aside>
+    </section>
   );
 };

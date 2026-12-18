@@ -1,0 +1,276 @@
+/**
+ * THRESHOLD — Native Hardware-Accelerated Windows Desktop (.EXE) Shell
+ *
+ * Performance & 60 FPS Graphics Architecture:
+ * - Forces hardware GPU rasterization, zero-copy texture uploads, and ignores software GPU blocklists
+ *   so Three.js ACES Filmic PBR lighting & shadows stay locked at a silky 60 FPS without reducing visuals.
+ * - Provides an opt-in native Folder Dialog (`threshold:pick-memory-folder`) that reads ONLY the folder
+ *   explicitly chosen by the player (never covertly scans C:\ or system drives), streaming local
+ *   image/audio/text artifacts directly to RAM with zero external uploads.
+ */
+const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+
+// Force full GPU acceleration for stable 60 FPS at full graphics fidelity
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-webgl');
+app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
+
+const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac']);
+const TEXT_EXTS = new Set([
+  'txt', 'md', 'json', 'csv', 'log', 'ts', 'tsx', 'js', 'py', 'html', 'css', 'xml', 'yaml', 'yml', 'ini',
+]);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+const DOC_EXTS = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx']);
+const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz']);
+
+const MIME_MAP = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+};
+
+function classifyExt(ext) {
+  if (IMAGE_EXTS.has(ext)) return 'image';
+  if (AUDIO_EXTS.has(ext)) return 'audio';
+  if (TEXT_EXTS.has(ext)) return 'text';
+  if (VIDEO_EXTS.has(ext)) return 'video';
+  if (DOC_EXTS.has(ext)) return 'document';
+  if (ARCHIVE_EXTS.has(ext)) return 'archive';
+  return 'other';
+}
+
+function getMimeForExt(ext) {
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'bmp') return 'image/bmp';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'mp3') return 'audio/mpeg';
+  if (ext === 'wav') return 'audio/wav';
+  if (ext === 'ogg') return 'audio/ogg';
+  if (ext === 'm4a') return 'audio/mp4';
+  return 'application/octet-stream';
+}
+
+/**
+ * Safely walks ONLY the user-chosen opt-in directory (capped at depth 4 & 400 files).
+ * Never scans C:\Windows, Program Files, or hidden OS directories.
+ */
+function walkOptInFolder(rootDir, currentDir, depth, out) {
+  if (depth > 4 || out.length >= 400) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (out.length >= 400) break;
+    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === '$RECYCLE.BIN') {
+      continue;
+    }
+    const fullPath = path.join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      walkOptInFolder(rootDir, fullPath, depth + 1, out);
+    } else if (entry.isFile()) {
+      try {
+        const stat = fs.statSync(fullPath);
+        const ext = (entry.name.split('.').pop() || '').toLowerCase();
+        const category = classifyExt(ext);
+        const relPath = path.relative(rootDir, fullPath);
+        const item = {
+          name: entry.name,
+          relativePath: relPath,
+          sizeBytes: stat.size,
+          lastModified: stat.mtimeMs,
+          mimeType: getMimeForExt(ext),
+        };
+
+        // Preload compact local previews for images/audio/text (strictly local IPC -> RAM, never uploaded!)
+        if (category === 'image' && stat.size <= 8 * 1024 * 1024) {
+          const b64 = fs.readFileSync(fullPath).toString('base64');
+          item.dataUrl = `data:${getMimeForExt(ext)};base64,${b64}`;
+        } else if (category === 'audio' && stat.size <= 10 * 1024 * 1024) {
+          const b64 = fs.readFileSync(fullPath).toString('base64');
+          item.dataUrl = `data:${getMimeForExt(ext)};base64,${b64}`;
+        } else if (category === 'text' && stat.size <= 256 * 1024) {
+          const raw = fs.readFileSync(fullPath, 'utf8');
+          item.textExcerpt = raw.replace(/\s+/g, ' ').trim().slice(0, 180);
+        }
+
+        out.push(item);
+      } catch {
+        // Skip unreadable files cleanly
+      }
+    }
+  }
+}
+
+function startStaticDistServer(distDir) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = (req.url || '/').split('?')[0];
+      if (reqUrl === '/api/desktop-build-status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ready: false,
+            fileName: 'THRESHOLD-Windows-x64.zip',
+            sizeMb: null,
+            downloadUrl: '/api/download-windows-exe',
+          }),
+        );
+        return;
+      }
+
+      if (reqUrl === '/api/telemetry') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ip: '127.0.0.1 (DESKTOP)',
+            city: 'Local Host',
+            region: process.platform.toUpperCase(),
+            country: 'LOCAL',
+            isp: 'Desktop Native Runtime',
+            asn: 'OFFLINE',
+            latitude: null,
+            longitude: null,
+            geoSource: 'desktop-native',
+            server: {
+              host: 'THRESHOLD.exe (Local)',
+              protocol: 'http',
+              nodeHostname: require('os').hostname(),
+              region: 'DESKTOP-EXE',
+              serviceName: 'threshold-desktop',
+              runtime: `Electron ${process.versions.electron} · Node ${process.versions.node}`,
+              aiEngineOnline: false,
+              serverTimeIso: new Date().toISOString(),
+              lookupMs: 1,
+            },
+          }),
+        );
+        return;
+      }
+
+      const rel = reqUrl === '/' ? 'index.html' : reqUrl.replace(/^\/+/, '');
+      let filePath = path.join(distDir, rel);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(distDir, 'index.html');
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_MAP[ext] || 'application/octet-stream' });
+      fs.createReadStream(filePath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+let staticServer = null;
+let mainWindow = null;
+
+async function createWindow() {
+  const win = new BrowserWindow({
+    width: 1600,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 640,
+    backgroundColor: '#050608',
+    title: 'THRESHOLD · Liminal Survival Horror',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+
+  const devUrl = process.env.THRESHOLD_DEV_URL;
+  if (devUrl) {
+    await win.loadURL(devUrl);
+  } else {
+    const distDir = path.join(__dirname, '..', 'dist');
+    const started = await startStaticDistServer(distDir);
+    staticServer = started.server;
+    await win.loadURL(`http://127.0.0.1:${started.port}/`);
+  }
+}
+
+ipcMain.handle('threshold:set-display-mode', async (_evt, mode) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (mode === 'fullscreen') {
+    mainWindow.setFullScreen(true);
+  } else if (mode === 'borderless') {
+    mainWindow.setFullScreen(false);
+    mainWindow.maximize();
+  } else {
+    mainWindow.setFullScreen(false);
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  }
+  return true;
+});
+
+ipcMain.handle('threshold:set-window-resolution', async (_evt, payload) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const w = Math.max(1024, Math.min(3840, Number(payload?.width) || 1600));
+  const h = Math.max(640, Math.min(2160, Number(payload?.height) || 900));
+  if (mainWindow.isFullScreen()) mainWindow.setFullScreen(false);
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  mainWindow.setContentSize(w, h);
+  mainWindow.center();
+  return true;
+});
+
+ipcMain.handle('threshold:pick-memory-folder', async () => {
+  const result = await dialog.showOpenDialog({
+    title: 'Select Memory Artifact Folder (Opt-In · Processed 100% Locally)',
+    properties: ['openDirectory'],
+  });
+  if (result.canceled || !result.filePaths.length) {
+    return null;
+  }
+  const chosenDir = result.filePaths[0];
+  const files = [];
+  walkOptInFolder(chosenDir, chosenDir, 0, files);
+  return {
+    folderName: path.basename(chosenDir) || chosenDir,
+    files,
+  };
+});
+
+app.whenReady().then(() => {
+  void createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (staticServer) {
+    try {
+      staticServer.close();
+    } catch {
+      // Ignore
+    }
+  }
+  if (process.platform !== 'darwin') app.quit();
+});

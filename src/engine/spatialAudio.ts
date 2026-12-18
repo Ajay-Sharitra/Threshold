@@ -1249,10 +1249,10 @@ export class LiminalSpatialAudio {
   }
 
   /**
-   * ZERO-LAG BINAURAL CLOSE-EAR HORROR WHISPER & GHOSTLY PRESENCE BED:
-   * Uses a StereoPannerNode (0% CPU) + pre-baked breath buffer + subtle low dissonant shadow-voice
-   * harmonic + shared haunted slapback echo — ZERO per-event WaveShapers, ZERO leaked Delays,
-   * ZERO harsh buzzing static drowning out the chilling spoken voice!
+   * ZERO-LAG DISTORTED HORROR TRANSMISSION & RING-MODULATED WHISPER BED:
+   * Wraps spoken voice shards in an unsettling dead-radio / demonic ring-modulated formant carrier,
+   * close-ear cold breath, and brief analog tape-head static sputters — routed through the ONE shared
+   * `gritSend` overdrive bus & `echoSend`/`reverbNode` (ZERO per-call WaveShaper allocations, 0 lag!).
    */
   public playBinauralWhisperBed(
     _playerPos: THREE.Vector3,
@@ -1262,29 +1262,98 @@ export class LiminalSpatialAudio {
     harsh: boolean,
     gainScale = 1.0,
   ): void {
-    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.breathNoiseBuf || !this.enabled) return;
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.masterMixBus ||
+      !this.reverbNode ||
+      !this.breathNoiseBuf ||
+      !this.whiteNoiseBuf ||
+      !this.enabled
+    ) {
+      return;
+    }
     if (this.ctx.state !== 'running') return;
 
     const t = this.ctx.currentTime;
-    const dur = Math.min(3.8, Math.max(1.2, durationSec));
+    const dur = Math.min(3.4, Math.max(1.1, durationSec));
 
     const stereo = this.ctx.createStereoPanner();
-    stereo.pan.value = Math.max(-0.92, Math.min(0.92, earSide * 0.86));
+    stereo.pan.value = Math.max(-0.92, Math.min(0.92, earSide * 0.88));
 
-    // 1. Intimate close-ear airy whisper breath (creepy vocal-tract formant sweep, zero static harshness!)
+    // 1. Corrupted dead-radio static burst at onset + tail (eerie broken intercom squelch)
+    for (const [offset, burstDur, amp] of [
+      [0.0, 0.085, harsh ? 0.16 : 0.1],
+      [Math.max(0.2, dur - 0.14), 0.11, harsh ? 0.13 : 0.08],
+    ] as const) {
+      const clickSrc = this.ctx.createBufferSource();
+      clickSrc.buffer = this.whiteNoiseBuf;
+      const radioBp = this.ctx.createBiquadFilter();
+      radioBp.type = 'bandpass';
+      radioBp.frequency.value = 1850 + Math.random() * 650;
+      radioBp.Q.value = 4.2;
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(0.0005, t + offset);
+      cg.gain.linearRampToValueAtTime(amp * gainScale, t + offset + 0.012);
+      cg.gain.exponentialRampToValueAtTime(0.0005, t + offset + burstDur);
+      clickSrc.connect(radioBp);
+      radioBp.connect(cg);
+      cg.connect(stereo);
+      clickSrc.start(t + offset, Math.random() * 0.9, burstDur + 0.02);
+    }
+
+    // 2. Ring-modulated dark vocal formant carrier (creepy distorted inhuman throat resonance!)
+    const carrier = this.ctx.createOscillator();
+    carrier.type = 'sawtooth';
+    const baseFreq = harsh ? 64 + Math.random() * 14 : 82 + Math.random() * 14;
+    carrier.frequency.setValueAtTime(baseFreq, t);
+    carrier.frequency.exponentialRampToValueAtTime(baseFreq * 0.68, t + dur);
+
+    const ringMod = this.ctx.createOscillator();
+    ringMod.type = 'sine';
+    ringMod.frequency.setValueAtTime(harsh ? 38 + Math.random() * 12 : 27 + Math.random() * 8, t);
+
+    const ringGain = this.ctx.createGain();
+    ringGain.gain.value = 0.5;
+    const modDepth = this.ctx.createGain();
+    modDepth.gain.value = 0.5;
+    ringMod.connect(modDepth);
+    modDepth.connect(ringGain.gain);
+
+    const vocalBp = this.ctx.createBiquadFilter();
+    vocalBp.type = 'bandpass';
+    vocalBp.frequency.setValueAtTime(harsh ? 780 : 620, t);
+    vocalBp.frequency.exponentialRampToValueAtTime(harsh ? 290 : 340, t + dur);
+    vocalBp.Q.value = 3.2;
+
+    const voiceEnv = this.ctx.createGain();
+    voiceEnv.gain.setValueAtTime(0.0005, t);
+    voiceEnv.gain.linearRampToValueAtTime((harsh ? 0.145 : 0.095) * gainScale, t + 0.16);
+    voiceEnv.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+
+    carrier.connect(ringGain);
+    ringGain.connect(vocalBp);
+    vocalBp.connect(voiceEnv);
+    voiceEnv.connect(stereo);
+    carrier.start(t);
+    ringMod.start(t);
+    carrier.stop(t + dur + 0.05);
+    ringMod.stop(t + dur + 0.05);
+
+    // 3. Intimate close-ear cold rasping whisper breath sweeping through vocal formant
     const breathSrc = this.ctx.createBufferSource();
     breathSrc.buffer = this.breathNoiseBuf;
     breathSrc.loop = true;
 
     const formant = this.ctx.createBiquadFilter();
     formant.type = 'bandpass';
-    formant.frequency.setValueAtTime(harsh ? 920 : 1380, t);
-    formant.frequency.exponentialRampToValueAtTime(harsh ? 480 : 720, t + dur);
-    formant.Q.value = 3.8;
+    formant.frequency.setValueAtTime(harsh ? 1050 : 1380, t);
+    formant.frequency.exponentialRampToValueAtTime(harsh ? 460 : 680, t + dur);
+    formant.Q.value = 4.2;
 
     const breathGain = this.ctx.createGain();
     breathGain.gain.setValueAtTime(0.0005, t);
-    breathGain.gain.linearRampToValueAtTime((harsh ? 0.19 : 0.14) * gainScale, t + 0.25);
+    breathGain.gain.linearRampToValueAtTime((harsh ? 0.16 : 0.11) * gainScale, t + 0.2);
     breathGain.gain.exponentialRampToValueAtTime(0.0005, t + dur);
 
     breathSrc.connect(formant);
@@ -1292,39 +1361,11 @@ export class LiminalSpatialAudio {
     breathGain.connect(stereo);
     breathSrc.start(t, Math.random() * 0.5, dur + 0.05);
 
-    // 2. Haunting low ghost-shadow vocal undertone (minor-second whisper-drone crawling beneath the voice)
-    const subA = this.ctx.createOscillator();
-    subA.type = 'triangle';
-    subA.frequency.setValueAtTime(harsh ? 73.4 : 92.5, t);
-    subA.frequency.exponentialRampToValueAtTime(harsh ? 58.0 : 78.0, t + dur);
-
-    const subB = this.ctx.createOscillator();
-    subB.type = 'sine';
-    subB.frequency.setValueAtTime(harsh ? 77.8 : 98.0, t); // chilling semitone rub!
-    subB.frequency.exponentialRampToValueAtTime(harsh ? 61.5 : 82.4, t + dur);
-
-    const subLp = this.ctx.createBiquadFilter();
-    subLp.type = 'lowpass';
-    subLp.frequency.value = harsh ? 340 : 260;
-
-    const subGain = this.ctx.createGain();
-    subGain.gain.setValueAtTime(0.0005, t);
-    subGain.gain.linearRampToValueAtTime((harsh ? 0.13 : 0.08) * gainScale, t + 0.35);
-    subGain.gain.exponentialRampToValueAtTime(0.0005, t + dur);
-
-    subA.connect(subLp);
-    subB.connect(subLp);
-    subLp.connect(subGain);
-    subGain.connect(stereo);
-    subA.start(t);
-    subB.start(t);
-    subA.stop(t + dur + 0.05);
-    subB.stop(t + dur + 0.05);
-
-    stereo.connect(this.masterMixBus);
+    // Route through shared analog overdrive (`gritSend`) + dark concrete reverb + haunted slapback echo!
+    stereo.connect(this.gritSend ?? this.masterMixBus);
     stereo.connect(this.reverbNode);
     if (this.echoSend) stereo.connect(this.echoSend);
-    this.scheduleDisconnect(stereo, (dur + 0.25) * 1000);
+    this.scheduleDisconnect(stereo, (dur + 0.3) * 1000);
   }
 
   /**
@@ -1389,6 +1430,63 @@ export class LiminalSpatialAudio {
     if (this.echoSend) kg.connect(this.echoSend);
     shriek.start(t);
     shriek.stop(t + 0.65);
+  }
+
+  /**
+   * Plays a short, pitch-dropped, distorted 3D echo of an unearthed local user audio file
+   * down the corridor (processed 100% locally in Web Audio, zero external uploads).
+   */
+  public playDistortedUserAudio(audioUrl: string, worldPos: THREE.Vector3): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.enabled) {
+      return;
+    }
+    if (this.ctx.state !== 'running') return;
+
+    const ctx = this.ctx;
+    void fetch(audioUrl)
+      .then((r) => r.arrayBuffer())
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((decoded) => {
+        if (!this.ctx || this.ctx.state !== 'running' || !this.masterMixBus || !this.reverbNode) {
+          return;
+        }
+        const t = this.ctx.currentTime;
+        const maxOffset = Math.max(0, decoded.duration - 4.2);
+        const offset = maxOffset > 0.5 ? Math.random() * maxOffset : 0;
+        const playDur = Math.min(4.2, Math.max(1.2, decoded.duration - offset));
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = decoded;
+        src.playbackRate.setValueAtTime(0.72 + Math.random() * 0.08, t);
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(920, t);
+        bp.frequency.exponentialRampToValueAtTime(420, t + playDur);
+        bp.Q.value = 1.9;
+
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.001, t);
+        env.gain.linearRampToValueAtTime(0.28, t + 0.35);
+        env.gain.setValueAtTime(0.26, t + Math.max(0.4, playDur - 0.65));
+        env.gain.exponentialRampToValueAtTime(0.0008, t + playDur);
+
+        const panner = this.createPanner(3.0, 44.0, 0.95);
+        this.setPannerPos(panner, worldPos.x, worldPos.y + 1.4, worldPos.z);
+
+        src.connect(bp);
+        bp.connect(env);
+        env.connect(panner);
+        panner.connect(this.gritSend ?? this.masterMixBus);
+        panner.connect(this.reverbNode);
+        if (this.echoSend) panner.connect(this.echoSend);
+
+        src.start(t, offset, playDur + 0.05);
+        this.scheduleDisconnect(panner, (playDur + 0.6) * 1000);
+      })
+      .catch(() => {
+        // Ignore undecodable formats cleanly
+      });
   }
 
   public dispose(): void {

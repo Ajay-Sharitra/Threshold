@@ -1,17 +1,20 @@
 import * as THREE from 'three';
 
 /**
- * High-Fidelity Filmic & Retro VHS Camcorder Post-Processing Shader.
- * Preserves razor-sharp 1024px PBR normal-mapped texture detail while adding
- * cinematic contrast/grading, subtle radial lens optics, crisp scanlines,
- * and dynamic glitch distortion during anomalies.
+ * High-FPS Alien: Isolation Filmic + God-Mode Reality Fracture + Crimson Lockdown + 1996 VHS Shader.
+ * Consolidates ACES Filmic tone mapping, linear->sRGB encoding, soft emissive halation,
+ * reality-tear chromatic fracture, emergency crimson dread grade, and VHS optical grain
+ * into ONE fast fullscreen pass.
  */
 export const VhsCamcorderShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uIntensity: { value: 0.52 }, // 0.18 = cinematic sharp, 0.52 = 1996 crisp VHS, 1.15 = degraded tape
+    uIntensity: { value: 0.45 }, // 0.14 = razor-sharp cinematic, 0.45 = 1996 crisp, 1.05 = degraded
     uGlitch: { value: 0.0 },
+    uFracture: { value: 0.0 }, // 0..1 God-Mode reality fracture & horizontal slice tear
+    uCrimson: { value: 0.0 }, // 0..1 Emergency crimson lockdown wash
+    uExposure: { value: 1.12 },
     uResolution: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: /* glsl */ `
@@ -26,6 +29,9 @@ export const VhsCamcorderShader = {
     uniform float uTime;
     uniform float uIntensity;
     uniform float uGlitch;
+    uniform float uFracture;
+    uniform float uCrimson;
+    uniform float uExposure;
     uniform vec2 uResolution;
     varying vec2 vUv;
 
@@ -49,74 +55,123 @@ export const VhsCamcorderShader = {
       return centered * 0.5 + 0.5;
     }
 
+    vec3 acesFilmic(vec3 x) {
+      const float a = 2.51;
+      const float b = 0.03;
+      const float c = 2.43;
+      const float d = 0.59;
+      const float e = 0.14;
+      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    }
+
     void main() {
       float fx = clamp(uIntensity, 0.0, 1.4);
       float vhsAmt = smoothstep(0.22, 1.1, fx);
       float glitch = clamp(uGlitch, 0.0, 1.0);
+      float fracture = clamp(uFracture, 0.0, 1.0);
+      float crimson = clamp(uCrimson, 0.0, 1.0);
 
-      // Gentle optical wide-angle lens curvature (subtle in cinematic, deeper in VHS)
-      vec2 uv = barrelDistort(vUv, 0.028 * min(fx, 1.0) + 0.03 * glitch);
+      vec2 uv = barrelDistort(vUv, 0.022 * min(fx, 1.0) + 0.028 * glitch + 0.055 * fracture);
 
       if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-        gl_FragColor = vec4(0.01, 0.01, 0.012, 1.0);
+        gl_FragColor = vec4(0.008, 0.009, 0.011, 1.0);
         return;
       }
 
-      // Traveling VHS tracking band (only visible in 1996/Degraded or during active anomaly glitch)
+      // God-Mode Reality Fracture horizontal block slicing
+      if (fracture > 0.02) {
+        float sliceBand = floor(uv.y * (14.0 + 18.0 * fracture));
+        float sliceRand = hash11(sliceBand + floor(uTime * 16.0) * 7.3);
+        if (sliceRand > 0.66) {
+          float shift = (sliceRand - 0.83) * 0.16 * fracture;
+          uv.x = fract(uv.x + shift);
+        }
+      }
+
+      // Traveling VHS tracking band
       float trackPos = fract(uTime * 0.08);
-      float trackBand = smoothstep(0.045 + glitch * 0.08, 0.0, abs(uv.y - trackPos)) * (vhsAmt + glitch);
-      float headSwitch = smoothstep(0.022, 0.0, uv.y) * vhsAmt;
+      float trackBand = smoothstep(0.042 + glitch * 0.08, 0.0, abs(uv.y - trackPos)) * (vhsAmt + glitch);
+      float headSwitch = smoothstep(0.018, 0.0, uv.y) * vhsAmt;
 
       float lineIdx = floor(uv.y * 320.0);
       float lineRand = hash11(lineIdx + floor(uTime * 24.0) * 19.7);
-      float jitter = (lineRand - 0.5) * (0.0008 * vhsAmt + 0.007 * trackBand + 0.016 * glitch);
-      jitter += sin(uv.y * 110.0 + uTime * 36.0) * 0.0025 * headSwitch;
+      float jitter = (lineRand - 0.5) * (0.0006 * vhsAmt + 0.006 * trackBand + 0.015 * glitch + 0.022 * fracture);
+      jitter += sin(uv.y * 110.0 + uTime * 36.0) * 0.002 * headSwitch;
 
       vec2 sampleUv = vec2(clamp(uv.x + jitter, 0.001, 0.999), uv.y);
 
-      // Crisp edge-only chromatic aberration (center stays razor sharp!)
+      // Edge-only optical chromatic aberration + reality fracture RGB tear
       vec2 dir = sampleUv - 0.5;
       float radial = length(dir);
-      float edgeMask = smoothstep(0.18, 0.72, radial);
-      float chromaShift = (0.0016 * fx * edgeMask) + (0.0035 * trackBand) + (0.0085 * glitch);
+      float edgeMask = smoothstep(0.2, 0.74, radial);
+      float chromaShift = (0.0014 * fx * edgeMask) + (0.0032 * trackBand) + (0.008 * glitch) + (0.018 * fracture);
 
-      float r = texture2D(tDiffuse, vec2(clamp(sampleUv.x + chromaShift, 0.001, 0.999), sampleUv.y)).r;
-      float g = texture2D(tDiffuse, sampleUv).g;
-      float b = texture2D(tDiffuse, vec2(clamp(sampleUv.x - chromaShift, 0.001, 0.999), sampleUv.y)).b;
-      vec3 col = vec3(r, g, b);
+      vec3 hdr;
+      if (chromaShift > 0.00035) {
+        hdr.r = texture2D(tDiffuse, vec2(clamp(sampleUv.x + chromaShift, 0.001, 0.999), sampleUv.y)).r;
+        hdr.g = texture2D(tDiffuse, sampleUv).g;
+        hdr.b = texture2D(tDiffuse, vec2(clamp(sampleUv.x - chromaShift, 0.001, 0.999), sampleUv.y)).b;
+      } else {
+        hdr = texture2D(tDiffuse, sampleUv).rgb;
+      }
 
-      // Subtle unsharp-mask contrast punch so normal-mapped textures & grout lines look ultra-crisp!
+      // Single-pass lightweight Alien: Isolation highlight halation + micro-sharpening (4 taps total!)
       vec2 px = 1.0 / max(uResolution, vec2(1.0));
-      vec3 blur = (
-        texture2D(tDiffuse, sampleUv + vec2(px.x, 0.0)).rgb +
-        texture2D(tDiffuse, sampleUv - vec2(px.x, 0.0)).rgb +
-        texture2D(tDiffuse, sampleUv + vec2(0.0, px.y)).rgb +
-        texture2D(tDiffuse, sampleUv - vec2(0.0, px.y)).rgb
-      ) * 0.25;
-      col += (col - blur) * (0.38 * (1.0 - 0.45 * vhsAmt));
+      vec2 haloStep = px * 4.5;
+      vec3 s1 = texture2D(tDiffuse, clamp(sampleUv + vec2(haloStep.x, haloStep.y), 0.001, 0.999)).rgb;
+      vec3 s2 = texture2D(tDiffuse, clamp(sampleUv + vec2(-haloStep.x, haloStep.y), 0.001, 0.999)).rgb;
+      vec3 s3 = texture2D(tDiffuse, clamp(sampleUv + vec2(haloStep.x, -haloStep.y), 0.001, 0.999)).rgb;
+      vec3 s4 = texture2D(tDiffuse, clamp(sampleUv + vec2(-haloStep.x, -haloStep.y), 0.001, 0.999)).rgb;
+      vec3 avgNbr = (s1 + s2 + s3 + s4) * 0.25;
 
-      // Delicate scanlines in VHS modes only
+      vec3 brightGlow = max(avgNbr - vec3(0.88), vec3(0.0));
+      hdr += brightGlow * 0.28;
+
+      vec3 detail = clamp(hdr - avgNbr, vec3(-0.18), vec3(0.18));
+      hdr += detail * (0.22 * (1.0 - 0.4 * vhsAmt));
+
+      vec3 col = acesFilmic(max(hdr, vec3(0.0)) * uExposure);
+
+      // Alien: Isolation cinematic shadow/highlight split grade
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      vec3 shadowTint = vec3(0.94, 0.985, 1.04);
+      vec3 highTint = vec3(1.03, 1.005, 0.96);
+      col *= mix(shadowTint, highTint, smoothstep(0.08, 0.65, luma));
+
+      // Emergency Crimson Lockdown grade (strobing industrial alarm wash)
+      if (crimson > 0.01) {
+        float pulse = 0.62 + 0.38 * sin(uTime * 5.2);
+        vec3 alarmTone = vec3(luma * 1.48 + 0.05, luma * 0.24, luma * 0.20);
+        col = mix(col, alarmTone, clamp(crimson * 0.58 * pulse, 0.0, 0.72));
+      }
+
+      // Brief eerie shadow-inversion flicker at peak reality fracture
+      if (fracture > 0.62) {
+        float invertFlash = step(0.88, hash11(floor(uTime * 18.0))) * (fracture - 0.62) * 1.4;
+        col = mix(col, vec3(1.0) - col, clamp(invertFlash, 0.0, 0.48));
+      }
+
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.14);
+
+      // Linear -> sRGB
+      col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+
+      // Delicate scanlines & fine film grain
       float scanline = sin(uv.y * uResolution.y * 1.1) * 0.5 + 0.5;
-      col *= 1.0 - (0.075 * vhsAmt) * scanline;
+      col *= 1.0 - (0.062 * vhsAmt + 0.05 * fracture) * scanline;
 
-      // Fine cinema film grain (never muddy)
       float grain = hash12(uv * uResolution * 0.5 + fract(uTime * 19.3) * 100.0) - 0.5;
-      col += grain * (0.022 + 0.036 * vhsAmt + 0.08 * glitch);
+      col += grain * (0.02 + 0.032 * vhsAmt + 0.075 * glitch + 0.09 * fracture);
 
-      // Brief magnetic snow flecks during heavy tracking or glitch spikes
       float fleckSeed = hash12(vec2(floor(uv.x * 110.0), lineIdx + floor(uTime * 30.0)));
-      float fleckMask = step(0.988 - 0.035 * glitch, fleckSeed) * (trackBand + headSwitch + glitch * 0.75);
-      col = mix(col, vec3(0.88, 0.9, 0.86), clamp(fleckMask, 0.0, 0.65));
+      float fleckMask = step(0.988 - 0.045 * max(glitch, fracture), fleckSeed) * (trackBand + headSwitch + glitch * 0.75 + fracture * 0.85);
+      col = mix(col, vec3(0.88, 0.9, 0.86), clamp(fleckMask, 0.0, 0.62));
 
-      // Filmic S-curve contrast & rich shadow depth (UE5 chiaroscuro grading)
-      col = max(col, 0.0);
-      col = mix(col, col * col * (3.0 - 2.0 * clamp(col, 0.0, 1.0)), 0.26);
+      // Moody optical lens vignette (tightens slightly during crimson lockdown)
+      float vig = smoothstep(1.04, 0.28, radial * (1.06 + 0.16 * crimson));
+      col *= mix(1.0, vig, 0.36 + 0.12 * vhsAmt + 0.16 * crimson);
 
-      // Optical lens vignette
-      float vig = smoothstep(0.98, 0.3, radial * 1.08);
-      col *= mix(1.0, vig, 0.42 + 0.16 * vhsAmt);
-
-      gl_FragColor = vec4(col, 1.0);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
   `,
 };

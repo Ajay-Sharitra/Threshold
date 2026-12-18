@@ -17,6 +17,7 @@ import { MaterialLibrary, SynthesizedMaterialPack } from './textures';
 import {
   buildArcadeStarAlcove,
   buildArchitecturalArchwayWall,
+  buildAuthenticSchoolClassroom,
   buildBackroomsIntakeTerminal,
   buildBackroomsWallDetail,
   buildCautionCone,
@@ -31,7 +32,9 @@ import {
   buildFluorescentTroffer,
   buildHouseBedroom,
   buildHouseDiningRoom,
+  buildHouseFireplace,
   buildHouseFramedPainting,
+  buildHouseHallwayRunner,
   buildHouseKitchen,
   buildHouseLivingRoom,
   buildHouseNightWindow,
@@ -43,28 +46,39 @@ import {
   buildMallBench,
   buildMallFountain,
   buildMallPlanter,
+  buildMasterExitGate,
   buildNeuralSurrealProp,
+  buildObjectiveRelayProp,
   buildPlayroomPlushBunny,
   buildPlayroomSetpiece,
   buildPoolCathedralArch,
   buildPoolLadder,
-  buildReferenceClassroomSet,
   buildRetroSchoolOrangeLockers,
+  buildSchoolClassroomPartitionWall,
+  buildSchoolCorridorFixtures,
   buildSchoolWallFixtures,
   buildShutteredStorefront,
   buildSnowyMallDrift,
   buildSupermarketProps,
   buildSupermarketShelvingAisle,
+  buildSupplyPickupProp,
   buildThresholdPortalDoor,
   buildTraumaBleedProp,
   buildVendingMachine,
   buildWalkableEscalator,
+  buildWalkableMultiFloorStaircase,
   buildWalkthroughDoorwayWall,
   createPropGeometryCache,
   DoorwayStyle,
   ImpossibleGeometryVariant,
+  MultiFloorStairStyle,
   PropGeometryCache,
 } from './props';
+import {
+  CAMPAIGN_CHAPTERS,
+  ChapterDefinition,
+  getZoneLabelForOffset,
+} from './gameCampaign';
 
 export const CELL_SIZE = 8;
 export const HOUSE_HEIGHT = 2.8;
@@ -81,6 +95,9 @@ export const POOL_HEIGHT = 11.5;
 export const POOL_CORRIDOR_HEIGHT = 3.3;
 export const MALL_FLOOR2_Y = 4.5;
 export const HOUSE_FLOOR2_Y = 2.8;
+export const SCHOOL_FLOOR2_Y = 3.6;
+export const BACKROOMS_FLOOR2_Y = 3.2;
+export const GENERAL_FLOOR2_Y = 3.4;
 
 const ACTIVE_RADIUS = 4; // 9x9 streaming grid (72m x 72m) for deep distant Stalker sightlines!
 
@@ -106,7 +123,7 @@ export const ALL_BIOMES: BiomeType[] = [
 ];
 
 type HouseRoomType = 'hallway' | 'bedroom' | 'kitchen' | 'dining' | 'living' | 'stairs';
-type SchoolRoomType = 'corridor' | 'classroom';
+type SchoolRoomType = 'corridor' | 'classroom' | 'stairwell';
 
 export interface TransitionTunnelZone {
   /** World-space bounds of the far-end trigger that seamlessly transitions into `targetBiome` */
@@ -241,11 +258,198 @@ export class InfiniteLiminalWorld {
   public onRequestNeuralBlueprint?: () => SynthesizedLevelBlueprint;
   public preferNeuralTransitions = false;
 
+  // Structured 6-Chapter Game Campaign State (organised floorplans, objective relays, locked exit gate!)
+  public campaignMode = true;
+  public activeChapterIndex = 0;
+  public readonly completedObjectives = new Set<string>();
+  public readonly collectedSupplies = new Set<string>();
+  public exitUnlocked = false;
+  private readonly objectiveMeshes = new Map<string, THREE.Group>();
+  private readonly supplyMeshes = new Map<string, THREE.Group>();
+  private exitGateMesh: THREE.Group | null = null;
+  private exitGateInteractable: InteractableItem | null = null;
+
   private lastCenterX = Number.NaN;
   private lastCenterZ = Number.NaN;
   private lastVisitedKey = '';
   private worldClockSec = 0;
   public readonly recentCellMutations = new Map<string, { timeSec: number; reason: string }>();
+
+  public getCurrentChapter(): ChapterDefinition {
+    return CAMPAIGN_CHAPTERS[
+      Math.max(0, Math.min(CAMPAIGN_CHAPTERS.length - 1, this.activeChapterIndex))
+    ];
+  }
+
+  public getZoneNameAt(worldX: number, worldZ: number, footY: number): string {
+    const cx = Math.round(worldX / CELL_SIZE);
+    const cz = Math.round(worldZ / CELL_SIZE);
+    const dx = cx - this.originCellX;
+    const dz = cz - this.originCellZ;
+    const biome = this.getBiomeAt(cx, cz);
+    return getZoneLabelForOffset(biome, dx, dz, footY);
+  }
+
+  /**
+   * Loads a cleanly organized Campaign Chapter with guaranteed connected wing corridors,
+   * 3 reachable Objective Relays, 2 tactical supply pickups, and a Master Locked Exit Gate!
+   */
+  public loadChapter(chapterIndex: number): { dest: THREE.Vector3; chapter: ChapterDefinition } {
+    const safeIdx = Math.max(0, Math.min(CAMPAIGN_CHAPTERS.length - 1, chapterIndex));
+    this.campaignMode = true;
+    this.activeChapterIndex = safeIdx;
+    this.biomePreference = 'seamless';
+    const chapter = this.getCurrentChapter();
+    this.activeLevelBiome = chapter.biome;
+    this.completedObjectives.clear();
+    this.collectedSupplies.clear();
+    this.exitUnlocked = false;
+    this.objectiveMeshes.clear();
+    this.supplyMeshes.clear();
+    this.exitGateMesh = null;
+    this.exitGateInteractable = null;
+    this.visitCounts.clear();
+    this.recentCellMutations.clear();
+
+    if (chapter.biome === 'neural') {
+      this.ensureNeuralBlueprint();
+    }
+
+    for (const [key, cell] of this.cells.entries()) {
+      this.disposeCell(cell);
+      this.cells.delete(key);
+    }
+    this.edgeOpen.clear();
+
+    this.originCellX = 0;
+    this.originCellZ = 0;
+    this.forcedReturnDoorCellKey = null;
+
+    const dest = new THREE.Vector3(0, 1.66, 2.0);
+    this.lastCenterX = Number.NaN;
+    this.lastCenterZ = Number.NaN;
+    this.updateAround(dest, true);
+    return { dest, chapter };
+  }
+
+  public activateObjective(objectiveId: string): {
+    newlyActivated: boolean;
+    completedCount: number;
+    requiredCount: number;
+    justUnlockedExit: boolean;
+  } {
+    const chapter = this.getCurrentChapter();
+    if (this.completedObjectives.has(objectiveId)) {
+      return {
+        newlyActivated: false,
+        completedCount: this.completedObjectives.size,
+        requiredCount: chapter.objectives.length,
+        justUnlockedExit: false,
+      };
+    }
+
+    this.completedObjectives.add(objectiveId);
+
+    // Flip 3D relay LED amber -> emerald and throw mechanical lever immediately!
+    const relayMesh = this.objectiveMeshes.get(objectiveId);
+    if (relayMesh) {
+      const ledMat = relayMesh.userData.ledMat as THREE.MeshStandardMaterial | undefined;
+      if (ledMat) {
+        ledMat.color.setHex(0x10b981);
+        ledMat.emissive.setHex(0x10b981);
+        ledMat.emissiveIntensity = 3.4;
+      }
+      const lever = relayMesh.userData.leverPivot as THREE.Group | undefined;
+      if (lever) lever.rotation.x = -0.55;
+    }
+
+    // Mark interactable as completed so its prompt disappears cleanly
+    for (const cell of this.cells.values()) {
+      for (const item of cell.interactables) {
+        if (item.objectiveId === objectiveId) {
+          item.triggered = true;
+        }
+      }
+    }
+
+    const completedCount = this.completedObjectives.size;
+    const requiredCount = chapter.objectives.length;
+    let justUnlockedExit = false;
+
+    if (completedCount >= requiredCount && !this.exitUnlocked) {
+      this.exitUnlocked = true;
+      justUnlockedExit = true;
+      if (this.exitGateMesh) {
+        const statusMat = this.exitGateMesh.userData.statusMat as THREE.MeshStandardMaterial | undefined;
+        if (statusMat) {
+          statusMat.color.setHex(0x10b981);
+          statusMat.emissive.setHex(0x10b981);
+          statusMat.emissiveIntensity = 4.6;
+        }
+      }
+      if (this.exitGateInteractable) {
+        this.exitGateInteractable.prompt = `[SPACE] Open ${chapter.exitDoorName} (UNSEALED)`;
+      }
+    }
+
+    return { newlyActivated: true, completedCount, requiredCount, justUnlockedExit };
+  }
+
+  public collectSupply(supplyId: string): boolean {
+    if (this.collectedSupplies.has(supplyId)) return false;
+    this.collectedSupplies.add(supplyId);
+    const mesh = this.supplyMeshes.get(supplyId);
+    if (mesh) {
+      const itemGroup = mesh.userData.pickupItem as THREE.Object3D | undefined;
+      if (itemGroup) itemGroup.visible = false;
+    }
+    for (const cell of this.cells.values()) {
+      for (const item of cell.interactables) {
+        if (item.supplyId === supplyId) {
+          item.triggered = true;
+        }
+      }
+    }
+    return true;
+  }
+
+  public getNearestActiveObjectiveTarget(playerPos: THREE.Vector3): {
+    worldX: number;
+    worldZ: number;
+    distM: number;
+    label: string;
+  } | null {
+    if (!this.campaignMode) return null;
+    const chapter = this.getCurrentChapter();
+
+    if (this.exitUnlocked) {
+      const ex = (this.originCellX + chapter.exitDx) * CELL_SIZE;
+      const ez = (this.originCellZ + chapter.exitDz) * CELL_SIZE - 3.6;
+      return {
+        worldX: ex,
+        worldZ: ez,
+        distM: Math.hypot(ex - playerPos.x, ez - playerPos.z),
+        label: chapter.exitDoorName,
+      };
+    }
+
+    let best: { worldX: number; worldZ: number; distM: number; label: string } | null = null;
+    for (const obj of chapter.objectives) {
+      if (this.completedObjectives.has(obj.id)) continue;
+      const ox = (this.originCellX + obj.dx) * CELL_SIZE;
+      const oz = (this.originCellZ + obj.dz) * CELL_SIZE;
+      const d = Math.hypot(ox - playerPos.x, oz - playerPos.z);
+      if (!best || d < best.distM) {
+        best = {
+          worldX: ox,
+          worldZ: oz,
+          distM: d,
+          label: `${chapter.objectiveNoun} · ${obj.wingLabel}`,
+        };
+      }
+    }
+    return best;
+  }
 
   public markCellMutated(cx: number, cz: number, reason: string): void {
     this.recentCellMutations.set(this.cellKey(cx, cz), {
@@ -515,6 +719,8 @@ export class InfiniteLiminalWorld {
       const nz = predCz + oz;
       if (nx === pcx && nz === pcz) continue;
       if (this.transitionTunnelCells.has(this.cellKey(nx, nz))) continue;
+      // Never seal off the central spine or outer bounds in organized Campaign Chapters
+      if (this.campaignMode && (predCx === this.originCellX || nx === this.originCellX)) continue;
       const isHoriz = ox !== 0;
       const eKey = isHoriz
         ? this.eastEdgeKey(Math.min(predCx, nx), predCz)
@@ -649,99 +855,111 @@ export class InfiniteLiminalWorld {
   }
 
   /**
-   * Places a dedicated 3-cell-long (24m) enclosed Dark Transition Corridor branching off the active region!
-   * Walking through its entire 24m length (Emerald Emergency Hall or Rainbow Glass-Block Tunnel)
-   * naturally transitions the player into a brand-new level with ZERO jarring seams!
+   * Strict Door-Only Seamless Rule:
+   * Players NEVER transition to a different level by walking down an open hallway or tunnel.
+   * ONLY opening an actual closed Hinged Threshold Door takes the player to another area!
    */
-  private setupTransitionTunnelForRegion(originX: number, originZ: number, curBiome: BiomeType): void {
+  private setupTransitionTunnelForRegion(_originX: number, _originZ: number, _curBiome: BiomeType): void {
     this.transitionTunnelCells.clear();
     this.activeTunnelTrigger = null;
-    if (this.biomePreference !== 'seamless' || this.aiPhase < 2) return;
-
-    const candidates = ALL_BIOMES.filter((b) => b !== curBiome && b !== this.lastWarpedFromBiome);
-    const nextBiome =
-      this.preferNeuralTransitions && curBiome !== 'neural' && (this.portalJumpSerial % 2 === 0)
-        ? 'neural'
-        : candidates[(this.portalJumpSerial + Math.abs(originX + originZ)) % candidates.length] ?? 'poolrooms';
-    const style: 'emerald' | 'glassblock' =
-      (this.portalJumpSerial + originX) % 2 === 0 ? 'glassblock' : 'emerald';
-
-    // Branch a straight 3-cell-long dark tunnel eastward starting at (originX + 2, originZ - 1)
-    const startX = originX + 2;
-    const tz = originZ - 1;
-
-    // Guarantee open connection from origin spine into tunnel entrance
-    this.edgeOpen.set(this.southEdgeKey(originX, originZ - 1), true);
-    this.edgeOpen.set(this.eastEdgeKey(originX, tz), true);
-    this.edgeOpen.set(this.eastEdgeKey(originX + 1, tz), true);
-
-    for (let step = 0; step < 3; step++) {
-      const tx = startX + step;
-      this.transitionTunnelCells.set(this.cellKey(tx, tz), {
-        step,
-        style,
-        targetBiome: nextBiome,
-      });
-      // Enclose north & south walls of the 24m dark transition corridor so it feels genuinely claustrophobic & sealed!
-      this.edgeOpen.set(this.southEdgeKey(tx, tz - 1), false);
-      this.edgeOpen.set(this.southEdgeKey(tx, tz), false);
-      // Open along the tunnel axis
-      if (step < 2) {
-        this.edgeOpen.set(this.eastEdgeKey(tx, tz), true);
-      } else {
-        // Close far end with glowing destination door / threshold trigger!
-        this.edgeOpen.set(this.eastEdgeKey(tx, tz), false);
-      }
-    }
-
-    const endWorldX = (startX + 2) * CELL_SIZE;
-    const endWorldZ = tz * CELL_SIZE;
-    this.activeTunnelTrigger = {
-      triggerMinX: endWorldX - 1.5,
-      triggerMaxX: endWorldX + 3.6,
-      triggerMinZ: endWorldZ - 3.6,
-      triggerMaxZ: endWorldZ + 3.6,
-      targetBiome: nextBiome,
-      style,
-    };
   }
 
-  /**
-   * Checks if the player has walked all the way to the far end of a 24m Dark Transition Corridor.
-   * If so, seamlessly steps them into the destination level!
-   */
   public checkTransitionTunnelArrival(
-    playerPos: THREE.Vector3,
+    _playerPos: THREE.Vector3,
   ): { dest: THREE.Vector3; actualBiome: BiomeType } | null {
-    const tr = this.activeTunnelTrigger;
-    if (!tr || this.biomePreference !== 'seamless') return null;
-
-    if (
-      playerPos.x >= tr.triggerMinX &&
-      playerPos.x <= tr.triggerMaxX &&
-      playerPos.z >= tr.triggerMinZ &&
-      playerPos.z <= tr.triggerMaxZ
-    ) {
-      return this.warpThroughPortal(tr.targetBiome, playerPos, `tunnel:${this.portalJumpSerial}`);
-    }
     return null;
   }
 
+  /**
+   * Checks if the player climbed all the way to the top of a Non-Euclidean Escher Staircase
+   * (repeating stairwell cells with ceiling mirrors) and seamlessly warps them into a shifted
+   * wing/orientation while keeping them inside the exact same architectural world!
+   */
+  public checkNonEuclideanStairLoop(
+    playerPos: THREE.Vector3,
+    footY: number,
+  ): { triggered: boolean; dest: THREE.Vector3; yawDelta: number; message: string } | null {
+    if (footY < 2.55) return null;
+    const cx = Math.round(playerPos.x / CELL_SIZE);
+    const cz = Math.round(playerPos.z / CELL_SIZE);
+    const cell = this.cells.get(this.cellKey(cx, cz));
+    if (!cell) return null;
+
+    // Trigger Escher non-Euclidean wrap ONLY on designated anomalous upper gallery endpoints
+    const isEscherEndpoint =
+      this.isUpperGalleryCell(cx, cz, cell.biome) &&
+      Math.abs(cx + cz) % 2 === 1 &&
+      playerPos.z < cz * CELL_SIZE - 2.6;
+
+    if (!isEscherEndpoint) return null;
+
+    // Warp seamlessly to Floor 1 of a shifted corridor one wing over (rotated 180° — Penrose stair paradox!)
+    const targetCx = cx;
+    const targetCz = cz + 2;
+    this.corruptCellInPlace(targetCx, targetCz, 'Non-Euclidean Penrose Stair Loop');
+    return {
+      triggered: true,
+      dest: new THREE.Vector3(targetCx * CELL_SIZE, 1.66, targetCz * CELL_SIZE + 1.4),
+      yawDelta: Math.PI,
+      message: 'NON-EUCLIDEAN STAIR LOOP · CLIMBING UP RETURNED YOU TO FLOOR 1 FACING BACKWARD',
+    };
+  }
+
   private getHouseRoomType(cx: number, cz: number): HouseRoomType {
-    const h = hashCellUnique(this.sessionSalt + 419, cx, cz, 7);
-    const mod = Math.abs(h) % 10;
-    if (mod <= 2) return 'hallway';
-    if (mod <= 4) return 'bedroom';
-    if (mod === 5) return 'kitchen';
-    if (mod === 6) return 'dining';
-    if (mod <= 8) return 'living';
-    return 'stairs';
+    const relX = cx - this.originCellX;
+    const relZ = cz - this.originCellZ;
+    // Authentic domestic architectural plan: narrow central hallway spine every 3rd column
+    // with a 2-story foyer stairwell along the spine and distinct rooms branching left & right!
+    if (Math.abs(relX) % 3 === 0) {
+      if (relZ !== 0 && ((relZ % 4) + 4) % 4 === 2) return 'stairs';
+      return 'hallway';
+    }
+    const roomOrder: HouseRoomType[] = ['living', 'kitchen', 'bedroom', 'dining'];
+    const idx = Math.abs(cx * 3 + cz * 5 + this.sessionSalt) % roomOrder.length;
+    return roomOrder[idx];
   }
 
   private getSchoolRoomType(cx: number, cz: number): SchoolRoomType {
-    if (Math.abs(cx - this.originCellX) % 2 === 0) return 'corridor';
-    const h = hashCellUnique(this.sessionSalt + 823, cx, cz, 3);
-    return Math.abs(h) % 5 === 0 ? 'corridor' : 'classroom';
+    const relX = cx - this.originCellX;
+    const relZ = cz - this.originCellZ;
+    // Authentic school architecture: wide central locker corridor spine (every 3rd column)
+    // with periodic 2-story stairwells, flanked by genuine enclosed classrooms!
+    if (Math.abs(relX) % 3 === 0) {
+      if (relZ !== 0 && ((relZ % 4) + 4) % 4 === 2) return 'stairwell';
+      return 'corridor';
+    }
+    return 'classroom';
+  }
+
+  private isStairwellCell(cx: number, cz: number, biome: BiomeType): boolean {
+    if (cx === this.originCellX && cz === this.originCellZ) return false;
+    if (biome === 'house') return this.getHouseRoomType(cx, cz) === 'stairs';
+    if (biome === 'school') return this.getSchoolRoomType(cx, cz) === 'stairwell';
+    if (biome === 'mall') return cx === this.originCellX && cz === this.originCellZ - 2;
+    const relX = cx - this.originCellX;
+    const relZ = cz - this.originCellZ;
+    // Every other level gets crisp 2-story stairwell bays along the main axis every 4 cells!
+    return Math.abs(relX) % 3 === 0 && ((relZ % 4) + 4) % 4 === 2;
+  }
+
+  private isUpperGalleryCell(cx: number, cz: number, biome: BiomeType): boolean {
+    // The cell immediately NORTH of any stairwell cell carries the connected Floor 2 mezzanine/balcony!
+    return this.isStairwellCell(cx, cz + 1, biome);
+  }
+
+  private getFloor2Height(biome: BiomeType): number {
+    switch (biome) {
+      case 'house':
+        return HOUSE_FLOOR2_Y;
+      case 'school':
+        return SCHOOL_FLOOR2_Y;
+      case 'mall':
+        return MALL_FLOOR2_Y;
+      case 'backrooms':
+        return BACKROOMS_FLOOR2_Y;
+      default:
+        return GENERAL_FLOOR2_Y;
+    }
   }
 
   private isPoolCathedralCell(cx: number, cz: number): boolean {
@@ -755,16 +973,16 @@ export class InfiniteLiminalWorld {
   }
 
   public getCellHeightAt(cx: number, cz: number, biomeOverride?: BiomeType): number {
-    if (this.transitionTunnelCells.has(this.cellKey(cx, cz))) {
-      return EMERALD_HEIGHT;
-    }
     const biome = biomeOverride ?? this.getBiomeAt(cx, cz);
+    const isMultiStory = this.isStairwellCell(cx, cz, biome) || this.isUpperGalleryCell(cx, cz, biome);
+
     switch (biome) {
       case 'house':
-        return this.getHouseRoomType(cx, cz) === 'stairs' ? HOUSE_STAIR_HEIGHT : HOUSE_HEIGHT;
+        return isMultiStory ? HOUSE_STAIR_HEIGHT : HOUSE_HEIGHT;
       case 'emerald':
-        return EMERALD_HEIGHT;
+        return isMultiStory ? GENERAL_FLOOR2_Y * 2 : EMERALD_HEIGHT;
       case 'backrooms': {
+        if (isMultiStory) return BACKROOMS_FLOOR2_Y * 2 + 0.2;
         if (this.aiPhase >= 1 && (cx !== this.originCellX || cz !== this.originCellZ)) {
           const h = Math.abs(hashCellUnique(this.sessionSalt + 313, cx, cz, 5)) % 10;
           if (h < 2) return 2.65; // Oppressive low-ceiling claustrophobic narrow hall
@@ -773,66 +991,35 @@ export class InfiniteLiminalWorld {
         return BACKROOMS_HEIGHT;
       }
       case 'arcade':
-        return this.isArcadeLobbyCell(cx, cz) ? 4.4 : ARCADE_HEIGHT;
+        return isMultiStory ? GENERAL_FLOOR2_Y * 2 + 0.2 : this.isArcadeLobbyCell(cx, cz) ? 4.4 : ARCADE_HEIGHT;
       case 'school':
-        return SCHOOL_HEIGHT;
+        return isMultiStory ? SCHOOL_FLOOR2_Y * 2 : SCHOOL_HEIGHT;
       case 'playrooms':
-        return PLAYROOMS_HEIGHT;
+        return isMultiStory ? GENERAL_FLOOR2_Y * 2 + 0.4 : PLAYROOMS_HEIGHT;
       case 'library':
-        return LIBRARY_HEIGHT;
+        return isMultiStory ? GENERAL_FLOOR2_Y * 2 + 0.4 : LIBRARY_HEIGHT;
       case 'supermarket':
-        return SUPERMARKET_HEIGHT;
+        return isMultiStory ? GENERAL_FLOOR2_Y * 2 + 0.4 : SUPERMARKET_HEIGHT;
       case 'mall':
         return MALL_HEIGHT;
       case 'poolrooms':
-        return this.isPoolCathedralCell(cx, cz) ? POOL_HEIGHT : POOL_CORRIDOR_HEIGHT;
+        return this.isPoolCathedralCell(cx, cz) || isMultiStory ? POOL_HEIGHT : POOL_CORRIDOR_HEIGHT;
       case 'neural':
-        return this.activeNeuralSpec?.ceilingHeight ?? 4.2;
+        return isMultiStory
+          ? Math.max(GENERAL_FLOOR2_Y * 2 + 0.2, this.activeNeuralSpec?.ceilingHeight ?? 6.8)
+          : (this.activeNeuralSpec?.ceilingHeight ?? 4.2);
     }
   }
 
-  public getBiomeAt(cx: number, cz: number): BiomeType {
-    if (this.transitionTunnelCells.has(this.cellKey(cx, cz))) {
-      return 'emerald';
-    }
+  public getBiomeAt(_cx: number, _cz: number): BiomeType {
     if (this.biomePreference !== 'seamless') {
       return this.biomePreference;
     }
-    // Phases 0 & 1: Pure coherent Level 0 Backrooms (or current region) before cross-world fusion begins!
-    if (this.aiPhase < 2) {
-      return this.activeLevelBiome;
-    }
-
-    // Phases 2 & 3: AI organically fuses neighboring 3x3 macro-sectors (24m x 24m wings)
-    // with other liminal worlds connected directly via seamless architectural doorways!
-    const sx = Math.floor((cx - this.originCellX + 1) / 3);
-    const sz = Math.floor((cz - this.originCellZ + 1) / 3);
-    if (sx === 0 && sz === 0) {
-      return this.activeLevelBiome;
-    }
-
-    const sectorHash = Math.abs(hashCellUnique(this.sessionSalt + 617, sx, sz, this.portalJumpSerial + 1));
-    const fuseChance = this.aiPhase >= 3 ? 86 : 58;
-    if (sectorHash % 100 >= fuseChance) {
-      return this.activeLevelBiome;
-    }
-
-    const integratedPool: BiomeType[] = [
-      'poolrooms',
-      'school',
-      'house',
-      'arcade',
-      'library',
-      'mall',
-      'emerald',
-      'playrooms',
-      'supermarket',
-    ];
-    if (this.aiPhase >= 3 && this.activeNeuralSpec) {
-      integratedPool.push('neural');
-    }
-    const candidates = integratedPool.filter((b) => b !== this.activeLevelBiome);
-    return candidates[sectorHash % candidates.length] ?? 'poolrooms';
+    // Strict Door-Only Seamless Rule:
+    // While inside a region (e.g., Backrooms, School, House, Poolrooms), every connected room
+    // and floor belongs coherently to `activeLevelBiome`. ONLY opening a closed Threshold Door
+    // transitions the player into another area!
+    return this.activeLevelBiome;
   }
 
   public resolveShiftedPortalDestination(
@@ -1024,6 +1211,55 @@ export class InfiniteLiminalWorld {
       return this.edgeOpen.get(key)!;
     }
 
+    // ORGANISED CAMPAIGN FLOORPLAN RULE:
+    // Each chapter is a crisp, navigable multi-wing architectural complex with solid outer
+    // perimeter walls, a straight Central Spine (dx=0, dz=0..-4), and guaranteed cross-hallways
+    // reaching every West/East wing objective and supply room!
+    if (this.campaignMode) {
+      const ch = this.getCurrentChapter();
+      const dx1 = cx1 - this.originCellX;
+      const dz1 = cz1 - this.originCellZ;
+      const dx2 = cx2 - this.originCellX;
+      const dz2 = cz2 - this.originCellZ;
+      const in1 = dx1 >= ch.minDx && dx1 <= ch.maxDx && dz1 >= ch.minDz && dz1 <= ch.maxDz;
+      const in2 = dx2 >= ch.minDx && dx2 <= ch.maxDx && dz2 >= ch.minDz && dz2 <= ch.maxDz;
+      if (!in1 || !in2) {
+        this.edgeOpen.set(key, false);
+        return false;
+      }
+
+      // Main Central Spine (dx=0) is ALWAYS open straight from Spawn (0,0) to Master Exit Hall (0,-4)!
+      if (dx1 === 0 && dx2 === 0 && !isHorizontal) {
+        this.edgeOpen.set(key, true);
+        return true;
+      }
+
+      // Clean cross-corridors branching East & West from the central spine at dz = -1, -2, -3
+      if (isHorizontal && (dz1 === -1 || dz1 === -2 || dz1 === -3)) {
+        this.edgeOpen.set(key, true);
+        return true;
+      }
+
+      // School & House keep classrooms/rooms partitioned cleanly from one another along N-S
+      // so every room opens authentically off the central locker hall / residential hallway!
+      if (ch.biome === 'school' || ch.biome === 'house') {
+        const openSide = !isHorizontal && Math.abs(dx1) >= 1 ? false : false;
+        this.edgeOpen.set(key, openSide);
+        return openSide;
+      }
+
+      // Backrooms, Poolrooms, Mall & Neural Core have organized N-S wing loops on outer wings
+      // so you can flank the Predator instead of getting dead-ended!
+      if (!isHorizontal && Math.abs(dx1) === 2 && dz1 >= -3 && dz2 >= -3) {
+        this.edgeOpen.set(key, true);
+        return true;
+      }
+      if (!isHorizontal && Math.abs(dx1) === 1 && (dz1 === -2 || dz2 === -2)) {
+        this.edgeOpen.set(key, true);
+        return true;
+      }
+    }
+
     // Keep arrival sightline wide open for 4 cells forward so every level reveals its grand architecture!
     if (
       cx1 === this.originCellX &&
@@ -1081,20 +1317,25 @@ export class InfiniteLiminalWorld {
       return open;
     }
 
-    // 3. School: long straight locker/stripe corridors (N-S spines) flanked by enclosed classrooms!
+    // 3. School: long straight locker/stripe corridors (N-S spines) flanked by genuine ENCLOSED classrooms!
     if (biome === 'school') {
       const r1 = this.getSchoolRoomType(cx1, cz1);
       const r2 = this.getSchoolRoomType(cx2, cz2);
-      if (r1 === 'corridor' && r2 === 'corridor' && !isHorizontal) {
+      const isSpine1 = r1 === 'corridor' || r1 === 'stairwell';
+      const isSpine2 = r2 === 'corridor' || r2 === 'stairwell';
+      // Keep main corridor spine open straight along N-S
+      if (isSpine1 && isSpine2 && !isHorizontal) {
         this.edgeOpen.set(key, true);
         return true;
       }
+      // Every classroom opens cleanly into the central locker corridor via a real glass-window doorway wall!
       if ((r1 === 'corridor' && r2 === 'classroom') || (r1 === 'classroom' && r2 === 'corridor')) {
-        const openDoor = rng.chance(0.74);
-        this.edgeOpen.set(key, openDoor);
-        return openDoor;
+        this.edgeOpen.set(key, true);
+        return true;
       }
-      const openJoin = rng.chance(0.22);
+      // Keep adjacent classrooms properly partitioned from each other (no hollow stuck-together boxes!)
+      // with rare rear connecting prep-room doors (~14%)
+      const openJoin = r1 === 'classroom' && r2 === 'classroom' ? rng.chance(0.14) : false;
       this.edgeOpen.set(key, openJoin);
       return openJoin;
     }
@@ -1149,17 +1390,42 @@ export class InfiniteLiminalWorld {
       return open;
     }
 
-    // 7. Backrooms & House: authentic narrow winding maze corridors & cozy domestic rooms
+    // 7. House: Authentic Residential Floorplan (straight central hallway spine + foyer stairs,
+    // real bedrooms/kitchen/living/dining rooms branching left & right via framed interior doorways!)
+    if (biome === 'house') {
+      const h1 = this.getHouseRoomType(cx1, cz1);
+      const h2 = this.getHouseRoomType(cx2, cz2);
+      const isSpine1 = h1 === 'hallway' || h1 === 'stairs';
+      const isSpine2 = h2 === 'hallway' || h2 === 'stairs';
+      if (isSpine1 && isSpine2 && !isHorizontal) {
+        this.edgeOpen.set(key, true);
+        return true;
+      }
+      if ((h1 === 'hallway' && !isSpine2) || (h2 === 'hallway' && !isSpine1)) {
+        this.edgeOpen.set(key, true);
+        return true;
+      }
+      // Occasional open parlor/dining archway between adjacent living/dining/kitchen rooms
+      const openDomestic =
+        (h1 === 'living' && h2 === 'dining') ||
+        (h1 === 'dining' && h2 === 'living') ||
+        (h1 === 'dining' && h2 === 'kitchen') ||
+        (h1 === 'kitchen' && h2 === 'dining')
+          ? true
+          : rng.chance(0.18);
+      this.edgeOpen.set(key, openDomestic);
+      return openDomestic;
+    }
+
+    // 8. Backrooms: authentic narrow winding maze corridors with open stairwell spines
+    const stair1 = this.isStairwellCell(cx1, cz1, biome) || this.isUpperGalleryCell(cx1, cz1, biome);
+    const stair2 = this.isStairwellCell(cx2, cz2, biome) || this.isUpperGalleryCell(cx2, cz2, biome);
+    if (stair1 && stair2 && !isHorizontal) {
+      this.edgeOpen.set(key, true);
+      return true;
+    }
     const onBackbone = isHorizontal ? cz1 % 2 === 0 : cx1 % 2 === 0;
-    const openProb =
-      biome === 'house'
-        ? onBackbone
-          ? 0.78
-          : 0.44
-        : onBackbone
-          ? 0.72
-          : 0.38;
-    const open = rng.chance(openProb);
+    const open = rng.chance(onBackbone ? 0.72 : 0.38);
     this.edgeOpen.set(key, open);
     return open;
   }
@@ -1333,6 +1599,8 @@ export class InfiniteLiminalWorld {
   public setBiomePreference(pref: BiomePreference, playerPos: THREE.Vector3): void {
     if (this.biomePreference === pref && pref !== 'neural') return;
     this.biomePreference = pref;
+    // Selecting a specific free-roam sector toggles out of bounded campaign mode into sandbox exploration
+    this.campaignMode = pref === 'seamless';
     if (pref !== 'seamless') {
       this.activeLevelBiome = pref;
     }
@@ -1391,8 +1659,9 @@ export class InfiniteLiminalWorld {
       affectedKeys.add(cell.key);
       if (!origin) origin = new THREE.Vector3(cell.cx * CELL_SIZE, 1.8, cell.cz * CELL_SIZE);
 
-      // Only toggle walls in room/corridor levels, not open supermarket/library expanses
+      // Only toggle walls in sandbox room/corridor levels (in Campaign, corrupt rooms without soft-locking corridors!)
       if (
+        !this.campaignMode &&
         cell.biome !== 'supermarket' &&
         cell.biome !== 'library' &&
         cell.biome !== 'playrooms'
@@ -1493,6 +1762,7 @@ export class InfiniteLiminalWorld {
         const cell = this.cells.get(this.cellKey(pcx + dx, pcz + dz));
         if (!cell) continue;
         for (const item of cell.interactables) {
+          if (item.triggered) continue;
           const rx = item.position.x - playerPos.x;
           const ry = item.position.y - playerPos.y;
           const rz = item.position.z - playerPos.z;
@@ -1696,8 +1966,10 @@ export class InfiniteLiminalWorld {
       portalLookPos?: THREE.Vector3,
       doorKey?: string,
       propBiome?: BiomeType,
-    ) => {
-      interactables.push({
+      objectiveId?: string,
+      supplyId?: string,
+    ): InteractableItem => {
+      const item: InteractableItem = {
         id: `${key}:${interactables.length}`,
         position: new THREE.Vector3(wx + lx, ly, wz + lz),
         kind,
@@ -1708,7 +1980,11 @@ export class InfiniteLiminalWorld {
         portalLookPos,
         doorKey,
         propBiome,
-      });
+        objectiveId,
+        supplyId,
+      };
+      interactables.push(item);
+      return item;
     };
 
     // =========================================================================
@@ -1798,6 +2074,8 @@ export class InfiniteLiminalWorld {
           const beam = new THREE.Mesh(this.geo.box, this.mats.mallCeilingVault);
           beam.scale.set(CELL_SIZE - 0.04, 0.44, soffitW);
           beam.position.set(0, height - 0.12, sz);
+          beam.castShadow = true;
+          beam.receiveShadow = true;
           group.add(beam);
         }
         const shaft = new THREE.Mesh(this.mallShaftGeo, this.mallShaftMat);
@@ -1808,6 +2086,7 @@ export class InfiniteLiminalWorld {
         ceil.rotation.x = Math.PI * 0.5;
         ceil.scale.set(CELL_SIZE, CELL_SIZE, 1);
         ceil.position.y = height;
+        ceil.receiveShadow = true;
         group.add(ceil);
       }
     } else if (isPool && isPoolCathedral) {
@@ -1827,6 +2106,7 @@ export class InfiniteLiminalWorld {
         ceil.rotation.x = Math.PI * 0.5;
         ceil.scale.set(CELL_SIZE, CELL_SIZE, 1);
         ceil.position.y = height;
+        ceil.receiveShadow = true;
         group.add(ceil);
       }
     } else {
@@ -1843,6 +2123,7 @@ export class InfiniteLiminalWorld {
       ceil.rotation.x = Math.PI * 0.5;
       ceil.scale.set(CELL_SIZE, CELL_SIZE, 1);
       ceil.position.y = height;
+      ceil.receiveShadow = true;
       group.add(ceil);
     }
 
@@ -2017,6 +2298,18 @@ export class InfiniteLiminalWorld {
             crown.position.set(innerFaceX - d.dx * 0.025, height - 0.06, innerFaceZ - d.dz * 0.025);
             group.add(crown);
           }
+
+          // Baked architectural floor-to-wall crevice AO strip (0 GPU pass overhead!)
+          const wallAo = new THREE.Mesh(this.geo.plane, this.mats.aoContactShadow);
+          wallAo.rotation.x = -Math.PI * 0.5;
+          if (d.isXSpan) {
+            wallAo.scale.set(WALL_SPAN, 0.72, 1);
+            wallAo.position.set(0, 0.005, innerFaceZ - d.dz * 0.34);
+          } else {
+            wallAo.scale.set(0.72, WALL_SPAN, 1);
+            wallAo.position.set(innerFaceX - d.dx * 0.34, 0.005, 0);
+          }
+          group.add(wallAo);
         }
 
         addColliderLocal(
@@ -2034,27 +2327,58 @@ export class InfiniteLiminalWorld {
           group.add(beacon);
         }
 
-        // Far-end glowing destination threshold sign inside the 24m Transition Corridor!
-        if (isTransitionTunnel && tunnelMeta && tunnelMeta.step === 2 && d.dx === 1) {
-          const portal = buildThresholdPortalDoor(
-            this.mats,
-            this.geo,
-            tunnelMeta.targetBiome,
-            false,
-            false,
-          );
-          portal.position.set(innerFaceX, 0, innerFaceZ);
-          portal.rotation.y = d.rotY;
-          trackDisposable(portal);
-          group.add(portal);
-          continue;
+        const isReturnSide = isForcedReturnCell && d.dz === 1 && !placedPortal;
+
+        // CAMPAIGN MASTER CHAPTER EXIT GATE:
+        // Mounted prominently on the North Wall (dz = -1) of the chapter's North Exit Hall!
+        if (this.campaignMode && d.dz === -1) {
+          const ch = this.getCurrentChapter();
+          if (cx === this.originCellX + ch.exitDx && cz === this.originCellZ + ch.exitDz) {
+            placedPortal = true;
+            const gate = buildMasterExitGate(this.mats, this.geo, this.exitUnlocked);
+            gate.position.set(innerFaceX, 0, innerFaceZ);
+            gate.rotation.y = d.rotY;
+            trackDisposable(gate);
+            group.add(gate);
+            this.exitGateMesh = gate;
+
+            const doorPivot = gate.userData.doorPivot as THREE.Group | undefined;
+            const lookTarget = new THREE.Vector3(wx + innerFaceX, 1.4, wz + innerFaceZ);
+            const remaining = Math.max(0, ch.objectives.length - this.completedObjectives.size);
+            const gateItem = addInteractableLocal(
+              innerFaceX - d.dx * 0.72,
+              1.38,
+              innerFaceZ - d.dz * 0.72,
+              'chapter_exit',
+              this.exitUnlocked
+                ? `[SPACE] Open ${ch.exitDoorName} (UNSEALED)`
+                : `[SPACE] ${ch.exitDoorName} (LOCKED · ${remaining} Left)`,
+              `Unsealed ${ch.exitDoorName}.`,
+              undefined,
+              doorPivot,
+              lookTarget,
+              `${key}:chapter_exit`,
+            );
+            this.exitGateInteractable = gateItem;
+
+            // Dedicated overhead exit beacon light so players spot the Master Exit Gate down the central corridor!
+            lights.push({
+              position: new THREE.Vector3(wx, Math.min(height - 0.3, 2.75), wz + innerFaceZ + 0.8),
+              baseColor: new THREE.Color(this.exitUnlocked ? 0x34d399 : 0xf87171),
+              baseIntensity: 14,
+              distance: 14,
+              flickerSeed: 0,
+              flickerRate: 0.4,
+              isBroken: false,
+              biome,
+            });
+            continue;
+          }
         }
 
-        if (isTransitionTunnel) continue;
-
-        const isReturnSide = isForcedReturnCell && d.dz === 1 && !placedPortal;
-        // Phase 0 in seamless mode stays PURE realistic Level 0 Backrooms (no premature portal doors!)
-        const portalsUnlocked = this.biomePreference !== 'seamless' || this.aiPhase >= 1;
+        // Strict Door-Only Seamless Rule (active in Sandbox / Free-Roam mode; disabled inside
+        // structured Campaign Chapters so players progress cleanly through the Master Exit Gate!)
+        const portalsUnlocked = !this.campaignMode;
         const forceOpeningPortal =
           portalsUnlocked &&
           cx === this.originCellX &&
@@ -2066,7 +2390,7 @@ export class InfiniteLiminalWorld {
           !placedPortal &&
           (isReturnSide ||
             forceOpeningPortal ||
-            (isHouse ? isSecretHousePortalCell : rng.chance(this.aiPhase >= 2 ? 0.22 : 0.14)));
+            (isHouse ? isSecretHousePortalCell : rng.chance(this.aiPhase >= 2 ? 0.2 : 0.15)));
 
         // Nighttime Outside Window in House rooms & School Classrooms
         if (
@@ -2095,7 +2419,7 @@ export class InfiniteLiminalWorld {
           continue;
         }
 
-        // Closed Animated Non-Euclidean Shifting Threshold Door!
+        // Closed Animated Non-Euclidean Shifting Threshold Door (Sandbox Mode)
         if (allowBiomePortal) {
           placedPortal = true;
           const otherBiomes = ALL_BIOMES.filter((b) => b !== biome && b !== this.lastWarpedFromBiome);
@@ -2138,22 +2462,39 @@ export class InfiniteLiminalWorld {
         }
 
         // Level-Specific Wall Architecture + True Corridor Narrowing Furring Walls!
-        if (isSchool && schoolRoomType === 'corridor') {
-          const lockers = buildRetroSchoolOrangeLockers(this.mats, this.geo, corrupted);
-          lockers.position.set(innerFaceX, 0, innerFaceZ);
-          lockers.rotation.y = d.rotY;
-          group.add(lockers);
-          addColliderLocal(
-            innerFaceX - d.dx * 0.25,
-            innerFaceZ - d.dz * 0.25,
-            d.isXSpan ? 3.3 : 0.5,
-            d.isXSpan ? 0.5 : 3.3,
-          );
+        if (isSchool && (schoolRoomType === 'corridor' || schoolRoomType === 'stairwell')) {
+          if (rng.chance(0.32) && schoolRoomType === 'corridor') {
+            const corrFix = buildSchoolCorridorFixtures(this.mats, this.geo);
+            corrFix.position.set(innerFaceX, 0, innerFaceZ);
+            corrFix.rotation.y = d.rotY;
+            group.add(corrFix);
+          } else {
+            const lockers = buildRetroSchoolOrangeLockers(this.mats, this.geo, corrupted);
+            lockers.position.set(innerFaceX, 0, innerFaceZ);
+            lockers.rotation.y = d.rotY;
+            group.add(lockers);
+            addColliderLocal(
+              innerFaceX - d.dx * 0.25,
+              innerFaceZ - d.dz * 0.25,
+              d.isXSpan ? 3.3 : 0.5,
+              d.isXSpan ? 0.5 : 3.3,
+              0,
+              2.6,
+            );
+          }
         } else if (isSchool && schoolRoomType === 'classroom') {
           const fixtures = buildSchoolWallFixtures(this.mats, this.geo, corrupted);
           fixtures.position.set(innerFaceX, 0, innerFaceZ);
           fixtures.rotation.y = d.rotY;
           group.add(fixtures);
+        } else if (isHouse && houseRoomType === 'living' && d.dz === -1) {
+          // Authentic brick & oak mantel fireplace mounted cleanly against the living room focal wall!
+          const fireplace = buildHouseFireplace(this.mats, this.geo);
+          fireplace.position.set(innerFaceX, 0, innerFaceZ);
+          fireplace.rotation.y = d.rotY;
+          trackDisposable(fireplace);
+          group.add(fireplace);
+          addColliderLocal(innerFaceX, innerFaceZ + 0.36, 2.1, 0.72, 0, 2.6);
         } else if (isArcade && !isArcadeLobby && rng.chance(0.55)) {
           const starDoor = buildArcadeStarAlcove(this.mats, this.geo);
           starDoor.position.set(innerFaceX, 0, innerFaceZ);
@@ -2441,10 +2782,15 @@ export class InfiniteLiminalWorld {
         if (isHouse) {
           const nRoom = this.getHouseRoomType(ncx, ncz);
           const roomChanged = nRoom !== houseRoomType;
+          const isStairEdge =
+            houseRoomType === 'stairs' ||
+            nRoom === 'stairs' ||
+            this.isUpperGalleryCell(cx, cz, biome) ||
+            this.isUpperGalleryCell(ncx, ncz, biome);
           // Real residential framed doorways separating hallway, bedrooms, dining, kitchen, living room!
-          if ((roomChanged || edgeRng.chance(0.55)) && houseRoomType !== 'stairs' && nRoom !== 'stairs') {
+          if (!isStairEdge && (roomChanged || edgeRng.chance(0.55))) {
             placeDoorway(1.95, 2.32, 'house');
-          } else {
+          } else if (!isStairEdge) {
             const header = new THREE.Mesh(this.geo.box, wallMat);
             if (d.isXSpan) header.scale.set(CELL_SIZE, 0.44, WALL_THICKNESS);
             else header.scale.set(WALL_THICKNESS, 0.44, CELL_SIZE);
@@ -2453,12 +2799,41 @@ export class InfiniteLiminalWorld {
           }
         } else if (isSchool) {
           const nRoom = this.getSchoolRoomType(ncx, ncz);
-          if (nRoom !== schoolRoomType) {
-            // Every Corridor <-> Classroom opening gets an authentic wired-glass-transom classroom doorway!
-            placeDoorway(2.0, 2.36, 'school');
-          } else if (schoolRoomType === 'corridor' && d.dz === -1 && Math.abs(cz) % 2 === 1) {
+          const isStairEdge =
+            schoolRoomType === 'stairwell' ||
+            nRoom === 'stairwell' ||
+            this.isUpperGalleryCell(cx, cz, biome) ||
+            this.isUpperGalleryCell(ncx, ncz, biome);
+          if ((schoolRoomType === 'corridor' && nRoom === 'classroom') || (schoolRoomType === 'classroom' && nRoom === 'corridor')) {
+            // Authentic School Corridor <-> Classroom partition with real ajar classroom door
+            // AND wide wired-glass observation window looking into the furnished classroom!
+            const part = buildSchoolClassroomPartitionWall(
+              this.mats,
+              this.geo,
+              CELL_SIZE,
+              edgeHeight,
+              WALL_THICKNESS,
+              1.9,
+              2.34,
+            );
+            part.position.set(edgeX, 0, edgeZ);
+            part.rotation.y = d.rotY;
+            group.add(part);
+
+            // Split colliders matching the off-center classroom doorway (local x in [-2.60, -0.70] open)
+            // d.rotY = Math.PI * 0.5 (west edge, dx=-1) maps local +X -> world -Z; d.rotY = 0 (north edge, dz=-1) maps local +X -> world +X
+            if (d.isXSpan) {
+              addColliderLocal(-3.3, edgeZ, 1.4, WALL_THICKNESS + 0.14, 0, SCHOOL_FLOOR2_Y - 0.1);
+              addColliderLocal(1.65, edgeZ, 4.7, WALL_THICKNESS + 0.14, 0, SCHOOL_FLOOR2_Y - 0.1);
+            } else {
+              addColliderLocal(edgeX, 3.3, WALL_THICKNESS + 0.14, 1.4, 0, SCHOOL_FLOOR2_Y - 0.1);
+              addColliderLocal(edgeX, -1.65, WALL_THICKNESS + 0.14, 4.7, 0, SCHOOL_FLOOR2_Y - 0.1);
+            }
+          } else if (!isStairEdge && schoolRoomType === 'corridor' && nRoom === 'corridor' && d.dz === -1 && Math.abs(cz) % 2 === 1) {
             // Institutional wing frame portal along long school hallway
-            placeDoorway(3.8, 2.75, 'school');
+            placeDoorway(4.1, 2.75, 'school', undefined, SCHOOL_FLOOR2_Y - 0.15);
+          } else if (!isStairEdge && schoolRoomType === 'classroom' && nRoom === 'classroom') {
+            placeDoorway(1.85, 2.32, 'school');
           }
         } else if (isPool) {
           const nCathedral = this.isPoolCathedralCell(ncx, ncz);
@@ -2678,10 +3053,10 @@ export class InfiniteLiminalWorld {
       }
     } else if (isSchool) {
       if (schoolRoomType === 'corridor' && Math.abs(cz) % 2 === 1) {
-        // Hanging blue "↑ LABS 119-24" corridor sign overhead (image_bf72b976.png)
+        // Hanging blue "↑ LABS 119-24" corridor sign overhead
         const labSign = new THREE.Mesh(this.geo.box, this.mats.schoolLabSign);
         labSign.scale.set(1.85, 0.42, 0.08);
-        labSign.position.set(0, height - 0.58, 0);
+        labSign.position.set(0, Math.min(height, SCHOOL_HEIGHT) - 0.58, 0);
         group.add(labSign);
         if (cx === this.originCellX && cz === this.originCellZ - 1) {
           const intercom = buildComfortVoiceProp(this.mats, this.geo, 'intercom', erosion01);
@@ -2704,11 +3079,12 @@ export class InfiniteLiminalWorld {
           );
         }
       } else if (schoolRoomType === 'classroom') {
-        const classroom = buildReferenceClassroomSet(this.mats, this.geo, corrupted || erosion01 > 0.48);
+        const classroom = buildAuthenticSchoolClassroom(this.mats, this.geo, corrupted || erosion01 > 0.48);
         trackDisposable(classroom);
         group.add(classroom);
-        addColliderLocal(-1.55, 0.35, 1.75, 0.8);
-        addColliderLocal(1.45, -0.45, 1.75, 0.8);
+        // Accurate colliders for teacher's desk + bookcase (leaving aisles cleanly walkable!)
+        addColliderLocal(-1.15, -2.25, 1.55, 0.8);
+        addColliderLocal(2.95, -1.6, 0.5, 1.7);
       }
     } else if (isArcade && !isOriginCell && cx === this.originCellX && cz === this.originCellZ - 2) {
       const cab = buildComfortVoiceProp(this.mats, this.geo, 'arcade_cab', erosion01);
@@ -2752,7 +3128,6 @@ export class InfiniteLiminalWorld {
     } else if (isMall && !isOriginCell) {
       const featureRoll = rng.next();
       if (cx === this.originCellX && cz === this.originCellZ - 2) {
-        // Ruined snowy mall escalator under broken icy-blue skylight (image_17987cd0.png)
         const esc = buildWalkableEscalator(this.mats, this.geo);
         group.add(esc);
         ramps.push({
@@ -2792,7 +3167,10 @@ export class InfiniteLiminalWorld {
         mannequins.push(mq);
       }
     } else if (isHouse && !isOriginCell) {
-      if (houseRoomType === 'stairs') {
+      if (houseRoomType === 'hallway') {
+        const runner = buildHouseHallwayRunner(this.mats, this.geo);
+        group.add(runner);
+      } else if (houseRoomType === 'stairs') {
         const stairs = buildHouseStaircase(this.mats, this.geo);
         stairs.position.set(-0.9, 0, 0.25);
         trackDisposable(stairs);
@@ -2807,9 +3185,9 @@ export class InfiniteLiminalWorld {
         });
         upperFloors.push({
           minX: wx - 1.9,
-          maxX: wx + 0.6,
-          minZ: wz - 3.7,
-          maxZ: wz - 1.85,
+          maxX: wx + 1.2,
+          minZ: wz - 4.0,
+          maxZ: wz - 1.82,
           y: HOUSE_FLOOR2_Y,
         });
       } else if (houseRoomType === 'bedroom') {
@@ -2858,7 +3236,7 @@ export class InfiniteLiminalWorld {
         trackDisposable(lamp);
         group.add(lamp);
       }
-    } else if (isBackrooms && !isOriginCell && !isNarrowBackroomsNS && !isNarrowBackroomsEW && rng.chance(0.18)) {
+    } else if (isBackrooms && !isOriginCell && !isNarrowBackroomsNS && !isNarrowBackroomsEW && !this.isStairwellCell(cx, cz, biome) && rng.chance(0.18)) {
       if (rng.chance(0.45)) {
         const vend = buildVendingMachine(this.mats, this.geo);
         vend.position.set(2.4, 0, -2.4);
@@ -2903,6 +3281,251 @@ export class InfiniteLiminalWorld {
           undefined,
           'neural',
         );
+      }
+    }
+
+    // =========================================================================
+    // 5B. UNIVERSAL MULTI-FLOOR WALKABLE STAIRCASES, FLOOR 2 MEZZANINES & NON-EUCLIDEAN LOOPS!
+    // =========================================================================
+    const isCellStairwell = this.isStairwellCell(cx, cz, biome);
+    const isCellUpperGallery = this.isUpperGalleryCell(cx, cz, biome);
+    const floor2Y = this.getFloor2Height(biome);
+
+    if (isCellStairwell && !isMall && !isHouse) {
+      const stairStyle: MultiFloorStairStyle = isPool
+        ? 'pool'
+        : isSchool
+          ? 'school'
+          : isLibrary || isPlayrooms
+            ? 'wood'
+            : isNeural
+              ? 'neural'
+              : 'industrial';
+      const hasEscherMirror = this.aiPhase >= 1 || Math.abs(cx + cz) % 2 === 1;
+      const staircase = buildWalkableMultiFloorStaircase(
+        this.mats,
+        this.geo,
+        floor2Y,
+        stairStyle,
+        hasEscherMirror,
+        height,
+      );
+      group.add(staircase);
+
+      // Register smooth walkable RampZone + Upper Landing Deck for Floor 1 <-> Floor 2 traversal!
+      ramps.push({
+        minX: wx - 0.92,
+        maxX: wx + 0.92,
+        minZ: wz - 2.12,
+        maxZ: wz + 2.12,
+        ascendAxis: '-z',
+        topY: floor2Y,
+      });
+      upperFloors.push({
+        minX: wx - 2.32,
+        maxX: wx + 2.32,
+        minZ: wz - 4.02,
+        maxZ: wz - 2.08,
+        y: floor2Y,
+      });
+    }
+
+    if (isCellUpperGallery && !isMall) {
+      // Connected Floor 2 Walkable Balcony / Upper Corridor Deck spanning north from the stairwell!
+      const deckW = isHouse ? 3.8 : 4.6;
+      const deckD = CELL_SIZE - 0.1;
+      const slabMat = isPool
+        ? this.mats.poolTileAqua
+        : isHouse
+          ? this.mats.houseTrimWhite
+          : isSchool
+            ? this.mats.schoolWall
+            : this.mats.darkSteel;
+      const topFloorMat = isPool
+        ? this.mats.poolTileWhite
+        : isHouse
+          ? this.mats.houseWoodFloor
+          : isSchool
+            ? this.mats.schoolTerrazzoRose
+            : floorMat;
+      const railMat = isHouse || isLibrary ? this.mats.warmWood : this.mats.brushedAluminum;
+
+      const upperSlab = new THREE.Mesh(this.geo.box, slabMat);
+      upperSlab.scale.set(deckW, 0.24, deckD);
+      upperSlab.position.set(0, floor2Y - 0.12, 0);
+      upperSlab.castShadow = true;
+      upperSlab.receiveShadow = true;
+      group.add(upperSlab);
+
+      const upperSurface = new THREE.Mesh(this.geo.plane, topFloorMat);
+      upperSurface.rotation.x = -Math.PI * 0.5;
+      upperSurface.scale.set(deckW, deckD, 1);
+      upperSurface.position.set(0, floor2Y + 0.008, 0);
+      upperSurface.receiveShadow = true;
+      group.add(upperSurface);
+
+      // Floor 2 side guardrails + north end rail (keeps player safely on Floor 2!)
+      for (const side of [-1, 1]) {
+        const rx = side * (deckW * 0.5 - 0.08);
+        const railTop = new THREE.Mesh(this.geo.box, railMat);
+        railTop.scale.set(0.06, 0.06, deckD);
+        railTop.position.set(rx, floor2Y + 0.98, 0);
+        group.add(railTop);
+        const railMid = new THREE.Mesh(this.geo.box, railMat);
+        railMid.scale.set(0.04, 0.04, deckD);
+        railMid.position.set(rx, floor2Y + 0.52, 0);
+        group.add(railMid);
+        // Floor-2-only side colliders so Floor 1 stays unobstructed below!
+        addColliderLocal(rx + side * 0.12, 0, 0.24, deckD, floor2Y - 0.1, floor2Y + 2.4);
+      }
+
+      // Support columns beneath the Floor 2 gallery
+      for (const sx of [-deckW * 0.44, deckW * 0.44]) {
+        for (const sz of [-2.8, 2.8]) {
+          const col = new THREE.Mesh(this.geo.box, slabMat);
+          col.scale.set(0.24, floor2Y - 0.16, 0.24);
+          col.position.set(sx, (floor2Y - 0.16) * 0.5, sz);
+          col.castShadow = true;
+          col.receiveShadow = true;
+          group.add(col);
+          addColliderLocal(sx, sz, 0.34, 0.34, 0, floor2Y - 0.2);
+        }
+      }
+
+      // Mount a Floor-2 Shifting Threshold Door only in Sandbox mode (in Campaign, Floor 2 is a safe lookout & Penrose loop!)
+      if (!this.campaignMode) {
+        const otherBiomes = ALL_BIOMES.filter((b) => b !== biome && b !== this.lastWarpedFromBiome);
+        const destBiome = rng.pick(otherBiomes.length > 0 ? otherBiomes : ALL_BIOMES.filter((b) => b !== biome));
+        const f2Portal = buildThresholdPortalDoor(this.mats, this.geo, destBiome, corrupted, isHouse);
+        f2Portal.position.set(0, floor2Y, -3.65);
+        f2Portal.rotation.y = 0;
+        trackDisposable(f2Portal);
+        group.add(f2Portal);
+        addColliderLocal(0, -3.72, deckW, 0.32, floor2Y - 0.1, floor2Y + 2.4);
+
+        const f2Pivot = f2Portal.userData.doorPivot as THREE.Group | undefined;
+        addInteractableLocal(
+          0,
+          floor2Y + 1.35,
+          -2.95,
+          'portal',
+          `[SPACE] Open Floor 2 Door → ${this.getBiomeShortName(destBiome)}`,
+          `Stepped through the upstairs threshold door into ${this.getBiomeDisplayName(destBiome)}.`,
+          destBiome,
+          f2Pivot,
+          new THREE.Vector3(wx, floor2Y + 1.4, wz - 3.65),
+          `${key}:f2`,
+        );
+      }
+
+      // Register walkable UpperFloorZone covering the entire Floor 2 gallery
+      upperFloors.push({
+        minX: wx - deckW * 0.5,
+        maxX: wx + deckW * 0.5,
+        minZ: wz - 3.65,
+        maxZ: wz + 4.02,
+        y: floor2Y,
+      });
+
+      // Floor 2 light anchor so the upper floor is crisply illuminated too!
+      lights.push({
+        position: new THREE.Vector3(wx, Math.min(height - 0.35, floor2Y + 2.65), wz),
+        baseColor: new THREE.Color(isHouse ? 0xffbe74 : isPool ? 0xd4f4ee : 0xffe4a4),
+        baseIntensity: 18,
+        distance: 16,
+        flickerSeed: rng.range(0, 100),
+        flickerRate: 2.0,
+        isBroken: false,
+        biome,
+      });
+    }
+
+    // =========================================================================
+    // 5C. CAMPAIGN OBJECTIVE RELAYS & SURVIVAL SUPPLY PICKUPS (ORGANISED WING LANDMARKS!)
+    // =========================================================================
+    if (this.campaignMode) {
+      const ch = this.getCurrentChapter();
+      const relDx = cx - this.originCellX;
+      const relDz = cz - this.originCellZ;
+
+      const objSlot = ch.objectives.find((o) => o.dx === relDx && o.dz === relDz);
+      if (objSlot) {
+        const done = this.completedObjectives.has(objSlot.id);
+        const relay = buildObjectiveRelayProp(this.mats, this.geo, done);
+        const rx = relDx < 0 ? -1.45 : relDx > 0 ? 1.45 : 0;
+        const rz = -1.65;
+        relay.position.set(rx, isPool && isPoolCathedral ? 0.24 : 0, rz);
+        relay.rotation.y = relDx < 0 ? Math.PI * 0.25 : relDx > 0 ? -Math.PI * 0.25 : 0;
+        trackDisposable(relay);
+        group.add(relay);
+        this.objectiveMeshes.set(objSlot.id, relay);
+        addColliderLocal(rx, rz, 0.85, 0.55, 0, 1.8);
+
+        const objItem = addInteractableLocal(
+          rx,
+          1.25,
+          rz + 0.55,
+          'objective_relay',
+          `[SPACE] ${ch.actionVerb} ${ch.objectiveNoun} (${objSlot.wingLabel})`,
+          `${ch.objectiveNoun} restored in ${objSlot.wingLabel}.`,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          objSlot.id,
+        );
+        objItem.triggered = done;
+
+        // Warm amber / emerald beacon glow so the objective landmark stands out clearly in dark rooms
+        lights.push({
+          position: new THREE.Vector3(wx + rx, 2.05, wz + rz),
+          baseColor: new THREE.Color(done ? 0x34d399 : 0xfbbf24),
+          baseIntensity: 13,
+          distance: 11,
+          flickerSeed: 0,
+          flickerRate: 0.6,
+          isBroken: false,
+          biome,
+        });
+      }
+
+      const supSlot = ch.supplies.find((s) => s.dx === relDx && s.dz === relDz);
+      if (supSlot) {
+        const taken = this.collectedSupplies.has(supSlot.id);
+        const supMesh = buildSupplyPickupProp(this.mats, this.geo, supSlot.kind);
+        const sx = relDx < 0 ? -1.2 : 1.2;
+        const sz = 1.45;
+        supMesh.position.set(sx, isPool && isPoolCathedral ? 0.24 : 0, sz);
+        if (taken) {
+          const inner = supMesh.userData.pickupItem as THREE.Object3D | undefined;
+          if (inner) inner.visible = false;
+        }
+        trackDisposable(supMesh);
+        group.add(supMesh);
+        this.supplyMeshes.set(supSlot.id, supMesh);
+        addColliderLocal(sx, sz, 0.72, 0.6, 0, 1.0);
+
+        const supItem = addInteractableLocal(
+          sx,
+          0.95,
+          sz,
+          supSlot.kind === 'battery' ? 'supply_battery' : 'supply_calm',
+          supSlot.kind === 'battery'
+            ? '[SPACE] Take Flashlight Battery (+45%)'
+            : '[SPACE] Use Calming Kit (+35% Composure)',
+          supSlot.kind === 'battery'
+            ? 'Replaced camcorder battery pack.'
+            : 'Steadied breathing. Composure restored.',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          supSlot.id,
+        );
+        supItem.triggered = taken;
       }
     }
 

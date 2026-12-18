@@ -428,81 +428,102 @@ export class NegativeWhisperVoice {
   }
 
   /**
-   * Chilling, intimate psychological horror voice delivery:
-   * - Chains clauses cleanly via `onend` (zero awkward timer collisions or overlapping robot stutter!)
-   * - Uses dead-slow, cold, deeply pitched guttural delivery (`pitch 0.12–0.26`, `rate 0.62–0.74`)
-   *   that drops even lower and slower on the final menacing phrase — paired with the zero-lag
-   *   binaural close-ear cold breath & minor-second shadow-drone bed!
+   * Distorted, sparse, high-impact psychological horror voice delivery:
+   * - Strict global cooldown (24s default) eliminates irritating continuous chatter so silence builds dread.
+   * - Splits short chilling phrases into fragmented, pitch-warped, corrupted-radio bursts alternating
+   *   ears with static dropouts — layered directly over the zero-lag ring-modulated audio distortion bed!
    */
   public speakWhisper(
     text: string,
     elapsed: number,
-    options?: { harsh?: boolean; forceInterrupt?: boolean },
+    options?: { harsh?: boolean; forceInterrupt?: boolean; critical?: boolean },
   ): boolean {
     if (this.disposed || !this.enabled || this.volume <= 0.01) return false;
     const harsh = options?.harsh ?? true;
-    const force = options?.forceInterrupt ?? false;
+    const critical = options?.critical ?? false;
+    const force = (options?.forceInterrupt ?? false) && critical;
 
-    if (!force && elapsed - this.lastSpokenAt < 5.2) return false;
+    // Hard global silence discipline: never babble continuously!
+    const minGap = critical ? 2.5 : options?.forceInterrupt ? 18.0 : 24.0;
+    if (elapsed - this.lastSpokenAt < minGap) return false;
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      if (!force && window.speechSynthesis.speaking) return false;
+    }
+
     this.lastSpokenAt = elapsed;
-
     this.earFlip = -this.earFlip;
-    const estDuration = THREE.MathUtils.clamp(text.length * 0.068, 1.8, 3.8);
 
-    // 1. Fire the zero-lag binaural close-ear cold breath + shadow-drone bed behind left/right ear
+    const cleanText = text
+      .replace(/^[^:]{1,32}:\s*/i, '')
+      .replace(/["“”]/g, '')
+      .trim();
+    if (!cleanText) return false;
+
+    // Keep non-critical spoken audio terse & punchy (first chilling clause only — no rambling paragraphs!)
+    const rawClauses = cleanText
+      .split(/(?<=[.!?—])\s+/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const chosenText = critical ? rawClauses.slice(0, 3).join(' ') : rawClauses[0] ?? cleanText;
+
+    // Fracture into 2 eerie glitched radio-transmission shards (mid-sentence static dropout!)
+    const words = chosenText.split(/\s+/).filter(Boolean);
+    const shards: string[] = [];
+    if (words.length >= 6 && !critical) {
+      const cut = Math.max(2, Math.floor(words.length * 0.52));
+      shards.push(words.slice(0, cut).join(' '), words.slice(cut).join(' '));
+    } else if (critical && rawClauses.length > 1) {
+      shards.push(...rawClauses.slice(0, 3));
+    } else {
+      shards.push(chosenText);
+    }
+
+    const estDuration = THREE.MathUtils.clamp(chosenText.length * 0.062, 1.3, 3.2);
+
+    // 1. Fire the zero-lag ring-modulated corrupted-radio & close-ear breath distortion bed
     this.onWhisperAudioBed?.(this.earFlip, estDuration, harsh);
 
-    // 2. Cleanly chained, icy-low horror speech delivery (no comical pitch squeaks!)
+    // 2. Warped, pitch-crushed fragmented vocal delivery synced with analog static dropouts
     if (this.speechUnlocked && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         const synth = window.speechSynthesis;
         if (force) {
           this.cancel();
-        } else if (synth.speaking) {
-          return true;
         }
 
-        const cleanText = text
-          .replace(/^[^:]{1,32}:\s*/i, '')
-          .replace(/["“”]/g, '')
-          .trim();
-        if (!cleanText) return true;
-
-        const clauses = cleanText
-          .split(/(?<=[.!?—])\s+/)
-          .map((c) => c.trim())
-          .filter(Boolean);
-
-        const speakClause = (idx: number) => {
-          if (this.disposed || !this.enabled || idx >= clauses.length) return;
-          const isFinal = idx === clauses.length - 1;
-          const utter = new SpeechSynthesisUtterance(clauses[idx]);
-          utter.voice = this.selectedVoice ?? this.altVoice;
+        const speakShard = (idx: number) => {
+          if (this.disposed || !this.enabled || idx >= shards.length) return;
+          const isFinal = idx === shards.length - 1;
+          const utter = new SpeechSynthesisUtterance(shards[idx]);
+          // Alternate voice register on second shard for unsettling vocal-cord distortion!
+          utter.voice = idx % 2 === 1 && this.altVoice ? this.altVoice : this.selectedVoice ?? this.altVoice;
           utter.lang = 'en-US';
 
-          // Cold, deadpan, ominous low register that sinks even deeper on the final threat
+          // Unnatural warped pitch plunge + erratic slowed horror tape cadence
           utter.pitch = isFinal
             ? harsh
-              ? 0.10 + Math.random() * 0.06
-              : 0.16 + Math.random() * 0.08
+              ? 0.05 + Math.random() * 0.06
+              : 0.12 + Math.random() * 0.07
             : harsh
-              ? 0.18 + Math.random() * 0.08
-              : 0.24 + Math.random() * 0.08;
+              ? 0.24 + Math.random() * 0.14
+              : 0.18 + Math.random() * 0.09;
           utter.rate = isFinal
-            ? 0.58 + Math.random() * 0.08
-            : 0.68 + Math.random() * 0.09;
-          utter.volume = THREE.MathUtils.clamp(this.volume * (harsh ? 0.96 : 0.8), 0.2, 1.0);
+            ? 0.56 + Math.random() * 0.10
+            : 0.78 + Math.random() * 0.14;
+          // Kept slightly quieter so the ring-mod/static audio bed fuses right into the vocal timbre
+          utter.volume = THREE.MathUtils.clamp(this.volume * (harsh ? 0.72 : 0.62), 0.16, 0.85);
 
           if (!isFinal) {
             utter.onend = () => {
               if (this.disposed || !this.enabled) return;
-              // Brief tense 320ms dead-silence pause before the final phrase hits the OTHER ear!
+              // Eerie corrupted-tape dropout pause before snapping to the opposite ear
               const tid = window.setTimeout(() => {
                 if (this.disposed || !this.enabled) return;
                 this.earFlip = -this.earFlip;
-                this.onWhisperAudioBed?.(this.earFlip, 2.0, true);
-                speakClause(idx + 1);
-              }, 320);
+                this.onWhisperAudioBed?.(this.earFlip, 1.65, true);
+                speakShard(idx + 1);
+              }, 220 + Math.floor(Math.random() * 140));
               this.pendingTimers.push(tid);
             };
           }
@@ -514,9 +535,9 @@ export class NegativeWhisperVoice {
           }
         };
 
-        speakClause(0);
+        speakShard(0);
       } catch {
-        // Binaural breath bed already played
+        // Distorted vocal bed already played
       }
     }
 

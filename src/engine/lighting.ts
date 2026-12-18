@@ -1,8 +1,16 @@
 import * as THREE from 'three';
 import { ActiveAnomaly, BiomeType, LightAnchor, SynthesizedLevelBlueprint } from './types';
 
-const POOL_LIGHT_COUNT = 8;
+// Strict High-FPS Shadow Budget: MAX 2 real-time 1024x1024 shadow casters simultaneously
+// (1 Handheld Tactical Flashlight + 1 nearest Overhead Ceiling Fixture OR Skylight)
+// plus 5 zero-shadow inverse-square fill lights & 3 lightweight volumetric light cones!
+const SHADOW_SPOT_COUNT = 1;
+const VOLUMETRIC_CONE_COUNT = 3;
+const FILL_POINT_COUNT = 5;
+
 const _tmpVec = new THREE.Vector3();
+const _rightVec = new THREE.Vector3();
+const _upVec = new THREE.Vector3(0, 1, 0);
 const _tmpColor = new THREE.Color();
 const _erosionColor = new THREE.Color();
 const _erosionLightColor = new THREE.Color();
@@ -14,213 +22,314 @@ interface BiomeLightingProfile {
   hemiGround: number;
   hemiInt: number;
   keyColor: number;
-  keyInt: number;
+  keyInt: number; // Strictly non-zero ONLY for open-skylight biomes (Mall / Poolrooms)
   envInt: number;
+  spotScale: number;
+  hazeOpacity: number;
 }
 
 /**
- * Reference-Accurate Per-Level Lighting Profiles (matched directly to the 21 uploaded reference images):
- * - backrooms: Classic muted damp yellow fluorescent office glow + dark shadow recesses
- * - poolrooms: Glossy cream tile corridor & soaring 11.5m cathedral cyan skylight halls
- * - school: Rosy-amber warm institutional corridor wash + modern white/teal lab hall reflections
- * - arcade: Dark moody emerald/purple hallway & shadowy navy golden-star cinema lobby spots
- * - library: Bright uncanny uniform fluorescent ceiling grid over "THE END" open hall
- * - playrooms: Eerily bright, saturated artificial daylight-fluorescent indoor turf playplace
- * - supermarket: Endless warm-yellow linear fluorescent tube ceiling over vast empty tile floor
- * - mall: Dramatic cold icy-blue daylight shaft pouring through ruined skylights into shadowed stores
- * - emerald: Pitch-black glossy corridor lit ONLY by vivid emerald green floor lights & glowing glass blocks
- * - house: Warm intimate amber tungsten lamps & dark oak residential shadows
+ * Alien: Isolation–Inspired Physically-Calibrated Chiaroscuro Lighting Profiles:
+ * - Deep shadowed dark corners + crisp pools of overhead directional fixture light
+ * - Rich metallic/wet architectural specular bounce via HDR PMREM
+ * - Zero outdoor directional bleed inside enclosed rooms
+ * - Lightweight volumetric haze cones under active ceiling fixtures
  */
 const BIOME_LIGHTING: Record<BiomeType, BiomeLightingProfile> = {
   backrooms: {
-    fogColor: 0x110f0a,
+    fogColor: 0x0d0b07,
     fogDensity: 0.036,
-    hemiSky: 0xd8c68a,
-    hemiGround: 0x1e1910,
-    hemiInt: 0.26,
+    hemiSky: 0xcab47a,
+    hemiGround: 0x1a160e,
+    hemiInt: 0.17,
     keyColor: 0xf4e3b2,
-    keyInt: 0.18,
-    envInt: 0.3,
+    keyInt: 0.0,
+    envInt: 0.72,
+    spotScale: 1.38,
+    hazeOpacity: 0.032,
   },
   poolrooms: {
-    fogColor: 0x0b1a1c,
+    fogColor: 0x071518,
     fogDensity: 0.022,
-    hemiSky: 0xaad4cc,
-    hemiGround: 0x142a2c,
-    hemiInt: 0.34,
-    keyColor: 0xd4f0ec,
-    keyInt: 0.38,
-    envInt: 0.38,
+    hemiSky: 0x9cd8d2,
+    hemiGround: 0x102a2f,
+    hemiInt: 0.25,
+    keyColor: 0xd4f4f0,
+    keyInt: 0.65,
+    envInt: 0.98,
+    spotScale: 1.32,
+    hazeOpacity: 0.038,
   },
   school: {
-    fogColor: 0x16110e,
-    fogDensity: 0.028,
-    hemiSky: 0xd4b6a4,
-    hemiGround: 0x261c18,
-    hemiInt: 0.28,
+    fogColor: 0x0e0c0b,
+    fogDensity: 0.031,
+    hemiSky: 0xc8b2a2,
+    hemiGround: 0x1b1715,
+    hemiInt: 0.18,
     keyColor: 0xf2ccb4,
-    keyInt: 0.22,
-    envInt: 0.34,
+    keyInt: 0.0,
+    envInt: 0.82,
+    spotScale: 1.36,
+    hazeOpacity: 0.034,
   },
   arcade: {
-    fogColor: 0x07060d,
-    fogDensity: 0.034,
-    hemiSky: 0x4e6678,
-    hemiGround: 0x1d0f1a,
-    hemiInt: 0.18,
+    fogColor: 0x05050a,
+    fogDensity: 0.035,
+    hemiSky: 0x4e6680,
+    hemiGround: 0x180c18,
+    hemiInt: 0.12,
     keyColor: 0xffd0a8,
-    keyInt: 0.16,
-    envInt: 0.28,
+    keyInt: 0.0,
+    envInt: 0.68,
+    spotScale: 1.24,
+    hazeOpacity: 0.04,
   },
   library: {
-    fogColor: 0x161511,
-    fogDensity: 0.019,
-    hemiSky: 0xf0e4c8,
-    hemiGround: 0x36322b,
-    hemiInt: 0.44,
+    fogColor: 0x100f0b,
+    fogDensity: 0.022,
+    hemiSky: 0xe2d4b8,
+    hemiGround: 0x26211a,
+    hemiInt: 0.24,
     keyColor: 0xfff2d6,
-    keyInt: 0.32,
-    envInt: 0.38,
+    keyInt: 0.0,
+    envInt: 0.8,
+    spotScale: 1.35,
+    hazeOpacity: 0.028,
   },
   playrooms: {
-    fogColor: 0x0f1a18,
-    fogDensity: 0.018,
-    hemiSky: 0xcce8ff,
-    hemiGround: 0x2a4526,
-    hemiInt: 0.5,
+    fogColor: 0x0b1616,
+    fogDensity: 0.02,
+    hemiSky: 0xc2e2f5,
+    hemiGround: 0x1e361c,
+    hemiInt: 0.3,
     keyColor: 0xf5f9ff,
-    keyInt: 0.42,
-    envInt: 0.42,
+    keyInt: 0.0,
+    envInt: 0.84,
+    spotScale: 1.35,
+    hazeOpacity: 0.024,
   },
   supermarket: {
-    fogColor: 0x161309,
-    fogDensity: 0.02,
-    hemiSky: 0xf2d88c,
-    hemiGround: 0x2c2414,
-    hemiInt: 0.36,
+    fogColor: 0x100e08,
+    fogDensity: 0.023,
+    hemiSky: 0xe2cc86,
+    hemiGround: 0x221c11,
+    hemiInt: 0.23,
     keyColor: 0xffe49c,
-    keyInt: 0.26,
-    envInt: 0.36,
+    keyInt: 0.0,
+    envInt: 0.88,
+    spotScale: 1.4,
+    hazeOpacity: 0.034,
   },
   mall: {
-    fogColor: 0x09101a,
+    fogColor: 0x070e18,
     fogDensity: 0.021,
-    hemiSky: 0x9ec4eb,
-    hemiGround: 0x1b222c,
-    hemiInt: 0.32,
-    keyColor: 0xd2eaff,
-    keyInt: 0.48,
-    envInt: 0.4,
+    hemiSky: 0x90bce8,
+    hemiGround: 0x141b24,
+    hemiInt: 0.24,
+    keyColor: 0xd0eaff,
+    keyInt: 0.78,
+    envInt: 0.96,
+    spotScale: 1.3,
+    hazeOpacity: 0.036,
   },
   emerald: {
-    fogColor: 0x020805,
-    fogDensity: 0.038,
-    hemiSky: 0x185c38,
-    hemiGround: 0x041a0d,
-    hemiInt: 0.1,
+    fogColor: 0x020704,
+    fogDensity: 0.04,
+    hemiSky: 0x165a34,
+    hemiGround: 0x04180c,
+    hemiInt: 0.08,
     keyColor: 0x38ff8c,
-    keyInt: 0.08,
-    envInt: 0.2,
+    keyInt: 0.0,
+    envInt: 0.62,
+    spotScale: 1.15,
+    hazeOpacity: 0.044,
   },
   house: {
-    fogColor: 0x120b06,
+    fogColor: 0x0c0805,
     fogDensity: 0.036,
-    hemiSky: 0xffba75,
-    hemiGround: 0x26160b,
-    hemiInt: 0.28,
+    hemiSky: 0xf0af6c,
+    hemiGround: 0x1c1108,
+    hemiInt: 0.16,
     keyColor: 0xffc686,
-    keyInt: 0.24,
-    envInt: 0.34,
+    keyInt: 0.0,
+    envInt: 0.76,
+    spotScale: 1.32,
+    hazeOpacity: 0.026,
   },
   neural: {
-    fogColor: 0x0b0a12,
-    fogDensity: 0.03,
-    hemiSky: 0x9cb6d8,
-    hemiGround: 0x171422,
-    hemiInt: 0.28,
+    fogColor: 0x08080e,
+    fogDensity: 0.031,
+    hemiSky: 0x90b0d8,
+    hemiGround: 0x141020,
+    hemiInt: 0.18,
     keyColor: 0xd8e2f6,
-    keyInt: 0.26,
-    envInt: 0.34,
+    keyInt: 0.0,
+    envInt: 0.84,
+    spotScale: 1.35,
+    hazeOpacity: 0.036,
   },
 };
 
 /**
- * Generates a cinematic high-contrast procedural PMREM reflection cube so chrome goggle rims,
- * rusted steel restraint bands, brass fixtures, and wet surfaces catch realistic specular highlights
- * without blinding white studio washout.
+ * Generates an Alien: Isolation–grade HDR Architectural PMREM Environment Map:
+ * High-contrast dark steel/concrete enclosure with sharp HDR fluorescent strip panels
+ * and cool-cyan / warm-amber architectural rim catchlights so polished floors, lockers,
+ * pool tiles, metal railings, brass hardware, and the Predator's goggles gleam realistically
+ * with ZERO per-fragment RectAreaLight cost!
  */
-function createCinematicDarkEnvTexture(renderer: THREE.WebGLRenderer): THREE.Texture {
+function createArchitecturalIndoorEnv(renderer: THREE.WebGLRenderer): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x07080b);
+  envScene.background = new THREE.Color(0x06080c);
 
-  const stripGeo = new THREE.PlaneGeometry(5, 1.4);
-  const warmMat = new THREE.MeshBasicMaterial({ color: 0x4a3822, side: THREE.DoubleSide });
-  const coolMat = new THREE.MeshBasicMaterial({ color: 0x203848, side: THREE.DoubleSide });
-  const rimMat = new THREE.MeshBasicMaterial({ color: 0x5c5852, side: THREE.DoubleSide });
+  const disposables: Array<{ dispose: () => void }> = [];
+  const addBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    g: number,
+    b: number,
+  ) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const col = new THREE.Color().setRGB(r, g, b);
+    const mat = new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    envScene.add(mesh);
+    disposables.push(geo, mat);
+  };
 
-  const topStrip = new THREE.Mesh(stripGeo, warmMat);
-  topStrip.position.set(0, 7, 0);
-  topStrip.rotation.x = Math.PI * 0.5;
-  envScene.add(topStrip);
+  // Deep dark enclosure walls (preserves high-contrast moody Sevastopol shadow separation)
+  addBox(16, 0.2, 16, 0, -4.5, 0, 0.035, 0.038, 0.042);
+  addBox(16, 0.2, 16, 0, 5.2, 0, 0.08, 0.085, 0.09);
+  addBox(0.2, 10, 16, -7.5, 0.4, 0, 0.16, 0.15, 0.13);
+  addBox(0.2, 10, 16, 7.5, 0.4, 0, 0.12, 0.16, 0.19);
+  addBox(16, 10, 0.2, 0, 0.4, -7.5, 0.14, 0.14, 0.13);
+  addBox(16, 10, 0.2, 0, 0.4, 7.5, 0.09, 0.1, 0.11);
 
-  const sideStrip = new THREE.Mesh(stripGeo, coolMat);
-  sideStrip.position.set(7, 2.5, -4);
-  sideStrip.lookAt(0, 0, 0);
-  envScene.add(sideStrip);
+  // Razor-sharp HDR overhead industrial light tubes (casts realistic floor & metal specular reflections!)
+  addBox(1.5, 0.08, 5.4, 0, 4.96, -2.5, 4.6, 4.1, 3.1);
+  addBox(1.5, 0.08, 5.4, 0, 4.96, 3.2, 3.6, 3.4, 2.75);
+  addBox(1.2, 0.08, 4.4, -4.6, 4.96, 0, 2.4, 2.85, 3.3);
+  addBox(1.2, 0.08, 4.4, 4.6, 4.96, 0, 2.9, 2.4, 1.85);
 
-  const backRim = new THREE.Mesh(stripGeo, rimMat);
-  backRim.position.set(-6, 3.5, 5);
-  backRim.lookAt(0, 0, 0);
-  envScene.add(backRim);
+  // Industrial rim-light slits (crisp wet/metallic edge glints on corridor props & rails)
+  addBox(0.1, 3.2, 1.0, 7.1, 1.3, -3.2, 1.9, 2.35, 2.75);
+  addBox(0.1, 2.6, 1.0, -7.1, 1.1, 2.6, 2.15, 1.6, 1.05);
 
-  const tex = pmrem.fromScene(envScene, 0.06).texture;
-  stripGeo.dispose();
-  warmMat.dispose();
-  coolMat.dispose();
-  rimMat.dispose();
+  const tex = pmrem.fromScene(envScene, 0.03).texture;
+  for (const item of disposables) item.dispose();
   pmrem.dispose();
   return tex;
 }
 
+function createVolumetricPoolMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uColor: { value: new THREE.Color(0xffe8b8) },
+      uOpacity: { value: 0.03 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      void main() {
+        float vFade = smoothstep(0.0, 0.42, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
+        float edge = pow(abs(dot(vNormal, vViewDir)), 1.65);
+        gl_FragColor = vec4(uColor, vFade * edge * uOpacity);
+      }
+    `,
+  });
+}
+
+interface BoundSpotSlot {
+  light: THREE.SpotLight;
+  target: THREE.Object3D;
+  boundAnchor: LightAnchor | null;
+  currentIntensity: number;
+}
+
+interface BoundFillSlot {
+  light: THREE.PointLight;
+  boundAnchor: LightAnchor | null;
+  currentIntensity: number;
+}
+
+interface VolumetricConeSlot {
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+}
+
 export class AtmosphericLightingRig {
   private readonly scene: THREE.Scene;
+  private readonly isSoftwareGl: boolean;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyLight: THREE.DirectionalLight;
   private readonly flashlight: THREE.SpotLight;
   private readonly flashlightTarget: THREE.Object3D;
   private readonly flashlightCone: THREE.Mesh;
-  private readonly pooledLights: THREE.PointLight[] = [];
+
+  private readonly shadowSpots: BoundSpotSlot[] = [];
+  private readonly fillPoints: BoundFillSlot[] = [];
+  private readonly volumetricCones: VolumetricConeSlot[] = [];
+  private readonly volumetricConeGeo: THREE.CylinderGeometry;
+
   private readonly fog: THREE.FogExp2;
   private readonly dustPoints: THREE.Points;
   private readonly dustPositions: Float32Array;
   private readonly envTexture: THREE.Texture;
 
-  private readonly targetFogColor = new THREE.Color(0x0f0d08);
+  private readonly targetFogColor = new THREE.Color(0x0d0b07);
   private readonly emergencyLightColor = new THREE.Color(0xff1e16);
 
   private flashlightPower = 1;
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, isSoftwareGl: boolean) {
     this.scene = scene;
+    this.isSoftwareGl = isSoftwareGl;
 
-    this.envTexture = createCinematicDarkEnvTexture(renderer);
+    this.envTexture = createArchitecturalIndoorEnv(renderer);
     scene.environment = this.envTexture;
-    scene.environmentIntensity = 0.3;
+    scene.environmentIntensity = 0.72;
 
-    this.fog = new THREE.FogExp2(0x0f0d08, 0.048);
+    this.fog = new THREE.FogExp2(0x0d0b07, 0.036);
     scene.fog = this.fog;
     scene.background = this.fog.color.clone();
 
-    this.hemiLight = new THREE.HemisphereLight(0xc8b278, 0x1a150b, 0.18);
+    // Low-key moody indirect bounce so shadows stay deep & atmospheric like Alien: Isolation
+    this.hemiLight = new THREE.HemisphereLight(0xcab47a, 0x1a160e, 0.17);
     scene.add(this.hemiLight);
 
-    // High-resolution AAA Directional Skylight / Moonlight Shadow Caster (2048x2048 PCFSoft)
-    this.keyLight = new THREE.DirectionalLight(0xd2e0f0, 0.18);
-    this.keyLight.position.set(6, 22, 5);
+    // Texel-snapped Skylight Directional Light (1024x1024, active ONLY in open-skylight Mall & Poolrooms!)
+    this.keyLight = new THREE.DirectionalLight(0xd0eaff, 0.0);
+    this.keyLight.position.set(7, 24, 5);
     this.keyLight.castShadow = !isSoftwareGl;
     if (!isSoftwareGl) {
-      this.keyLight.shadow.mapSize.set(2048, 2048);
+      this.keyLight.shadow.mapSize.set(1024, 1024);
       this.keyLight.shadow.camera.near = 1;
       this.keyLight.shadow.camera.far = 52;
       const d = 18;
@@ -230,35 +339,35 @@ export class AtmosphericLightingRig {
       this.keyLight.shadow.camera.bottom = -d;
       this.keyLight.shadow.bias = -0.0004;
       this.keyLight.shadow.normalBias = 0.025;
-      this.keyLight.shadow.radius = 2.5;
+      this.keyLight.shadow.radius = 2.2;
     }
     scene.add(this.keyLight);
     scene.add(this.keyLight.target);
 
-    // AAA Real-Time Shadow-Casting Camcorder Flashlight (2048x2048 crisp dynamic shadows!)
-    this.flashlight = new THREE.SpotLight(0xffeacc, 52, 40, Math.PI * 0.24, 0.55, 1.5);
+    // Crisp Alien: Isolation Tactical Handheld Flashlight (1024x1024 focused cool-halogen beam)
+    this.flashlight = new THREE.SpotLight(0xf6f3ea, 36, 32, Math.PI * 0.22, 0.64, 2.0);
     this.flashlight.castShadow = !isSoftwareGl;
     if (!isSoftwareGl) {
-      this.flashlight.shadow.mapSize.set(2048, 2048);
-      this.flashlight.shadow.camera.near = 0.18;
-      this.flashlight.shadow.camera.far = 40;
-      this.flashlight.shadow.bias = -0.00028;
+      this.flashlight.shadow.mapSize.set(1024, 1024);
+      this.flashlight.shadow.camera.near = 0.24;
+      this.flashlight.shadow.camera.far = 32;
+      this.flashlight.shadow.bias = -0.0003;
       this.flashlight.shadow.normalBias = 0.022;
-      this.flashlight.shadow.radius = 2.2;
+      this.flashlight.shadow.radius = 2.0;
     }
     this.flashlightTarget = new THREE.Object3D();
     scene.add(this.flashlight);
     scene.add(this.flashlightTarget);
     this.flashlight.target = this.flashlightTarget;
 
-    // Subtle volumetric halogen dust beam
-    const coneGeo = new THREE.ConeGeometry(2.15, 11.0, 22, 1, true);
-    coneGeo.translate(0, -5.5, 0);
+    // Atmospheric volumetric flashlight beam cutting through corridor air
+    const coneGeo = new THREE.ConeGeometry(1.75, 9.2, 18, 1, true);
+    coneGeo.translate(0, -4.6, 0);
     coneGeo.rotateX(Math.PI * 0.5);
     const coneMat = new THREE.MeshBasicMaterial({
-      color: 0xffe8be,
+      color: 0xeef4fa,
       transparent: true,
-      opacity: 0.024,
+      opacity: 0.022,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -266,42 +375,93 @@ export class AtmosphericLightingRig {
     this.flashlightCone = new THREE.Mesh(coneGeo, coneMat);
     scene.add(this.flashlightCone);
 
-    // 8 Dynamic Pooled Real-Time PointLights (2 nearest room lights cast full omnidirectional real-time shadows!)
-    for (let i = 0; i < POOL_LIGHT_COUNT; i++) {
-      const pl = new THREE.PointLight(0xffebc0, 0, 22, 1.75);
-      if (i < 2 && !isSoftwareGl) {
-        pl.castShadow = true;
-        pl.shadow.mapSize.set(512, 512);
-        pl.shadow.camera.near = 0.3;
-        pl.shadow.camera.far = 22;
-        pl.shadow.bias = -0.001;
-        pl.shadow.normalBias = 0.028;
+    // 1 Hysteresis-Locked Overhead Ceiling Shadow-Casting SpotLight (1024x1024 crisp light pool!)
+    for (let i = 0; i < SHADOW_SPOT_COUNT; i++) {
+      const spot = new THREE.SpotLight(0xffebc0, 0, 18, Math.PI * 0.42, 0.72, 2.0);
+      if (!isSoftwareGl) {
+        spot.castShadow = true;
+        spot.shadow.mapSize.set(1024, 1024);
+        spot.shadow.camera.near = 0.25;
+        spot.shadow.camera.far = 18;
+        spot.shadow.bias = -0.00045;
+        spot.shadow.normalBias = 0.026;
+        spot.shadow.radius = 2.4;
       }
-      scene.add(pl);
-      this.pooledLights.push(pl);
+      const target = new THREE.Object3D();
+      scene.add(spot);
+      scene.add(target);
+      spot.target = target;
+      this.shadowSpots.push({
+        light: spot,
+        target,
+        boundAnchor: null,
+        currentIntensity: 0,
+      });
     }
 
-    // Floating atmospheric dust motes drifting through light shafts & flashlight cone
-    const dustCount = 480;
+    // 5 Zero-Shadow Inverse-Square Room Fill PointLights (clean corridor depth, zero cross-wall bleed!)
+    for (let i = 0; i < FILL_POINT_COUNT; i++) {
+      const pl = new THREE.PointLight(0xffebc0, 0, 14, 2.0);
+      scene.add(pl);
+      this.fillPoints.push({
+        light: pl,
+        boundAnchor: null,
+        currentIntensity: 0,
+      });
+    }
+
+    // 3 Ultra-Cheap Volumetric Overhead Light Haze Cones (signature Alien: Isolation hazy ceiling pools!)
+    this.volumetricConeGeo = new THREE.CylinderGeometry(0.45, 2.35, 1.0, 16, 1, true);
+    for (let i = 0; i < VOLUMETRIC_CONE_COUNT; i++) {
+      const mat = createVolumetricPoolMaterial();
+      const mesh = new THREE.Mesh(this.volumetricConeGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.volumetricCones.push({ mesh, mat });
+    }
+
+    // Floating dust motes catching overhead pools & flashlight beam (lean 280 particles)
+    const dustCount = 280;
     this.dustPositions = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
-      this.dustPositions[i * 3] = (Math.random() - 0.5) * 28;
-      this.dustPositions[i * 3 + 1] = Math.random() * 8.5 + 0.2;
-      this.dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 28;
+      this.dustPositions[i * 3] = (Math.random() - 0.5) * 24;
+      this.dustPositions[i * 3 + 1] = Math.random() * 6.5 + 0.25;
+      this.dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 24;
     }
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3));
     const dustMat = new THREE.PointsMaterial({
-      color: 0xeee4d2,
-      size: 0.036,
+      color: 0xe6ecf2,
+      size: 0.032,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.26,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.dustPoints = new THREE.Points(dustGeo, dustMat);
     this.dustPoints.frustumCulled = false;
     scene.add(this.dustPoints);
+  }
+
+  private evaluateAnchorMod(
+    anchor: LightAnchor,
+    elapsed: number,
+    isHostileZone: boolean,
+    erosion01: number,
+  ): { mod: number; flickering: boolean } {
+    const waveA = Math.sin(elapsed * anchor.flickerRate + anchor.flickerSeed);
+    const waveB = Math.sin(elapsed * (anchor.flickerRate * 2.45) + anchor.flickerSeed * 1.7);
+    let mod = 0.94 + 0.06 * waveA;
+    let flickering = false;
+
+    if (anchor.flickerRate > 6 && waveA * waveB < -0.58) {
+      mod = 0.08;
+      flickering = true;
+    } else if ((isHostileZone || erosion01 > 0.35) && waveB < -0.74 + erosion01 * 0.2) {
+      mod = 0.16;
+      flickering = true;
+    }
+    return { mod, flickering };
   }
 
   public update(
@@ -326,51 +486,59 @@ export class AtmosphericLightingRig {
     const cfgKeyColor = useNeural ? neuralSpec.lightColorHex : baseCfg.keyColor;
     const cfgHemiSky = useNeural ? neuralSpec.lightColorHex : baseCfg.hemiSky;
     const cfgHemiGround = useNeural ? neuralSpec.fogColorHex : baseCfg.hemiGround;
-    const cfgHemiInt = useNeural ? 0.26 + (1 - neuralSpec.flickerChaos) * 0.14 : baseCfg.hemiInt;
-    const cfgKeyInt = useNeural ? 0.22 + (neuralSpec.openness * 0.2) : baseCfg.keyInt;
-    const cfgEnvInt = useNeural ? 0.35 : baseCfg.envInt;
+    const cfgHemiInt = useNeural ? 0.18 + (1 - neuralSpec.flickerChaos) * 0.1 : baseCfg.hemiInt;
+    const cfgKeyInt = useNeural ? 0.0 : baseCfg.keyInt;
+    const cfgEnvInt = useNeural ? 0.84 : baseCfg.envInt;
     const isAlarm = anomaly?.type === 'crimson_alarm';
     const isStalker = anomaly?.type === 'stalker_sighting';
     const colorAlpha = 1 - Math.exp(-3.4 * dt);
     const e = THREE.MathUtils.clamp(erosion01, 0, 1);
 
-    // Update directional key light position, color, and crisp shadow frustum centered on player
-    this.keyLight.position.set(camera.position.x + 6, 22, camera.position.z + 5);
-    this.keyLight.target.position.set(camera.position.x, camera.position.y - 1.5, camera.position.z);
+    // 1. Skylight Directional Light (strictly active ONLY in Mall & Poolrooms; texel-snapped!)
+    const snap = 0.5;
+    const snappedX = Math.round(camera.position.x / snap) * snap;
+    const snappedZ = Math.round(camera.position.z / snap) * snap;
+    this.keyLight.position.set(snappedX + 7, 24, snappedZ + 5);
+    this.keyLight.target.position.set(snappedX, 0, snappedZ);
+    this.keyLight.target.updateMatrixWorld();
+
     _erosionColor.setHex(erosionTintHex);
     _erosionLightColor.copy(_erosionColor).offsetHSL(0, 0, 0.25);
 
     _tmpColor.setHex(isAlarm ? 0xaa1a14 : cfgKeyColor);
     if (!isAlarm && e > 0.02) {
-      _tmpColor.lerp(_erosionColor, e * 0.45);
+      _tmpColor.lerp(_erosionColor, e * 0.42);
     }
     this.keyLight.color.lerp(_tmpColor, colorAlpha);
-    const erosionDim = 1 - e * 0.48;
-    const targetKeyInt = blackoutActive
-      ? 0.01
-      : isAlarm
-        ? 0.06
-        : (isHostileZone ? cfgKeyInt * 0.72 : cfgKeyInt) * erosionDim;
+    const erosionDim = 1 - e * 0.45;
+    const targetKeyInt =
+      blackoutActive || cfgKeyInt <= 0.001
+        ? 0.0
+        : isAlarm
+          ? 0.08
+          : (isHostileZone ? cfgKeyInt * 0.72 : cfgKeyInt) * erosionDim;
     this.keyLight.intensity = THREE.MathUtils.damp(this.keyLight.intensity, targetKeyInt, 4.0, dt);
+    this.keyLight.visible = this.keyLight.intensity > 0.008;
 
+    // 2. HDR Environment Reflection Intensity
     this.scene.environmentIntensity = THREE.MathUtils.damp(
       this.scene.environmentIntensity,
-      blackoutActive ? 0.04 : cfgEnvInt * (1 - e * 0.35),
+      blackoutActive ? 0.05 : cfgEnvInt * (1 - e * 0.3),
       3.5,
       dt,
     );
 
+    // 3. Horizon-Matched Atmospheric Fog & Low-Key Indirect Bounce
     if (blackoutActive) {
-      this.targetFogColor.setHex(0x020203);
+      this.targetFogColor.setHex(0x010203);
     } else if (isAlarm) {
-      this.targetFogColor.setHex(0x1b0404);
+      this.targetFogColor.setHex(0x180303);
     } else {
-      // Smooth Sigmoid drift from the level's cozy palette toward the Predator's bruised trauma tint
       this.targetFogColor.setHex(cfgFogColor);
       if (e > 0.02) {
-        this.targetFogColor.lerp(_erosionColor, e * 0.65);
+        this.targetFogColor.lerp(_erosionColor, e * 0.6);
       } else if (isHostileZone) {
-        _tmpColor.setHex(0x06080b);
+        _tmpColor.setHex(0x05070a);
         this.targetFogColor.lerp(_tmpColor, 0.35);
       }
     }
@@ -383,129 +551,282 @@ export class AtmosphericLightingRig {
     const targetDensity = blackoutActive
       ? 0.095
       : isAlarm
-        ? 0.058
-        : cfgFogDensity + e * 0.022 + (isHostileZone ? 0.006 : 0);
+        ? 0.052
+        : cfgFogDensity + e * 0.018 + (isHostileZone ? 0.005 : 0);
     this.fog.density = THREE.MathUtils.damp(this.fog.density, targetDensity, 3.2, dt);
 
     const targetHemi = blackoutActive
       ? 0.015
       : isAlarm
-        ? 0.07
-        : (isStalker ? cfgHemiInt * 0.78 : cfgHemiInt) * (1 - e * 0.46);
+        ? 0.06
+        : (isStalker ? cfgHemiInt * 0.75 : cfgHemiInt) * (1 - e * 0.42);
     this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemi, 5.0, dt);
     _tmpColor.setHex(isAlarm ? 0x6b1212 : cfgHemiSky);
     if (!isAlarm && e > 0.02) {
-      _tmpColor.lerp(_erosionColor, e * 0.4);
+      _tmpColor.lerp(_erosionColor, e * 0.38);
     }
     this.hemiLight.color.lerp(_tmpColor, colorAlpha);
     _tmpColor.setHex(cfgHemiGround);
     this.hemiLight.groundColor.lerp(_tmpColor, colorAlpha);
 
-    // Handheld flashlight subtly dips during blackout, stalker sightings, or heavy nyctophobia erosion
+    // 4. Alien: Isolation Tactical Flashlight (oblique right-hand offset casting dramatic sharp shadows)
     const targetFlash = flashlightOn ? 1 : 0;
     this.flashlightPower = THREE.MathUtils.damp(this.flashlightPower, targetFlash, 11, dt);
     const chaseFlicker = blackoutActive
-      ? 0.04
+      ? 0.16 + 0.12 * Math.max(0, Math.sin(elapsed * 23))
       : (isStalker || e > 0.55) && Math.sin(elapsed * 29) > 0.88
-        ? 0.62
+        ? 0.56
         : 1.0;
-    this.flashlight.intensity = 52 * this.flashlightPower * chaseFlicker;
+    const brightRoomDuck = biome === 'playrooms' || biome === 'library' || biome === 'supermarket' ? 0.74 : 1.0;
+    this.flashlight.intensity = 36 * brightRoomDuck * this.flashlightPower * chaseFlicker;
+    this.flashlight.visible = this.flashlight.intensity > 0.25;
 
-    // Slight realistic hand-held offset so flashlight casts dramatic parallax shadows off furniture & monster
-    this.flashlight.position.copy(camera.position);
-    this.flashlight.position.y -= 0.14;
-    _tmpVec.copy(camera.position).addScaledVector(cameraForward, 9.5);
-    this.flashlightTarget.position.lerp(_tmpVec, 1 - Math.exp(-13 * dt));
+    _rightVec.crossVectors(cameraForward, _upVec).normalize();
+    this.flashlight.position
+      .copy(camera.position)
+      .addScaledVector(_rightVec, 0.18)
+      .setY(camera.position.y - 0.13);
+    _tmpVec.copy(camera.position).addScaledVector(cameraForward, 10.0);
+    this.flashlightTarget.position.lerp(_tmpVec, 1 - Math.exp(-14 * dt));
+    this.flashlightTarget.updateMatrixWorld();
 
     this.flashlightCone.visible = this.flashlightPower > 0.05 && !blackoutActive;
     this.flashlightCone.position.copy(this.flashlight.position);
     this.flashlightCone.lookAt(this.flashlightTarget.position);
     (this.flashlightCone.material as THREE.MeshBasicMaterial).opacity =
-      0.024 * this.flashlightPower * chaseFlicker;
+      0.022 * brightRoomDuck * this.flashlightPower * chaseFlicker;
 
-    // Bind 8 nearest dynamic ceiling/lamp anchors (2 closest cast real-time shadows!)
+    // 5. Hysteresis-Stabilized Fixture Scoring
+    const anchorSet = new Set(allAnchors);
+    const activeShadowAnchors = new Set<LightAnchor>();
+    for (const slot of this.shadowSpots) {
+      if (slot.boundAnchor && anchorSet.has(slot.boundAnchor)) {
+        activeShadowAnchors.add(slot.boundAnchor);
+      } else {
+        slot.boundAnchor = null;
+      }
+    }
+
     const scored = allAnchors
       .map((anchor) => {
         const dx = anchor.position.x - camera.position.x;
-        const dy = (anchor.position.y - camera.position.y) * 0.5;
+        const dy = (anchor.position.y - camera.position.y) * 0.45;
         const dz = anchor.position.z - camera.position.z;
-        return { anchor, distSq: dx * dx + dy * dy + dz * dz };
+        const rawDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const forwardDot =
+          rawDist > 0.25 ? (dx * cameraForward.x + dz * cameraForward.z) / rawDist : 1.0;
+        const forwardBonus = forwardDot > 0.1 ? -1.1 * forwardDot : 0.7;
+        const hysteresisBonus = activeShadowAnchors.has(anchor) ? -2.2 : 0;
+        return { anchor, rawDist, score: rawDist + forwardBonus + hysteresisBonus };
       })
-      .sort((a, b) => a.distSq - b.distSq);
+      .sort((a, b) => a.score - b.score);
 
     let nearestFlickeringPos: THREE.Vector3 | null = null;
     const nearestLightPos = scored.length > 0 ? scored[0].anchor.position : null;
 
-    for (let i = 0; i < POOL_LIGHT_COUNT; i++) {
-      const pl = this.pooledLights[i];
-      if (i >= scored.length) {
-        pl.intensity = 0;
+    // Keep STRICT shadow budget <= 2: if Skylight Directional shadow is active, disable SpotLight shadow!
+    const useSpotShadow = !this.isSoftwareGl && !this.keyLight.visible;
+
+    const chosenShadowAnchors: LightAnchor[] = [];
+    for (let i = 0; i < scored.length && chosenShadowAnchors.length < SHADOW_SPOT_COUNT; i++) {
+      chosenShadowAnchors.push(scored[i].anchor);
+    }
+    const chosenShadowSet = new Set(chosenShadowAnchors);
+
+    const unassignedShadows = chosenShadowAnchors.filter(
+      (a) => !this.shadowSpots.some((s) => s.boundAnchor === a),
+    );
+    let uaIdx = 0;
+    for (const slot of this.shadowSpots) {
+      if (slot.boundAnchor && !chosenShadowSet.has(slot.boundAnchor)) {
+        slot.boundAnchor = null;
+      }
+      if (!slot.boundAnchor && uaIdx < unassignedShadows.length) {
+        slot.boundAnchor = unassignedShadows[uaIdx++];
+        slot.currentIntensity = 0;
+      }
+    }
+
+    // Update the primary Overhead Shadow-Casting SpotLight
+    for (const slot of this.shadowSpots) {
+      const anchor = slot.boundAnchor;
+      const sp = slot.light;
+      sp.castShadow = useSpotShadow;
+      if (!anchor) {
+        slot.currentIntensity = THREE.MathUtils.damp(slot.currentIntensity, 0, 8, dt);
+        sp.intensity = slot.currentIntensity;
+        sp.visible = sp.intensity > 0.1;
         continue;
       }
 
-      const { anchor } = scored[i];
-      pl.position.copy(anchor.position);
-      pl.distance = anchor.distance;
+      const isFloorEmerald = anchor.biome === 'emerald' && anchor.position.y < 0.8;
+      sp.position.set(
+        anchor.position.x,
+        isFloorEmerald ? anchor.position.y + 0.14 : anchor.position.y - 0.08,
+        anchor.position.z,
+      );
+      if (isFloorEmerald) {
+        slot.target.position.set(anchor.position.x, 0.0, anchor.position.z - 2.6);
+        sp.angle = Math.PI * 0.44;
+      } else {
+        slot.target.position.set(anchor.position.x, Math.max(0, anchor.position.y - 4.0), anchor.position.z);
+        sp.angle = anchor.position.y > 6.5 ? Math.PI * 0.45 : Math.PI * 0.41;
+      }
+      slot.target.updateMatrixWorld();
+      sp.distance = Math.min(22, Math.max(11, anchor.distance));
 
       if (anchor.isBroken || blackoutActive) {
-        pl.intensity = 0;
-        if (anchor.emissiveMat) anchor.emissiveMat.emissiveIntensity = 0.04;
+        slot.currentIntensity = THREE.MathUtils.damp(slot.currentIntensity, 0, 14, dt);
+        sp.intensity = slot.currentIntensity;
+        sp.visible = sp.intensity > 0.1;
+        if (anchor.emissiveMat) anchor.emissiveMat.emissiveIntensity = 0.03;
         continue;
       }
 
-      const waveA = Math.sin(elapsed * anchor.flickerRate + anchor.flickerSeed);
-      const waveB = Math.sin(elapsed * (anchor.flickerRate * 2.45) + anchor.flickerSeed * 1.7);
-      let mod = 0.92 + 0.08 * waveA;
-      let flickering = false;
-
-      if (anchor.flickerRate > 6 && waveA * waveB < -0.58) {
-        mod = 0.08;
-        flickering = true;
-      } else if ((isHostileZone || e > 0.35) && waveB < -0.72 + e * 0.22) {
-        mod = 0.16;
-        flickering = true;
-      }
+      const { mod, flickering } = this.evaluateAnchorMod(anchor, elapsed, isHostileZone, e);
+      let targetInt = 0;
 
       if (isAlarm) {
-        pl.color.copy(this.emergencyLightColor);
-        const pulse = 0.3 + 0.7 * Math.max(0, Math.sin(elapsed * 7.2 + anchor.flickerSeed));
-        pl.intensity = anchor.baseIntensity * 0.85 * pulse;
+        sp.color.copy(this.emergencyLightColor);
+        const pulse = 0.28 + 0.72 * Math.max(0, Math.sin(elapsed * 7.2 + anchor.flickerSeed));
+        targetInt = anchor.baseIntensity * 1.25 * pulse;
         if (anchor.emissiveMat) {
           anchor.emissiveMat.emissive.copy(this.emergencyLightColor);
           anchor.emissiveMat.emissiveIntensity = 2.4 * pulse;
         }
       } else {
-        pl.color.copy(anchor.baseColor);
+        sp.color.copy(anchor.baseColor);
         if (e > 0.05) {
-          pl.color.lerp(_erosionLightColor, e * 0.38);
+          sp.color.lerp(_erosionLightColor, e * 0.36);
         }
-        const dimFactor = (isStalker ? 0.74 : 0.92) * (1 - e * 0.42);
-        pl.intensity = anchor.baseIntensity * mod * dimFactor;
+        const dimFactor = (isStalker ? 0.76 : 1.0) * (1 - e * 0.38);
+        targetInt = anchor.baseIntensity * baseCfg.spotScale * 1.45 * mod * dimFactor;
         if (anchor.emissiveMat) {
-          anchor.emissiveMat.emissive.copy(pl.color);
-          anchor.emissiveMat.emissiveIntensity = Math.max(0.12, 1.65 * mod * dimFactor);
+          anchor.emissiveMat.emissive.copy(sp.color);
+          anchor.emissiveMat.emissiveIntensity = Math.max(0.14, 1.85 * mod * dimFactor);
         }
       }
+
+      slot.currentIntensity = THREE.MathUtils.damp(slot.currentIntensity, targetInt, flickering ? 24 : 9, dt);
+      sp.intensity = slot.currentIntensity;
+      sp.visible = sp.intensity > 0.1;
 
       if (flickering && !nearestFlickeringPos) {
         nearestFlickeringPos = anchor.position;
       }
     }
 
-    // Drift dust particles around camera
+    // 6. Tight Inverse-Square Fill PointLights for Fixtures #2..#6
+    const fillCandidates = scored
+      .map((s) => s.anchor)
+      .filter((a) => !chosenShadowSet.has(a))
+      .slice(0, FILL_POINT_COUNT);
+    const fillSet = new Set(fillCandidates);
+
+    const unassignedFills = fillCandidates.filter(
+      (a) => !this.fillPoints.some((s) => s.boundAnchor === a),
+    );
+    let ufIdx = 0;
+    for (const slot of this.fillPoints) {
+      if (slot.boundAnchor && !fillSet.has(slot.boundAnchor)) {
+        slot.boundAnchor = null;
+      }
+      if (!slot.boundAnchor && ufIdx < unassignedFills.length) {
+        slot.boundAnchor = unassignedFills[ufIdx++];
+        slot.currentIntensity = 0;
+      }
+    }
+
+    for (const slot of this.fillPoints) {
+      const anchor = slot.boundAnchor;
+      const pl = slot.light;
+      if (!anchor) {
+        slot.currentIntensity = THREE.MathUtils.damp(slot.currentIntensity, 0, 8, dt);
+        pl.intensity = slot.currentIntensity;
+        pl.visible = pl.intensity > 0.1;
+        continue;
+      }
+
+      pl.position.copy(anchor.position);
+      pl.distance = Math.min(14.5, Math.max(10.0, anchor.distance * 0.76));
+
+      if (anchor.isBroken || blackoutActive) {
+        slot.currentIntensity = THREE.MathUtils.damp(slot.currentIntensity, 0, 14, dt);
+        pl.intensity = slot.currentIntensity;
+        pl.visible = pl.intensity > 0.1;
+        if (anchor.emissiveMat) anchor.emissiveMat.emissiveIntensity = 0.03;
+        continue;
+      }
+
+      const { mod, flickering } = this.evaluateAnchorMod(anchor, elapsed, isHostileZone, e);
+      let targetInt = 0;
+
+      if (isAlarm) {
+        pl.color.copy(this.emergencyLightColor);
+        const pulse = 0.28 + 0.72 * Math.max(0, Math.sin(elapsed * 7.2 + anchor.flickerSeed));
+        targetInt = anchor.baseIntensity * 0.72 * pulse;
+        if (anchor.emissiveMat) {
+          anchor.emissiveMat.emissive.copy(this.emergencyLightColor);
+          anchor.emissiveMat.emissiveIntensity = 2.1 * pulse;
+        }
+      } else {
+        pl.color.copy(anchor.baseColor);
+        if (e > 0.05) {
+          pl.color.lerp(_erosionLightColor, e * 0.36);
+        }
+        const dimFactor = (isStalker ? 0.74 : 0.94) * (1 - e * 0.4);
+        targetInt = anchor.baseIntensity * 0.85 * mod * dimFactor;
+        if (anchor.emissiveMat) {
+          anchor.emissiveMat.emissive.copy(pl.color);
+          anchor.emissiveMat.emissiveIntensity = Math.max(0.12, 1.65 * mod * dimFactor);
+        }
+      }
+
+      slot.currentIntensity = THREE.MathUtils.damp(slot.currentIntensity, targetInt, flickering ? 24 : 7, dt);
+      pl.intensity = slot.currentIntensity;
+      pl.visible = pl.intensity > 0.1;
+
+      if (flickering && !nearestFlickeringPos) {
+        nearestFlickeringPos = anchor.position;
+      }
+    }
+
+    // 7. Pin Lightweight Volumetric Overhead Haze Cones to the 3 Nearest Working Ceiling Fixtures!
+    const volCandidates = scored
+      .filter((s) => !s.anchor.isBroken && s.anchor.position.y >= 2.2 && s.rawDist < 22)
+      .slice(0, VOLUMETRIC_CONE_COUNT);
+
+    for (let i = 0; i < this.volumetricCones.length; i++) {
+      const vc = this.volumetricCones[i];
+      const entry = volCandidates[i];
+      if (!entry || blackoutActive || this.isSoftwareGl) {
+        vc.mesh.visible = false;
+        continue;
+      }
+      const anchor = entry.anchor;
+      const { mod } = this.evaluateAnchorMod(anchor, elapsed, isHostileZone, e);
+      const coneH = Math.min(3.8, Math.max(1.8, anchor.position.y - 0.1));
+      vc.mesh.visible = mod > 0.2;
+      vc.mesh.position.set(anchor.position.x, anchor.position.y - coneH * 0.5 + 0.12, anchor.position.z);
+      vc.mesh.scale.set(1.0, coneH, 1.0);
+      vc.mat.uniforms.uColor.value.copy(isAlarm ? this.emergencyLightColor : anchor.baseColor);
+      vc.mat.uniforms.uOpacity.value = baseCfg.hazeOpacity * mod * (isAlarm ? 1.5 : 1.0);
+    }
+
+    // 8. Drift floating atmospheric dust motes around player
     const pos = this.dustPositions;
     const cx = camera.position.x;
     const cz = camera.position.z;
     for (let i = 0; i < pos.length; i += 3) {
-      pos[i] += Math.sin(elapsed * 0.4 + i) * dt * 0.08;
-      pos[i + 1] += dt * 0.045;
-      pos[i + 2] += Math.cos(elapsed * 0.35 + i) * dt * 0.08;
+      pos[i] += Math.sin(elapsed * 0.4 + i) * dt * 0.065;
+      pos[i + 1] += dt * 0.036;
+      pos[i + 2] += Math.cos(elapsed * 0.35 + i) * dt * 0.065;
 
-      if (pos[i] - cx > 14) pos[i] -= 28;
-      else if (pos[i] - cx < -14) pos[i] += 28;
-      if (pos[i + 2] - cz > 14) pos[i + 2] -= 28;
-      else if (pos[i + 2] - cz < -14) pos[i + 2] += 28;
-      if (pos[i + 1] > camera.position.y + 6.5) pos[i + 1] = Math.max(0.15, camera.position.y - 1.5);
+      if (pos[i] - cx > 12) pos[i] -= 24;
+      else if (pos[i] - cx < -12) pos[i] += 24;
+      if (pos[i + 2] - cz > 12) pos[i + 2] -= 24;
+      else if (pos[i + 2] - cz < -12) pos[i + 2] += 24;
+      if (pos[i + 1] > camera.position.y + 5.2) pos[i + 1] = Math.max(0.18, camera.position.y - 1.5);
     }
     this.dustPoints.geometry.attributes.position.needsUpdate = true;
 
@@ -516,6 +837,8 @@ export class AtmosphericLightingRig {
     this.envTexture.dispose();
     this.flashlightCone.geometry.dispose();
     (this.flashlightCone.material as THREE.Material).dispose();
+    this.volumetricConeGeo.dispose();
+    for (const vc of this.volumetricCones) vc.mat.dispose();
     this.dustPoints.geometry.dispose();
     (this.dustPoints.material as THREE.Material).dispose();
   }

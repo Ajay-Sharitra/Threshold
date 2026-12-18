@@ -3404,3 +3404,754 @@ export function buildNameWallGraffiti(
   return mesh;
 }
 
+/**
+ * Authentic School Corridor <-> Classroom Partition Wall:
+ * Features a real classroom doorway (with ajar wood door + transom) on one side AND a wide
+ * corridor-facing wired-glass observation window with oak sill & steel mullions on the other side,
+ * so walking down a school hallway genuinely lets you see into furnished classrooms instead of flat boxes!
+ */
+export function buildSchoolClassroomPartitionWall(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  wallSpan: number,
+  height: number,
+  wallThickness: number,
+  doorOpenW = 1.9,
+  doorHeight = 2.34,
+): THREE.Group {
+  const group = new THREE.Group();
+  const safeOpenW = Math.min(2.2, Math.max(1.65, doorOpenW));
+  const safeDoorH = Math.min(height - 0.35, doorHeight);
+  const halfSpan = wallSpan * 0.5;
+
+  // Doorway positioned cleanly on the left-center (-1.65m), wide classroom window on the right (+1.45m)
+  const doorCenterX = -1.65;
+  const doorLeft = doorCenterX - safeOpenW * 0.5;
+  const doorRight = doorCenterX + safeOpenW * 0.5;
+
+  // 1. Far-left solid pier (-halfSpan .. doorLeft)
+  const leftW = Math.max(0.4, doorLeft - -halfSpan);
+  const leftPier = new THREE.Mesh(geo.box, mats.schoolOrangeStripeWall);
+  leftPier.scale.set(leftW, height - 0.01, wallThickness);
+  leftPier.position.set(-halfSpan + leftW * 0.5, (height - 0.01) * 0.5, 0);
+  leftPier.castShadow = true;
+  leftPier.receiveShadow = true;
+  group.add(leftPier);
+
+  // 2. Right section (doorRight .. +halfSpan) split into solid lower wainscoting wall + wide wired-glass classroom window + upper header!
+  const rightSpan = Math.max(1.2, halfSpan - doorRight);
+  const rightCenter = doorRight + rightSpan * 0.5;
+  const sillY = 1.12;
+  const winTopY = Math.min(height - 0.45, 2.38);
+  const winH = Math.max(0.6, winTopY - sillY);
+
+  // Lower solid knee-wall below corridor observation window
+  const kneeWall = new THREE.Mesh(geo.box, mats.schoolOrangeStripeWall);
+  kneeWall.scale.set(rightSpan, sillY, wallThickness);
+  kneeWall.position.set(rightCenter, sillY * 0.5, 0);
+  kneeWall.castShadow = true;
+  kneeWall.receiveShadow = true;
+  group.add(kneeWall);
+
+  // Upper wall header spanning across both doorway & observation window up to ceiling
+  const upperH = Math.max(0.22, height - winTopY);
+  const fullHeader = new THREE.Mesh(geo.box, mats.schoolWall);
+  fullHeader.scale.set(wallSpan - leftW + 0.04, upperH, wallThickness);
+  fullHeader.position.set(-halfSpan + leftW + (wallSpan - leftW) * 0.5, winTopY + upperH * 0.5, 0);
+  fullHeader.castShadow = true;
+  fullHeader.receiveShadow = true;
+  group.add(fullHeader);
+
+  // Side masonry jambs framing the observation window
+  const winInset = 0.28;
+  for (const wx of [doorRight + winInset * 0.5, halfSpan - winInset * 0.5]) {
+    const col = new THREE.Mesh(geo.box, mats.schoolWall);
+    col.scale.set(winInset, winH, wallThickness);
+    col.position.set(wx, sillY + winH * 0.5, 0);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    group.add(col);
+  }
+
+  // Oak window sill & steel window mullions looking into the classroom!
+  const clearWinW = Math.max(0.6, rightSpan - winInset * 2);
+  const sill = new THREE.Mesh(geo.box, mats.warmWood);
+  sill.scale.set(clearWinW + 0.16, 0.07, wallThickness + 0.1);
+  sill.position.set(rightCenter, sillY + 0.02, 0);
+  group.add(sill);
+
+  const glass = new THREE.Mesh(geo.box, mats.storefrontGlass);
+  glass.scale.set(clearWinW, winH - 0.08, 0.04);
+  glass.position.set(rightCenter, sillY + winH * 0.5, 0);
+  group.add(glass);
+
+  // Vertical & horizontal steel window mullions
+  for (let m = -1; m <= 1; m++) {
+    const mullion = new THREE.Mesh(geo.box, mats.darkSteel);
+    mullion.scale.set(0.045, winH, wallThickness * 0.55);
+    mullion.position.set(rightCenter + m * (clearWinW * 0.32), sillY + winH * 0.5, 0);
+    group.add(mullion);
+  }
+  const midBar = new THREE.Mesh(geo.box, mats.darkSteel);
+  midBar.scale.set(clearWinW, 0.045, wallThickness * 0.55);
+  midBar.position.set(rightCenter, sillY + winH * 0.55, 0);
+  group.add(midBar);
+
+  // 3. Door jambs, lintel, transom glass & ajar oak classroom door!
+  for (const jx of [doorLeft + 0.04, doorRight - 0.04]) {
+    const jamb = new THREE.Mesh(geo.box, mats.darkSteel);
+    jamb.scale.set(0.09, safeDoorH + 0.04, wallThickness + 0.08);
+    jamb.position.set(jx, safeDoorH * 0.5, 0);
+    group.add(jamb);
+  }
+  const lintel = new THREE.Mesh(geo.box, mats.darkSteel);
+  lintel.scale.set(safeOpenW + 0.16, 0.1, wallThickness + 0.08);
+  lintel.position.set(doorCenterX, safeDoorH + 0.04, 0);
+  group.add(lintel);
+
+  // Ajar institutional wood classroom door with narrow wired-glass vision slit swung out of the walking lane
+  const leafW = Math.min(1.02, safeOpenW * 0.55);
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(doorLeft + 0.06, 0, -wallThickness * 0.48);
+  doorPivot.rotation.y = 1.38; // swung open cleanly into the classroom!
+
+  const leaf = new THREE.Mesh(geo.box, mats.doorWoodPanel);
+  leaf.scale.set(leafW, safeDoorH - 0.06, 0.055);
+  leaf.position.set(leafW * 0.5, (safeDoorH - 0.06) * 0.5, 0);
+  leaf.castShadow = true;
+  leaf.receiveShadow = true;
+  doorPivot.add(leaf);
+
+  const visionGlass = new THREE.Mesh(geo.box, mats.storefrontGlass);
+  visionGlass.scale.set(0.18, 0.62, 0.068);
+  visionGlass.position.set(leafW * 0.72, 1.48, 0);
+  doorPivot.add(visionGlass);
+
+  const handle = new THREE.Mesh(geo.box, mats.brushedAluminum);
+  handle.scale.set(0.14, 0.035, 0.11);
+  handle.position.set(leafW - 0.14, 1.02, 0);
+  doorPivot.add(handle);
+  group.add(doorPivot);
+
+  // Baseboards along floor line
+  const bbL = new THREE.Mesh(geo.box, mats.baseboard);
+  bbL.scale.set(leftW + 0.02, 0.14, wallThickness + 0.04);
+  bbL.position.set(-halfSpan + leftW * 0.5, 0.07, 0);
+  group.add(bbL);
+
+  const bbR = new THREE.Mesh(geo.box, mats.baseboard);
+  bbR.scale.set(rightSpan + 0.02, 0.14, wallThickness + 0.04);
+  bbR.position.set(rightCenter, 0.07, 0);
+  group.add(bbR);
+
+  // Subtle floor crevice AO contact strip along the wall base (0 GPU pass overhead!)
+  const aoStrip = new THREE.Mesh(geo.plane, mats.aoContactShadow);
+  aoStrip.rotation.x = -Math.PI * 0.5;
+  aoStrip.scale.set(wallSpan, 0.78, 1);
+  aoStrip.position.set(0, 0.006, 0);
+  group.add(aoStrip);
+
+  return group;
+}
+
+/**
+ * Rich, Authentic Furnished School Classroom Interior:
+ * - Front teaching wall with wide green chalkboard, chalk ledge, wall clock & teacher's oak podium/desk
+ * - 3x2 neatly ordered student desks & chairs facing the front board (one askew on corruption)
+ * - Side wooden classroom bookcase & rolling AV projector cart
+ */
+export function buildAuthenticSchoolClassroom(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  corrupted: boolean,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  // 1. Wide Front Chalkboard mounted at z = -3.45 (front teaching wall)
+  const boardFrame = new THREE.Mesh(geo.box, mats.warmWood);
+  boardFrame.scale.set(3.8, 1.38, 0.08);
+  boardFrame.position.set(0, 1.72, -3.42);
+  boardFrame.castShadow = true;
+  group.add(boardFrame);
+
+  const board = new THREE.Mesh(
+    geo.plane,
+    corrupted ? mats.chalkboardCorrupted : mats.chalkboardNormal,
+  );
+  board.scale.set(3.62, 1.22, 1);
+  board.position.set(0, 1.72, -3.37);
+  group.add(board);
+
+  const chalkRail = new THREE.Mesh(geo.box, mats.brushedAluminum);
+  chalkRail.scale.set(3.7, 0.06, 0.14);
+  chalkRail.position.set(0, 1.04, -3.34);
+  group.add(chalkRail);
+
+  // Analog classroom wall clock centered above chalkboard
+  const clockRim = new THREE.Mesh(geo.cyl12, mats.darkSteel);
+  clockRim.rotation.x = Math.PI * 0.5;
+  clockRim.scale.set(0.38, 0.07, 0.38);
+  clockRim.position.set(0, 2.74, -3.42);
+  group.add(clockRim);
+  const clockFace = new THREE.Mesh(geo.plane, mats.schoolClockFace);
+  clockFace.scale.set(0.33, 0.33, 1);
+  clockFace.position.set(0, 2.74, -3.37);
+  group.add(clockFace);
+
+  // 2. Teacher's Oak Desk + Lectern Podium at front left (-1.2, -2.25)
+  const tDesk = new THREE.Mesh(geo.box, mats.warmWood);
+  tDesk.scale.set(1.55, 0.76, 0.78);
+  tDesk.position.set(-1.15, 0.38, -2.25);
+  tDesk.castShadow = true;
+  tDesk.receiveShadow = true;
+  group.add(tDesk);
+
+  const tTop = new THREE.Mesh(geo.box, mats.schoolYellowTable);
+  tTop.scale.set(1.62, 0.05, 0.84);
+  tTop.position.set(-1.15, 0.78, -2.25);
+  group.add(tTop);
+
+  // Teacher's chair behind desk
+  const tChair = new THREE.Mesh(geo.box, mats.darkSteel);
+  tChair.scale.set(0.46, 0.86, 0.46);
+  tChair.position.set(-1.15, 0.43, -2.85);
+  group.add(tChair);
+
+  // 3. 3 Columns x 2 Rows of Properly Ordered Student Desks Facing Front (-Z)
+  const colXs = [-1.7, 0.0, 1.7];
+  const rowZs = [-0.45, 1.15];
+  colXs.forEach((dx, ci) => {
+    rowZs.forEach((dz, ri) => {
+      const deskGroup = new THREE.Group();
+      deskGroup.position.set(dx, 0, dz);
+      if (corrupted && ci === 1 && ri === 1) {
+        deskGroup.rotation.y = 0.42;
+      }
+
+      const desktop = new THREE.Mesh(geo.box, mats.schoolYellowTable);
+      desktop.scale.set(0.76, 0.045, 0.54);
+      desktop.position.set(0, 0.72, 0);
+      desktop.castShadow = true;
+      desktop.receiveShadow = true;
+      deskGroup.add(desktop);
+
+      const bookBox = new THREE.Mesh(geo.box, mats.darkSteel);
+      bookBox.scale.set(0.66, 0.12, 0.44);
+      bookBox.position.set(0, 0.63, 0);
+      deskGroup.add(bookBox);
+
+      for (const lx of [-0.33, 0.33]) {
+        for (const lz of [-0.22, 0.22]) {
+          const leg = new THREE.Mesh(geo.cyl8, mats.brushedAluminum);
+          leg.scale.set(0.032, 0.7, 0.032);
+          leg.position.set(lx, 0.35, lz);
+          deskGroup.add(leg);
+        }
+      }
+
+      // Student chair tucked cleanly behind desk (+Z)
+      const seat = new THREE.Mesh(geo.box, mats.warmWood);
+      seat.scale.set(0.42, 0.04, 0.4);
+      seat.position.set(0, 0.44, 0.42);
+      seat.castShadow = true;
+      deskGroup.add(seat);
+
+      const back = new THREE.Mesh(geo.box, mats.warmWood);
+      back.scale.set(0.42, 0.34, 0.04);
+      back.position.set(0, 0.68, 0.61);
+      deskGroup.add(back);
+
+      for (const lx of [-0.18, 0.18]) {
+        const cLeg = new THREE.Mesh(geo.cyl8, mats.brushedAluminum);
+        cLeg.scale.set(0.028, 0.44, 0.028);
+        cLeg.position.set(lx, 0.22, 0.42);
+        deskGroup.add(cLeg);
+      }
+
+      group.add(deskGroup);
+    });
+  });
+
+  // 4. Side Wooden Classroom Bookcase / Storage Cabinet (+2.85, -1.5)
+  const shelf = new THREE.Mesh(geo.box, mats.warmWood);
+  shelf.scale.set(0.44, 1.55, 1.65);
+  shelf.position.set(2.95, 0.775, -1.6);
+  shelf.castShadow = true;
+  shelf.receiveShadow = true;
+  group.add(shelf);
+
+  addContactShadow(group, mats, geo, 4.8, 3.6);
+  return group;
+}
+
+/**
+ * Wall-mounted School Corridor Drinking Fountain + Red Fire Alarm Pull Station + Notice Board
+ */
+export function buildSchoolCorridorFixtures(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  // Stainless steel water fountain mounted flush against wall
+  const body = new THREE.Mesh(geo.box, mats.brushedAluminum);
+  body.scale.set(0.52, 0.64, 0.38);
+  body.position.set(-0.9, 0.86, 0.2);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  const basin = new THREE.Mesh(geo.box, mats.darkSteel);
+  basin.scale.set(0.42, 0.06, 0.28);
+  basin.position.set(-0.9, 1.19, 0.22);
+  group.add(basin);
+
+  // Red institutional fire alarm pull station
+  const alarm = new THREE.Mesh(geo.box, mats.crimsonBeacon);
+  alarm.scale.set(0.14, 0.18, 0.07);
+  alarm.position.set(0.95, 1.38, 0.04);
+  group.add(alarm);
+
+  // Cork hallway bulletin board
+  const corkFrame = new THREE.Mesh(geo.box, mats.warmWood);
+  corkFrame.scale.set(1.45, 0.95, 0.06);
+  corkFrame.position.set(0.15, 1.65, 0.03);
+  group.add(corkFrame);
+
+  const cork = new THREE.Mesh(geo.box, mats.schoolBulletin);
+  cork.scale.set(1.34, 0.84, 0.07);
+  cork.position.set(0.15, 1.65, 0.04);
+  group.add(cork);
+
+  return group;
+}
+
+/**
+ * Realistic Domestic Living Room Fireplace Mantel + Hearth + Warm Chimney Breast
+ */
+export function buildHouseFireplace(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  // Chimney breast rising flush to 2.8m domestic ceiling
+  const chimney = new THREE.Mesh(geo.box, mats.houseWallpaper);
+  chimney.scale.set(2.05, 2.78, 0.56);
+  chimney.position.set(0, 1.39, 0.28);
+  chimney.castShadow = true;
+  chimney.receiveShadow = true;
+  group.add(chimney);
+
+  // White wood mantelpiece surround + shelf
+  const surround = new THREE.Mesh(geo.box, mats.houseTrimWhite);
+  surround.scale.set(1.88, 1.24, 0.64);
+  surround.position.set(0, 0.62, 0.32);
+  surround.castShadow = true;
+  group.add(surround);
+
+  const mantelShelf = new THREE.Mesh(geo.box, mats.warmWood);
+  mantelShelf.scale.set(2.12, 0.09, 0.74);
+  mantelShelf.position.set(0, 1.27, 0.36);
+  mantelShelf.castShadow = true;
+  group.add(mantelShelf);
+
+  // Recessed dark firebox + warm dim ember glow
+  const firebox = new THREE.Mesh(geo.box, mats.darkInterior);
+  firebox.scale.set(1.06, 0.82, 0.44);
+  firebox.position.set(0, 0.44, 0.48);
+  group.add(firebox);
+
+  const emberMat = mats.createFluorescentMaterial(0xff5a22, 1.35);
+  const embers = new THREE.Mesh(geo.box, emberMat);
+  embers.scale.set(0.72, 0.12, 0.24);
+  embers.position.set(0, 0.14, 0.52);
+  group.add(embers);
+  group.userData.disposableMat = emberMat;
+
+  // Framed landscape painting hanging above the mantel
+  const painting = buildHouseFramedPainting(mats, geo, false);
+  painting.position.set(0, 1.98, 0.58);
+  group.add(painting);
+
+  return group;
+}
+
+/**
+ * Domestic Hallway Console Table + Runner Rug + Wainscoting Detail
+ */
+export function buildHouseHallwayRunner(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const runner = new THREE.Mesh(geo.plane, mats.houseRug);
+  runner.rotation.x = -Math.PI * 0.5;
+  runner.scale.set(1.42, 6.8, 1);
+  runner.position.set(0, 0.012, 0);
+  runner.receiveShadow = true;
+  group.add(runner);
+
+  return group;
+}
+
+export type MultiFloorStairStyle = 'industrial' | 'school' | 'pool' | 'wood' | 'neural';
+
+/**
+ * Reusable Walkable Architectural Multi-Floor Staircase + Upper Balcony Deck + Handrails
+ * (plus optional Non-Euclidean Inverted Escher Ceiling Staircase overhead!).
+ * Built to match RampZone:
+ *   x in [-width/2, +width/2], z in [-run/2, +run/2] ascending along '-z' from y=0 -> rise,
+ *   landing deck from z = -run/2 .. -3.85 at y = rise.
+ */
+export function buildWalkableMultiFloorStaircase(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  rise: number,
+  style: MultiFloorStairStyle,
+  nonEuclideanMirror = false,
+  ceilingHeight = 6.8,
+): THREE.Group {
+  const group = new THREE.Group();
+  const stepCount = 14;
+  const run = 4.2;
+  const width = 1.75;
+  const stepD = run / stepCount;
+  const stepH = rise / stepCount;
+
+  const treadMat =
+    style === 'pool'
+      ? mats.poolTileWhite
+      : style === 'school'
+        ? mats.schoolTerrazzoRose
+        : style === 'wood'
+          ? mats.warmWood
+          : style === 'neural'
+            ? mats.darkSteel
+            : mats.hallwayCarpet;
+
+  const riserMat =
+    style === 'pool'
+      ? mats.poolTileAqua
+      : style === 'school'
+        ? mats.schoolWall
+        : style === 'wood'
+          ? mats.houseTrimWhite
+          : mats.darkSteel;
+
+  const railMat =
+    style === 'wood'
+      ? mats.warmWood
+      : style === 'pool'
+        ? mats.brushedAluminum
+        : mats.brushedAluminum;
+
+  for (let i = 0; i < stepCount; i++) {
+    const curTop = (i + 1) * stepH;
+    const zPos = run * 0.5 - (i + 0.5) * stepD;
+
+    // Grounded riser block (reaches y=0 so stairs never look floating or thin)
+    const riser = new THREE.Mesh(geo.box, riserMat);
+    riser.scale.set(width, curTop - 0.04, stepD);
+    riser.position.set(0, (curTop - 0.04) * 0.5, zPos);
+    riser.castShadow = true;
+    riser.receiveShadow = true;
+    group.add(riser);
+
+    const tread = new THREE.Mesh(geo.box, treadMat);
+    tread.scale.set(width + 0.05, 0.048, stepD + 0.035);
+    tread.position.set(0, curTop - 0.022, zPos + 0.012);
+    tread.castShadow = true;
+    tread.receiveShadow = true;
+    group.add(tread);
+
+    // Every other step gets upright balustrade posts on both open sides
+    if (i % 2 === 0) {
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(geo.cyl8, railMat);
+        post.scale.set(0.036, 0.96, 0.036);
+        post.position.set(side * (width * 0.5 - 0.05), curTop + 0.48, zPos);
+        group.add(post);
+      }
+    }
+  }
+
+  // Twin sloped handrails
+  const railLen = Math.hypot(run, rise) + 0.25;
+  const railAngle = Math.atan2(rise, run);
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(geo.box, railMat);
+    rail.scale.set(0.065, 0.055, railLen);
+    rail.position.set(side * (width * 0.5 - 0.05), rise * 0.5 + 0.96, 0);
+    rail.rotation.x = -railAngle;
+    group.add(rail);
+  }
+
+  // Solid Upper Landing Deck spanning cleanly to the north cell boundary (z = -2.1 .. -4.0)
+  const deckD = 1.92;
+  const deckW = 4.6;
+  const deckSlab = new THREE.Mesh(geo.box, riserMat);
+  deckSlab.scale.set(deckW, 0.26, deckD);
+  deckSlab.position.set(0, rise - 0.13, -run * 0.5 - deckD * 0.5);
+  deckSlab.castShadow = true;
+  deckSlab.receiveShadow = true;
+  group.add(deckSlab);
+
+  const deckSurface = new THREE.Mesh(geo.plane, treadMat);
+  deckSurface.rotation.x = -Math.PI * 0.5;
+  deckSurface.scale.set(deckW, deckD, 1);
+  deckSurface.position.set(0, rise + 0.008, -run * 0.5 - deckD * 0.5);
+  deckSurface.receiveShadow = true;
+  group.add(deckSurface);
+
+  // Structural columns supporting the upper landing deck
+  for (const cx of [-deckW * 0.44, deckW * 0.44]) {
+    const col = new THREE.Mesh(geo.box, riserMat);
+    col.scale.set(0.24, rise - 0.15, 0.24);
+    col.position.set(cx, (rise - 0.15) * 0.5, -run * 0.5 - 0.16);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    group.add(col);
+  }
+
+  // Upper Balcony Guardrails overlooking Floor 1 (with gap aligned with stair arrival!)
+  for (const side of [-1, 1]) {
+    const segW = (deckW - width) * 0.5;
+    const segX = side * (width * 0.5 + segW * 0.5);
+    const guardTop = new THREE.Mesh(geo.box, railMat);
+    guardTop.scale.set(segW, 0.06, 0.06);
+    guardTop.position.set(segX, rise + 0.98, -run * 0.5 - 0.06);
+    group.add(guardTop);
+
+    const guardMid = new THREE.Mesh(geo.box, railMat);
+    guardMid.scale.set(segW, 0.04, 0.04);
+    guardMid.position.set(segX, rise + 0.52, -run * 0.5 - 0.06);
+    group.add(guardMid);
+  }
+
+  // Non-Euclidean Escher Anomaly: Mirrored upside-down staircase bolted directly to the ceiling overhead!
+  if (nonEuclideanMirror && ceilingHeight > rise + 2.5) {
+    const mirrorGroup = new THREE.Group();
+    const mSteps = 8;
+    for (let i = 0; i < mSteps; i++) {
+      const mTread = new THREE.Mesh(geo.box, treadMat);
+      mTread.scale.set(width * 0.9, 0.16, 0.36);
+      mTread.position.set(0, -0.14 - i * 0.22, -1.4 + i * 0.36);
+      mirrorGroup.add(mTread);
+    }
+    mirrorGroup.position.set(0, ceilingHeight - 0.04, 0.35);
+    group.add(mirrorGroup);
+  }
+
+  return group;
+}
+
+/**
+ * Tactile Industrial Objective Relay Terminal (Circuit Breaker / Pressure Valve / PA Override / Neural Anchor):
+ * - Grounded steel pedestal with control panel, flip lever, and high-visibility LED indicator strip.
+ * - Glows pulsing Amber before activation and flips immediately to crisp Emerald Green once restored!
+ */
+export function buildObjectiveRelayProp(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  activated: boolean,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const base = new THREE.Mesh(geo.box, mats.darkSteel);
+  base.scale.set(0.76, 1.48, 0.44);
+  base.position.set(0, 0.74, 0);
+  base.castShadow = true;
+  base.receiveShadow = true;
+  group.add(base);
+
+  const face = new THREE.Mesh(geo.box, mats.brushedAluminum);
+  face.scale.set(0.64, 0.62, 0.06);
+  face.position.set(0, 1.06, 0.22);
+  group.add(face);
+
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: activated ? 0x10b981 : 0xf59e0b,
+    emissive: activated ? 0x10b981 : 0xf59e0b,
+    emissiveIntensity: activated ? 3.2 : 4.2,
+    roughness: 0.25,
+    metalness: 0.1,
+  });
+
+  const statusBar = new THREE.Mesh(geo.box, ledMat);
+  statusBar.scale.set(0.56, 0.11, 0.05);
+  statusBar.position.set(0, 1.38, 0.23);
+  group.add(statusBar);
+
+  const dome = new THREE.Mesh(geo.cyl12, ledMat);
+  dome.scale.set(0.18, 0.14, 0.18);
+  dome.position.set(0, 1.55, 0);
+  group.add(dome);
+
+  const leverPivot = new THREE.Group();
+  leverPivot.position.set(0, 0.98, 0.25);
+  leverPivot.rotation.x = activated ? -0.55 : 0.65;
+
+  const leverArm = new THREE.Mesh(geo.box, mats.darkSteel);
+  leverArm.scale.set(0.05, 0.26, 0.05);
+  leverArm.position.set(0, 0.13, 0);
+  leverPivot.add(leverArm);
+
+  const leverHandle = new THREE.Mesh(geo.box, mats.crimsonBeacon);
+  leverHandle.scale.set(0.28, 0.06, 0.07);
+  leverHandle.position.set(0, 0.26, 0);
+  leverPivot.add(leverHandle);
+  group.add(leverPivot);
+
+  addContactShadow(group, mats, geo, 1.2, 0.95);
+  group.userData.disposableMat = ledMat;
+  group.userData.ledMat = ledMat;
+  group.userData.leverPivot = leverPivot;
+  return group;
+}
+
+/**
+ * Grounded Tactical Supply Pickup (Flashlight Battery Cell or Medical Calming Kit)
+ * sitting cleanly on a low utility crate with a soft emissive indicator strip.
+ */
+export function buildSupplyPickupProp(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  kind: 'battery' | 'calm',
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const crate = new THREE.Mesh(geo.box, mats.darkSteel);
+  crate.scale.set(0.68, 0.56, 0.54);
+  crate.position.set(0, 0.28, 0);
+  crate.castShadow = true;
+  crate.receiveShadow = true;
+  group.add(crate);
+
+  const pickupItem = new THREE.Group();
+  pickupItem.position.set(0, 0.56, 0);
+
+  const glowColor = kind === 'battery' ? 0x38bdf8 : 0x34d399;
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: glowColor,
+    emissive: glowColor,
+    emissiveIntensity: 3.4,
+    roughness: 0.22,
+    metalness: 0.15,
+  });
+
+  if (kind === 'battery') {
+    const pack = new THREE.Mesh(geo.box, mats.brushedAluminum);
+    pack.scale.set(0.26, 0.18, 0.16);
+    pack.position.set(0, 0.09, 0);
+    pack.castShadow = true;
+    pickupItem.add(pack);
+
+    const cellStrip = new THREE.Mesh(geo.box, glowMat);
+    cellStrip.scale.set(0.2, 0.045, 0.17);
+    cellStrip.position.set(0, 0.13, 0);
+    pickupItem.add(cellStrip);
+  } else {
+    const medCase = new THREE.Mesh(geo.box, mats.houseApplianceWhite);
+    medCase.scale.set(0.32, 0.14, 0.24);
+    medCase.position.set(0, 0.07, 0);
+    medCase.castShadow = true;
+    pickupItem.add(medCase);
+
+    const crossA = new THREE.Mesh(geo.box, glowMat);
+    crossA.scale.set(0.14, 0.02, 0.045);
+    crossA.position.set(0, 0.145, 0);
+    pickupItem.add(crossA);
+
+    const crossB = new THREE.Mesh(geo.box, glowMat);
+    crossB.scale.set(0.045, 0.02, 0.14);
+    crossB.position.set(0, 0.145, 0);
+    pickupItem.add(crossB);
+  }
+
+  group.add(pickupItem);
+  addContactShadow(group, mats, geo, 1.0, 0.85);
+  group.userData.disposableMat = glowMat;
+  group.userData.pickupItem = pickupItem;
+  return group;
+}
+
+/**
+ * Heavy Reinforced Master Chapter Exit Gate:
+ * - Mounted cleanly on the North Wall of each Chapter's North Exit Hall.
+ * - Features a heavy steel bulkhead frame, hinged door leaf (`userData.doorPivot`),
+ *   and an overhead LED Status Bulkhead (`LOCKED` crimson -> `UNSEALED` emerald green!).
+ */
+export function buildMasterExitGate(
+  mats: MaterialLibrary,
+  geo: PropGeometryCache,
+  unlocked: boolean,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const frameTop = new THREE.Mesh(geo.box, mats.darkSteel);
+  frameTop.scale.set(2.1, 0.24, 0.34);
+  frameTop.position.set(0, 2.48, 0.14);
+  frameTop.castShadow = true;
+  group.add(frameTop);
+
+  for (const side of [-1, 1]) {
+    const jamb = new THREE.Mesh(geo.box, mats.darkSteel);
+    jamb.scale.set(0.22, 2.52, 0.34);
+    jamb.position.set(side * 0.96, 1.26, 0.14);
+    jamb.castShadow = true;
+    group.add(jamb);
+  }
+
+  const statusMat = new THREE.MeshStandardMaterial({
+    color: unlocked ? 0x10b981 : 0xef4444,
+    emissive: unlocked ? 0x10b981 : 0xef4444,
+    emissiveIntensity: unlocked ? 4.4 : 3.4,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+
+  const signHousing = new THREE.Mesh(geo.box, mats.darkSteel);
+  signHousing.scale.set(1.26, 0.24, 0.18);
+  signHousing.position.set(0, 2.74, 0.22);
+  group.add(signHousing);
+
+  const statusBar = new THREE.Mesh(geo.box, statusMat);
+  statusBar.scale.set(1.12, 0.12, 0.04);
+  statusBar.position.set(0, 2.74, 0.31);
+  group.add(statusBar);
+
+  const recess = new THREE.Mesh(geo.plane, mats.darkInterior);
+  recess.scale.set(1.72, 2.38, 1);
+  recess.position.set(0, 1.19, 0.02);
+  group.add(recess);
+
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-0.84, 0, 0.14);
+
+  const leaf = new THREE.Mesh(geo.box, mats.brushedAluminum);
+  leaf.scale.set(1.68, 2.36, 0.1);
+  leaf.position.set(0.84, 1.18, 0);
+  leaf.castShadow = true;
+  leaf.receiveShadow = true;
+  doorPivot.add(leaf);
+
+  const pushBar = new THREE.Mesh(geo.box, mats.darkSteel);
+  pushBar.scale.set(1.28, 0.1, 0.1);
+  pushBar.position.set(0.84, 1.05, 0.09);
+  doorPivot.add(pushBar);
+
+  const lockIndicator = new THREE.Mesh(geo.box, statusMat);
+  lockIndicator.scale.set(0.16, 0.16, 0.06);
+  lockIndicator.position.set(1.48, 1.32, 0.06);
+  doorPivot.add(lockIndicator);
+
+  group.add(doorPivot);
+  group.userData.doorPivot = doorPivot;
+  group.userData.statusMat = statusMat;
+  group.userData.disposableMat = statusMat;
+  return group;
+}
+
+

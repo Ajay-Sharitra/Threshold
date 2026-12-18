@@ -1,14 +1,19 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev": "tsx server.ts",
+    "start": "NODE_ENV=production tsx server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist release server.js",
+    "lint": "tsc --noEmit",
+    "desktop:dev": "THRESHOLD_DEV_URL=http://localhost:3000 npx electron .",
+    "build:win-zip": "node scripts/build-win-zip.mjs",
+    "dist:win": "npm run build && npx electron-builder --win --config electron-builder.json"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
