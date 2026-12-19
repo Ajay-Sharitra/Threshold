@@ -31,6 +31,8 @@ import { NegativeWhisperVoice } from './whisperVoice';
 import { PlayerIdentityProfiler } from './playerIdentity';
 import { MemoryArtifactAgent } from './memoryArtifactAgent';
 import { InbuiltHorrorLlm } from './localHorrorLlm';
+import { PredatorIntelligenceCore } from './predatorIntelligence';
+import { NonEuclideanController } from './architectureModules';
 
 const ANOMALY_LABELS: Record<AnomalyType, string> = {
   stalker_sighting: 'PRESENCE DETECTED',
@@ -180,7 +182,7 @@ export class AnomalyDirector {
   private trailSampleTimer = 0;
   private voiceSuppressedUntil = 0;
   private manualBlackoutUntil = 0;
-  private lastEnemyHasLos = false;
+  public lastEnemyHasLos = false;
   private readonly povEyePos = new THREE.Vector3();
   private readonly povLookAt = new THREE.Vector3();
   private stalkerSavedVis = false;
@@ -225,6 +227,9 @@ export class AnomalyDirector {
   private readonly extraGeo: THREE.BufferGeometry[] = [];
   private readonly extraMat: THREE.Material[] = [];
 
+  public readonly intelligence: PredatorIntelligenceCore;
+  public readonly nonEuclidean: NonEuclideanController;
+
   constructor(scene: THREE.Scene, mats: MaterialLibrary) {
     this.mats = mats;
     this.geo = createPropGeometryCache();
@@ -234,6 +239,8 @@ export class AnomalyDirector {
     this.identity = new PlayerIdentityProfiler();
     this.memoryVault = new MemoryArtifactAgent();
     this.localLlm = new InbuiltHorrorLlm();
+    this.intelligence = new PredatorIntelligenceCore();
+    this.nonEuclidean = new NonEuclideanController();
 
     this.brain.onInfiltrationEvent = (biome, erosion01, tauntMessage) => {
       const script = this.brain.getTraumaScript(biome);
@@ -1905,6 +1912,13 @@ export class AnomalyDirector {
    * The Predator AI resists ~68–84% of user attempts, glitches audio, mocks the user directly,
    * and executes counter-retaliations — while still allowing ~18–32% of overrides through!
    */
+  public getEntityWorldPos(): { x: number; z: number } {
+    return {
+      x: this.entityState !== 'hidden' ? this.stalker.position.x : this.stalkerPos.x,
+      z: this.entityState !== 'hidden' ? this.stalker.position.z : this.stalkerPos.z,
+    };
+  }
+
   public handleUserOverride(
     cmd: AiOverrideCommand,
     elapsed: number,
@@ -1915,6 +1929,69 @@ export class AnomalyDirector {
     world: InfiniteLiminalWorld,
     audio: LiminalSpatialAudio,
   ): { accepted: boolean; message: string } {
+    // Ultimate Evolution Operations Console Controls (always accepted!)
+    if (cmd.type === 'pause_director') {
+      this.intelligence.directorPaused = cmd.paused;
+      return {
+        accepted: true,
+        message: cmd.paused ? 'WORLD DIRECTOR PAUSED' : 'WORLD DIRECTOR RESUMED',
+      };
+    }
+    if (cmd.type === 'set_difficulty') {
+      this.intelligence.difficulty = cmd.difficulty;
+      return {
+        accepted: true,
+        message: `AI DIFFICULTY → ${cmd.difficulty.toUpperCase()}`,
+      };
+    }
+    if (cmd.type === 'set_personality') {
+      this.intelligence.setPersonality(cmd.personality, true);
+      this.pushThought(
+        elapsed,
+        'override_ok',
+        `Personality Locked · ${this.intelligence.getPersonalityLabel()}`,
+        'Predator tactical weights recalibrated to selected persona.',
+      );
+      return {
+        accepted: true,
+        message: `AI PERSONALITY → ${this.intelligence.getPersonalityLabel()}`,
+      };
+    }
+    if (cmd.type === 'reset_ai_memory') {
+      this.intelligence.resetPersistentMemory();
+      return { accepted: true, message: 'PERSISTENT AI MEMORY WIPED CLEAN.' };
+    }
+    if (cmd.type === 'toggle_persistent_memory') {
+      this.intelligence.setPersistentMemoryEnabled(cmd.enabled);
+      return {
+        accepted: true,
+        message: cmd.enabled ? 'PERSISTENT AI MEMORY ENABLED' : 'PERSISTENT AI MEMORY DISABLED',
+      };
+    }
+    if (cmd.type === 'toggle_diagnostics') {
+      this.intelligence.diagnosticMode = cmd.enabled;
+      return {
+        accepted: true,
+        message: cmd.enabled ? 'DIAGNOSTIC OVERLAY ENABLED' : 'DIAGNOSTIC OVERLAY DISABLED',
+      };
+    }
+    if (cmd.type === 'gravity_invert') {
+      const pcx = Math.round(playerPos.x / CELL_SIZE);
+      const pcz = Math.round(playerPos.z / CELL_SIZE);
+      this.nonEuclidean.triggerManualGravityInversion(11, elapsed, pcx, pcz, biome);
+      this.glitchPulse = Math.max(this.glitchPulse, 0.55);
+      audio.playLayoutShiftGroan(playerPos);
+      this.pushThought(
+        elapsed,
+        'mutation',
+        'Gravity Vector Inverted (11s)',
+        `Sector (${pcx}, ${pcz}) inverted 180° via Non-Euclidean manifold fold.`,
+        pcx,
+        pcz,
+      );
+      return { accepted: true, message: 'GRAVITY INVERSION ACTIVE (11s)' };
+    }
+
     // Troubleshooting phase advancement is ALWAYS accepted so the user can inspect Phases 0 -> 1 -> 2 -> 3 live!
     if (cmd.type === 'advance_phase') {
       const targetIntel =
@@ -2509,6 +2586,26 @@ export class AnomalyDirector {
       recon: this.identity.recon,
       cells: world.getVisualizerCells(pcx, pcz),
       thoughtLog: this.thoughtLog.slice(0, 28),
+      fsmState: this.intelligence.fsmState,
+      personalityId: this.intelligence.personality,
+      personalityLabel: this.intelligence.getPersonalityLabel(),
+      playerArchetype: this.intelligence.playerArchetype,
+      bayesianConfidencePct: this.intelligence.bayesianConfidencePct,
+      bayesianAccuracyPct: this.intelligence.bayesianAccuracyPct,
+      navPath: this.intelligence.navPath.slice(),
+      soundEvents: this.intelligence.soundEvents.slice(),
+      mutationHistory: this.nonEuclidean.mutationHistory.slice(),
+      directorPaused: this.intelligence.directorPaused,
+      directorTensionPct: Math.round(this.intelligence.directorTensionPct),
+      directorStage: this.intelligence.directorStage,
+      aiDifficulty: this.intelligence.difficulty,
+      worldSeed: world.getWorldSeed(),
+      persistentMemoryEnabled: this.intelligence.persistentMemoryEnabled,
+      memoryRecordCount: this.intelligence.getMemoryRecordCount(),
+      diagnosticMode: this.intelligence.diagnosticMode,
+      perceptionHearingRangeM: Math.round(this.intelligence.hearingRangeM),
+      perceptionVisionRangeM: Math.round(this.intelligence.visionRangeM),
+      lastHeardLabel: this.intelligence.lastHeardLabel,
     };
   }
 

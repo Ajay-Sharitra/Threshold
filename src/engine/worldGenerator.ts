@@ -15,6 +15,15 @@ import {
 import { createSessionEntropy, hashCellUnique, SeededRandom } from './prng';
 import { MaterialLibrary, SynthesizedMaterialPack } from './textures';
 import {
+  ArchitecturalMaterialRegistry,
+  createArchitecturalMaterials,
+} from './architectureMaterials';
+import {
+  buildNewArchitecturalCell,
+  isNewArchitecturalBiome,
+  NEW_BIOME_LABELS,
+} from './architectureModules';
+import {
   buildArcadeStarAlcove,
   buildArchitecturalArchwayWall,
   buildAuthenticSchoolClassroom,
@@ -120,6 +129,16 @@ export const ALL_BIOMES: BiomeType[] = [
   'emerald',
   'house',
   'neural',
+  'hospital',
+  'metro',
+  'airport',
+  'industrial',
+  'hotel',
+  'bunker',
+  'office',
+  'cavern',
+  'apartments',
+  'fracture',
 ];
 
 type HouseRoomType = 'hallway' | 'bedroom' | 'kitchen' | 'dining' | 'living' | 'stairs';
@@ -206,10 +225,15 @@ function createVolumetricShaftMaterial(colorHex: number, opacity: number): THREE
  */
 export class InfiniteLiminalWorld {
   public readonly root = new THREE.Group();
-  private readonly sessionSalt: number;
+  private sessionSalt: number;
   private readonly mats: MaterialLibrary;
+  private readonly archMats: ArchitecturalMaterialRegistry;
   private readonly geo: PropGeometryCache;
   private readonly isSoftwareGl: boolean;
+  public descentMode = false;
+  public readonly rotatingParts: Array<{ obj: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }> = [];
+  public readonly gravityZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  public readonly submergedZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; cold: boolean }> = [];
 
   private readonly mallShaftMat: THREE.ShaderMaterial;
   private readonly mallShaftGeo: THREE.CylinderGeometry;
@@ -513,6 +537,7 @@ export class InfiniteLiminalWorld {
 
   constructor(mats: MaterialLibrary, isSoftwareGl: boolean) {
     this.mats = mats;
+    this.archMats = createArchitecturalMaterials(isSoftwareGl ? 1 : 8);
     this.isSoftwareGl = isSoftwareGl;
     this.geo = createPropGeometryCache();
     this.mallShaftMat = createVolumetricShaftMaterial(0x9ecaff, 0.1);
@@ -554,7 +579,92 @@ export class InfiniteLiminalWorld {
     return `S:${cx},${cz}`;
   }
 
+  public getWorldSeed(): number {
+    return this.sessionSalt >>> 0;
+  }
+
+  public setWorldSeed(seed: number): void {
+    this.sessionSalt = (Math.floor(Math.abs(seed)) || 1337) >>> 0;
+  }
+
+  public isInGravityInversionZone(wx: number, wz: number): boolean {
+    for (let i = 0; i < this.gravityZones.length; i++) {
+      const z = this.gravityZones[i];
+      if (wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ) return true;
+    }
+    return false;
+  }
+
+  public getHazardAt(wx: number, wz: number): { submerged: boolean; cold: boolean } {
+    for (let i = 0; i < this.submergedZones.length; i++) {
+      const z = this.submergedZones[i];
+      if (wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ) {
+        return { submerged: true, cold: z.cold };
+      }
+    }
+    if (this.activeLevelBiome === 'poolrooms') {
+      // Deep central basin areas in cathedral poolrooms slowly stress oxygen if standing still
+      const cx = Math.round(wx / CELL_SIZE);
+      const cz = Math.round(wz / CELL_SIZE);
+      if (this.isPoolCathedralCell(cx, cz)) {
+        const lx = Math.abs(wx - cx * CELL_SIZE);
+        const lz = Math.abs(wz - cz * CELL_SIZE);
+        if (lx < 1.8 && lz < 1.8) return { submerged: true, cold: false };
+      }
+    }
+    if (this.activeLevelBiome === 'cavern' || this.activeLevelBiome === 'airport') {
+      return { submerged: false, cold: this.activeLevelBiome === 'cavern' };
+    }
+    return { submerged: false, cold: false };
+  }
+
+  public pushPhysicalObject(item: InteractableItem, dirX: number, dirZ: number): boolean {
+    if (!item.mesh) return false;
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const stepX = (dirX / len) * 0.95;
+    const stepZ = (dirZ / len) * 0.95;
+    const nextWorldX = item.position.x + stepX;
+    const nextWorldZ = item.position.z + stepZ;
+    // Basic wall collision check so pushed objects never clip through walls
+    for (const cell of this.cells.values()) {
+      for (const c of cell.colliders) {
+        if (
+          nextWorldX + 0.45 > c.minX &&
+          nextWorldX - 0.45 < c.maxX &&
+          nextWorldZ + 0.45 > c.minZ &&
+          nextWorldZ - 0.45 < c.maxZ
+        ) {
+          return false;
+        }
+      }
+    }
+    item.mesh.position.x += stepX;
+    item.mesh.position.z += stepZ;
+    item.position.x = nextWorldX;
+    item.position.z = nextWorldZ;
+    return true;
+  }
+
+  public breakLightFixture(item: InteractableItem): boolean {
+    if (item.triggered) return false;
+    item.triggered = true;
+    if (item.lightAnchorRef) {
+      item.lightAnchorRef.isBroken = true;
+      item.lightAnchorRef.baseIntensity = 0;
+      if (item.lightAnchorRef.emissiveMat) {
+        item.lightAnchorRef.emissiveMat.emissiveIntensity = 0;
+      }
+    }
+    if (item.mesh) {
+      item.mesh.visible = false;
+    }
+    return true;
+  }
+
   public getBiomeDisplayName(biome: BiomeType): string {
+    if (isNewArchitecturalBiome(biome)) {
+      return NEW_BIOME_LABELS[biome].full;
+    }
     switch (biome) {
       case 'poolrooms':
         return 'Level 37 · The Poolrooms';
@@ -582,6 +692,9 @@ export class InfiniteLiminalWorld {
   }
 
   public getBiomeShortName(biome: BiomeType): string {
+    if (isNewArchitecturalBiome(biome)) {
+      return NEW_BIOME_LABELS[biome].short;
+    }
     switch (biome) {
       case 'poolrooms':
         return 'Poolrooms';
@@ -974,6 +1087,9 @@ export class InfiniteLiminalWorld {
 
   public getCellHeightAt(cx: number, cz: number, biomeOverride?: BiomeType): number {
     const biome = biomeOverride ?? this.getBiomeAt(cx, cz);
+    if (isNewArchitecturalBiome(biome)) {
+      return NEW_BIOME_LABELS[biome].ceiling;
+    }
     const isMultiStory = this.isStairwellCell(cx, cz, biome) || this.isUpperGalleryCell(cx, cz, biome);
 
     switch (biome) {
@@ -1930,6 +2046,110 @@ export class InfiniteLiminalWorld {
     const upperFloors: UpperFloorZone[] = [];
     const mannequins: THREE.Group[] = [];
     const disposableMaterials: THREE.Material[] = [];
+
+    // Delegate the 10 new ULTIMATE EVOLUTION architectural biomes cleanly!
+    if (!isTransitionTunnel && isNewArchitecturalBiome(biome)) {
+      const openN = this.isEdgeOpen(cx, cz, cx, cz - 1);
+      const openS = this.isEdgeOpen(cx, cz, cx, cz + 1);
+      const openE = this.isEdgeOpen(cx, cz, cx + 1, cz);
+      const openW = this.isEdgeOpen(cx, cz, cx - 1, cz);
+
+      buildNewArchitecturalCell(biome, {
+        cx,
+        cz,
+        worldX: wx,
+        worldZ: wz,
+        cellSize: CELL_SIZE,
+        ceilingH: height,
+        openN,
+        openS,
+        openE,
+        openW,
+        rng,
+        group,
+        colliders,
+        interactables,
+        lights,
+        ramps,
+        upperFloors,
+        mats: this.mats,
+        archMats: this.archMats,
+        rotatingParts: this.rotatingParts,
+        gravityZones: this.gravityZones,
+        submergedZones: this.submergedZones,
+        descentMode: this.descentMode,
+      });
+
+      // Add a seamless threshold door on dead-end walls occasionally so player can bridge between all 21 worlds!
+      const closedDirs: Array<'N' | 'S' | 'E' | 'W'> = [];
+      if (!openN) closedDirs.push('N');
+      if (!openS) closedDirs.push('S');
+      if (!openE) closedDirs.push('E');
+      if (!openW) closedDirs.push('W');
+      if (closedDirs.length > 0 && Math.abs(cx * 11 + cz * 19) % 5 === 0) {
+        const dir = closedDirs[Math.abs(cx + cz) % closedDirs.length];
+        const otherBiomes = ALL_BIOMES.filter((b) => b !== biome && b !== this.lastWarpedFromBiome);
+        const destBiome = rng.pick(otherBiomes.length > 0 ? otherBiomes : ALL_BIOMES.filter((b) => b !== biome));
+        const portal = buildThresholdPortalDoor(
+          this.mats,
+          this.geo,
+          destBiome,
+          biome === 'fracture' || biome === 'bunker',
+        );
+        const dist = CELL_SIZE * 0.5 - 0.34;
+        let px = 0;
+        let pz = 0;
+        if (dir === 'N') {
+          portal.position.set(0, 0, -dist);
+          portal.rotation.y = 0;
+          pz = -dist + 0.55;
+        } else if (dir === 'S') {
+          portal.position.set(0, 0, dist);
+          portal.rotation.y = Math.PI;
+          pz = dist - 0.55;
+        } else if (dir === 'E') {
+          portal.position.set(dist, 0, 0);
+          portal.rotation.y = -Math.PI * 0.5;
+          px = dist - 0.55;
+        } else {
+          portal.position.set(-dist, 0, 0);
+          portal.rotation.y = Math.PI * 0.5;
+          px = -dist + 0.55;
+        }
+        group.add(portal);
+        interactables.push({
+          id: `${key}:portal`,
+          position: new THREE.Vector3(wx + px, 1.35, wz + pz),
+          kind: 'portal',
+          prompt: `[SPACE] Open Threshold Door → ${this.getBiomeShortName(destBiome)}`,
+          inspectText: `Stepped through the bulkhead door into ${this.getBiomeDisplayName(destBiome)}.`,
+          targetBiome: destBiome,
+          doorPivot: portal.userData.doorPivot as THREE.Group | undefined,
+          doorKey: `${biome}:${cx},${cz}:${dir}`,
+        });
+      }
+
+      return {
+        key,
+        cx,
+        cz,
+        biome,
+        isTransitionTunnel: false,
+        height,
+        roomSerial,
+        epoch,
+        corrupted,
+        group,
+        colliders,
+        lights,
+        interactables,
+        ramps,
+        upperFloors,
+        mannequins,
+        disposableMaterials,
+        shiftAnimProgress: animateRise ? 0 : 1,
+      };
+    }
 
     const trackDisposable = (obj: THREE.Object3D) => {
       if (obj.userData.disposableMat) disposableMaterials.push(obj.userData.disposableMat);
@@ -3824,6 +4044,7 @@ export class InfiniteLiminalWorld {
     this.mallShaftMat.dispose();
     this.poolShaftGeo.dispose();
     this.poolShaftMat.dispose();
+    this.archMats.dispose();
     this.geo.dispose();
   }
 }

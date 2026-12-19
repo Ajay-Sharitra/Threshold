@@ -136,6 +136,7 @@ export class PlayerIdentityProfiler {
   public intake: SubjectIntakeProfile | null = null;
   public customGraffitiQueue: string[] = [];
   private graffitiCursor = 0;
+  public telemetryAllowed = true;
 
   constructor() {
     const tzCity = detectCityFromTimezone();
@@ -190,7 +191,52 @@ export class PlayerIdentityProfiler {
     }
   }
 
+  public setTelemetryAllowed(allowed: boolean): void {
+    this.telemetryAllowed = allowed;
+    if (!allowed) {
+      this.applyFictionalizedRecon();
+    }
+  }
+
+  private applyFictionalizedRecon(): void {
+    this.city = 'Sector 04 — Blackwood';
+    this.recon = {
+      ip: '10.96.4.19 [MASKED]',
+      city: 'Sector 04 — Blackwood',
+      region: 'Archive District',
+      country: 'REDACTED',
+      isp: 'Threshold Internal Relay',
+      asn: 'AS-0000',
+      latitude: null,
+      longitude: null,
+      geoSource: 'privacy-masked',
+      serverHost: 'threshold.local',
+      serverNode: 'archive-node-04',
+      serverRegion: 'LOCAL-ISOLATED',
+      serverRuntime: 'Three.js Local Engine',
+      serverService: 'threshold-offline',
+      aiEngineOnline: true,
+      pingMs: 1,
+      gpuRenderer: 'Isolated WebGL Renderer',
+      cpuCores: 8,
+      memoryGb: 16,
+      osLabel: 'Workstation OS',
+      browserLabel: 'Terminal Client',
+      screenLabel: this.screenLabel,
+      timezone: 'UTC+00:00',
+      language: 'en-US',
+      networkType: 'ISOLATED',
+      batteryPct: null,
+      batteryCharging: null,
+    };
+  }
+
   public async probeLiveEnvironment(): Promise<SubjectEnvironmentRecon> {
+    if (!this.telemetryAllowed) {
+      this.applyFictionalizedRecon();
+      return this.recon;
+    }
+
     // 1. Live Battery API probe (Chrome/Edge/Chromium)
     try {
       const nav = navigator as Navigator & {
@@ -210,7 +256,7 @@ export class PlayerIdentityProfiler {
     try {
       const res = await fetch('/api/telemetry', { cache: 'no-store' });
       const pingMs = Math.max(1, Math.round(performance.now() - t0));
-      if (res.ok) {
+      if (res.ok && this.telemetryAllowed) {
         const data = (await res.json()) as {
           ip?: string;
           city?: string;

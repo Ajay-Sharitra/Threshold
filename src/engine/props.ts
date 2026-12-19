@@ -155,6 +155,16 @@ export function buildThresholdPortalDoor(
     emerald: mats.glassBlockRainbow,
     house: mats.houseWallpaper,
     neural: mats.emeraldDarkWall,
+    hospital: mats.poolTileWhite,
+    metro: mats.parkingConcreteWall,
+    airport: mats.mallWallPlaster,
+    industrial: mats.parkingConcreteWall,
+    hotel: mats.houseWallpaper,
+    bunker: mats.parkingConcreteWall,
+    office: mats.hallwayWall,
+    cavern: mats.darkInterior,
+    apartments: mats.houseBedroomWall,
+    fracture: mats.emeraldDarkWall,
   };
   const destTintMap: Record<BiomeType, number> = {
     poolrooms: 0x5ab8b8,
@@ -168,6 +178,16 @@ export function buildThresholdPortalDoor(
     emerald: 0x22ff7a,
     house: 0x946a45,
     neural: 0x9c74ff,
+    hospital: 0x8be2d0,
+    metro: 0xe6a12e,
+    airport: 0x63b4ff,
+    industrial: 0xff8a24,
+    hotel: 0xd9a84e,
+    bunker: 0xd94e34,
+    office: 0x99d9c2,
+    cavern: 0x5dc9d9,
+    apartments: 0xdcb46b,
+    fracture: 0xc27aff,
   };
 
   // Recessed interior reveal plane (actual texture of the other dimension + dim atmospheric light strip)

@@ -16,6 +16,12 @@ export const VhsCamcorderShader = {
     uCrimson: { value: 0.0 }, // 0..1 Emergency crimson lockdown wash
     uExposure: { value: 1.12 },
     uResolution: { value: new THREE.Vector2(1280, 720) },
+    // Configurable Cinematic Optics (0..1+)
+    uGrainScale: { value: 0.45 },
+    uChromaticScale: { value: 0.45 },
+    uVignetteScale: { value: 0.5 },
+    uBloomScale: { value: 0.55 },
+    uDistortionScale: { value: 0.35 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -33,6 +39,11 @@ export const VhsCamcorderShader = {
     uniform float uCrimson;
     uniform float uExposure;
     uniform vec2 uResolution;
+    uniform float uGrainScale;
+    uniform float uChromaticScale;
+    uniform float uVignetteScale;
+    uniform float uBloomScale;
+    uniform float uDistortionScale;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -71,7 +82,8 @@ export const VhsCamcorderShader = {
       float fracture = clamp(uFracture, 0.0, 1.0);
       float crimson = clamp(uCrimson, 0.0, 1.0);
 
-      vec2 uv = barrelDistort(vUv, 0.022 * min(fx, 1.0) + 0.028 * glitch + 0.055 * fracture);
+      float distortAmt = (0.042 * clamp(uDistortionScale, 0.0, 1.2) * min(fx + 0.35, 1.2)) + 0.028 * glitch + 0.055 * fracture;
+      vec2 uv = barrelDistort(vUv, distortAmt);
 
       if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         gl_FragColor = vec4(0.008, 0.009, 0.011, 1.0);
@@ -104,7 +116,8 @@ export const VhsCamcorderShader = {
       vec2 dir = sampleUv - 0.5;
       float radial = length(dir);
       float edgeMask = smoothstep(0.2, 0.74, radial);
-      float chromaShift = (0.0014 * fx * edgeMask) + (0.0032 * trackBand) + (0.008 * glitch) + (0.018 * fracture);
+      float chromaScale = clamp(uChromaticScale, 0.0, 1.5);
+      float chromaShift = (0.0028 * chromaScale * max(0.35, fx) * edgeMask) + (0.0032 * trackBand) + (0.008 * glitch) + (0.018 * fracture);
 
       vec3 hdr;
       if (chromaShift > 0.00035) {
@@ -124,8 +137,8 @@ export const VhsCamcorderShader = {
       vec3 s4 = texture2D(tDiffuse, clamp(sampleUv + vec2(-haloStep.x, -haloStep.y), 0.001, 0.999)).rgb;
       vec3 avgNbr = (s1 + s2 + s3 + s4) * 0.25;
 
-      vec3 brightGlow = max(avgNbr - vec3(0.88), vec3(0.0));
-      hdr += brightGlow * 0.28;
+      vec3 brightGlow = max(avgNbr - vec3(0.86), vec3(0.0));
+      hdr += brightGlow * (0.48 * clamp(uBloomScale, 0.0, 1.4));
 
       vec3 detail = clamp(hdr - avgNbr, vec3(-0.18), vec3(0.18));
       hdr += detail * (0.22 * (1.0 - 0.4 * vhsAmt));
@@ -156,20 +169,22 @@ export const VhsCamcorderShader = {
       // Linear -> sRGB
       col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
 
-      // Delicate scanlines & fine film grain
+      // Delicate scanlines & fine configurable film grain
       float scanline = sin(uv.y * uResolution.y * 1.1) * 0.5 + 0.5;
       col *= 1.0 - (0.062 * vhsAmt + 0.05 * fracture) * scanline;
 
       float grain = hash12(uv * uResolution * 0.5 + fract(uTime * 19.3) * 100.0) - 0.5;
-      col += grain * (0.02 + 0.032 * vhsAmt + 0.075 * glitch + 0.09 * fracture);
+      float grainMul = clamp(uGrainScale, 0.0, 1.5);
+      col += grain * (0.055 * grainMul + 0.025 * vhsAmt + 0.075 * glitch + 0.09 * fracture);
 
       float fleckSeed = hash12(vec2(floor(uv.x * 110.0), lineIdx + floor(uTime * 30.0)));
       float fleckMask = step(0.988 - 0.045 * max(glitch, fracture), fleckSeed) * (trackBand + headSwitch + glitch * 0.75 + fracture * 0.85);
       col = mix(col, vec3(0.88, 0.9, 0.86), clamp(fleckMask, 0.0, 0.62));
 
-      // Moody optical lens vignette (tightens slightly during crimson lockdown)
+      // Moody configurable optical lens vignette (tightens slightly during crimson lockdown)
       float vig = smoothstep(1.04, 0.28, radial * (1.06 + 0.16 * crimson));
-      col *= mix(1.0, vig, 0.36 + 0.12 * vhsAmt + 0.16 * crimson);
+      float vigAmt = clamp(0.68 * clamp(uVignetteScale, 0.0, 1.4) + 0.12 * vhsAmt + 0.16 * crimson, 0.0, 0.92);
+      col *= mix(1.0, vig, vigAmt);
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }

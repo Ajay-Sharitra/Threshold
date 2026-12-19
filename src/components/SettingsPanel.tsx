@@ -7,27 +7,35 @@ import {
   Gamepad2,
   Monitor,
   RotateCcw,
+  Shield,
   Sliders,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import {
+  AiDifficulty,
   DisplayMode,
   EngineSettings,
   GraphicsQuality,
   MonsterMode,
+  OpticsConfig,
   ResolutionPreset,
   VhsPreset,
 } from '../engine/types';
 import type { DesktopZipStatus } from '../App';
+import { WindowsExeDownloadButton } from './WindowsExeDownloadButton';
 
-type SettingsTab = 'display' | 'graphics' | 'audio' | 'controls';
+type SettingsTab = 'display' | 'graphics' | 'audio' | 'controls' | 'privacy';
 
 interface SettingsPanelProps {
   settings: EngineSettings;
   desktopZip?: DesktopZipStatus;
   onUpdateSettings: (partial: Partial<EngineSettings>) => void;
   onResetSettings: () => void;
+  onResetAiMemory?: () => void;
+  onExportAiMemory?: () => void;
+  onClearMemoryVault?: () => void;
   compact?: boolean;
 }
 
@@ -64,36 +72,65 @@ const MONSTER_MODES: Array<[MonsterMode, string]> = [
   ['off', 'Off'],
 ];
 
+const AI_DIFFICULTIES: Array<[AiDifficulty, string]> = [
+  ['forgiving', 'Forgiving'],
+  ['adaptive', 'Adaptive'],
+  ['relentless', 'Relentless'],
+  ['nightmare', 'Nightmare'],
+];
+
+const OPTICS_SLIDERS: Array<{ key: keyof OpticsConfig; label: string }> = [
+  { key: 'filmGrain', label: 'Film Grain' },
+  { key: 'chromaticAberration', label: 'Chromatic Aberration' },
+  { key: 'vignette', label: 'Optical Vignette' },
+  { key: 'bloom', label: 'Bloom & Halation' },
+  { key: 'lensDistortion', label: 'Lens Curvature' },
+];
+
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
   desktopZip,
   onUpdateSettings,
   onResetSettings,
+  onResetAiMemory,
+  onExportAiMemory,
+  onClearMemoryVault,
   compact = false,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('display');
+  const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
     { id: 'display', label: 'Display', icon: <Monitor className="h-3.5 w-3.5" /> },
-    { id: 'graphics', label: 'Graphics', icon: <Sliders className="h-3.5 w-3.5" /> },
+    { id: 'graphics', label: 'Optics', icon: <Sliders className="h-3.5 w-3.5" /> },
     { id: 'audio', label: 'Audio & AI', icon: <Volume2 className="h-3.5 w-3.5" /> },
     { id: 'controls', label: 'Controls', icon: <Gamepad2 className="h-3.5 w-3.5" /> },
+    { id: 'privacy', label: 'Privacy', icon: <Shield className="h-3.5 w-3.5" /> },
   ];
 
   const isDesktopRuntime =
     typeof window !== 'undefined' &&
     Boolean((window as unknown as { thresholdDesktop?: { isDesktop?: boolean } }).thresholdDesktop?.isDesktop);
 
+  const updateOptics = (key: keyof OpticsConfig, val: number) => {
+    onUpdateSettings({
+      optics: {
+        ...settings.optics,
+        [key]: val,
+      },
+    });
+  };
+
   return (
     <div className="space-y-4">
       {/* Tab navigation bar */}
-      <div className="grid grid-cols-4 gap-1 rounded border border-white/10 bg-[#07090d] p-1">
+      <div className="grid grid-cols-5 gap-1 rounded border border-white/10 bg-[#07090d] p-1">
         {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1 rounded px-1.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
               activeTab === tab.id
                 ? 'bg-[#d9c38c] text-[#0c0d10]'
                 : 'text-white/65 hover:bg-white/[0.06] hover:text-white'
@@ -106,7 +143,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       </div>
 
       {/* Tab Body */}
-      <div className={`space-y-3.5 ${compact ? 'min-h-[210px]' : 'min-h-[240px]'}`}>
+      <div className={`space-y-3.5 ${compact ? 'min-h-[220px]' : 'min-h-[250px]'}`}>
         {activeTab === 'display' && (
           <>
             {/* Resolution Preset */}
@@ -246,7 +283,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             {/* Camera / VHS Filter */}
             <div className="space-y-1.5">
-              <span className="text-xs font-medium text-white/85 block">Camera Optics &amp; VHS Filter</span>
+              <span className="text-xs font-medium text-white/85 block">Camera Optics Preset</span>
               <div className="grid grid-cols-3 gap-1.5">
                 {VHS_PRESETS.map(([preset, label]) => (
                   <button
@@ -265,8 +302,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
             </div>
 
-            {/* Dynamic Shadows */}
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            {/* Granular Cinematic Optics Sliders */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 border-t border-white/10 pt-2.5">
+              {OPTICS_SLIDERS.map(({ key, label }) => {
+                const value = settings.optics?.[key] ?? 0.45;
+                return (
+                  <div key={key} className="space-y-0.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-white/80">{label}</span>
+                      <span className="font-vhs text-[#d9c38c] tabular-nums">
+                        {Math.round(value * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={Math.round(value * 100)}
+                      onChange={(e) => updateOptics(key, Number(e.target.value) / 100)}
+                      className="w-full accent-[#d9c38c] cursor-pointer"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Dynamic Shadows + Head Bob */}
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
               <button
                 type="button"
                 onClick={() => onUpdateSettings({ shadowsEnabled: !settings.shadowsEnabled })}
@@ -363,8 +426,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
             </div>
 
+            {/* AI Difficulty */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-white/85">Predator AI Difficulty</span>
+                <span className="font-vhs text-[11px] text-rose-300 uppercase">
+                  {settings.aiDifficulty}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {AI_DIFFICULTIES.map(([diff, label]) => (
+                  <button
+                    key={diff}
+                    type="button"
+                    onClick={() => onUpdateSettings({ aiDifficulty: diff })}
+                    className={`rounded border px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      settings.aiDifficulty === diff
+                        ? 'border-rose-400/70 bg-rose-500/20 text-rose-100'
+                        : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Entity Aggression Mode */}
-            <div className="space-y-1.5 pt-1">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-white/85">Entity Stalking Mode</span>
                 <span className="flex items-center gap-1 font-vhs text-[11px] text-amber-200/85">
@@ -464,10 +553,101 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             <p className="font-vhs text-[11px] text-white/45 leading-relaxed pt-1">
-              WASD Move · Shift Sprint · Space Interact · F Flashlight · G New AI Level · X AI
-              Director · V AI Console · Esc Pause
+              WASD Move · Shift Sprint · Space Interact / Push / Shatter · F Flashlight · G New AI
+              Level · X AI Director · V AI Console · Esc Pause
             </p>
           </>
+        )}
+
+        {activeTab === 'privacy' && (
+          <div className="space-y-3">
+            <p className="text-xs text-white/65 leading-relaxed">
+              THRESHOLD runs local behavioral learning in your browser. You can disable live network
+              telemetry or cross-session AI memory at any time.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ allowTelemetry: !settings.allowTelemetry })}
+                className={`flex items-center justify-between rounded border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
+                  settings.allowTelemetry
+                    ? 'border-amber-400/50 bg-amber-500/14 text-amber-100'
+                    : 'border-emerald-400/50 bg-emerald-500/14 text-emerald-100'
+                }`}
+              >
+                <span>Live Network Recon</span>
+                <span className="font-vhs text-[11px]">
+                  {settings.allowTelemetry ? 'LIVE' : 'MASKED'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({ allowPersistentMemory: !settings.allowPersistentMemory })
+                }
+                className={`flex items-center justify-between rounded border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
+                  settings.allowPersistentMemory
+                    ? 'border-[#d9c38c]/50 bg-[#d9c38c]/14 text-[#f5e7be]'
+                    : 'border-white/12 bg-white/[0.03] text-white/60'
+                }`}
+              >
+                <span>Persistent AI Memory</span>
+                <span className="font-vhs text-[11px]">
+                  {settings.allowPersistentMemory ? 'SAVED' : 'SESSION ONLY'}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1 border-t border-white/10">
+              {onExportAiMemory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onExportAiMemory();
+                    setMemoryNotice('Exported AI memory profile as JSON.');
+                  }}
+                  className="flex items-center gap-1.5 rounded border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-100 hover:bg-sky-500/25 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export AI Memory</span>
+                </button>
+              )}
+
+              {onResetAiMemory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetAiMemory();
+                    setMemoryNotice('Predator AI memory and behavioral weights reset.');
+                  }}
+                  className="flex items-center gap-1.5 rounded border border-red-400/45 bg-red-500/15 px-3 py-1.5 text-xs text-red-200 hover:bg-red-500/28 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Reset AI Memory</span>
+                </button>
+              )}
+
+              {onClearMemoryVault && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearMemoryVault();
+                    setMemoryNotice('Local Memory Artifact Vault unlinked and cleared.');
+                  }}
+                  className="flex items-center gap-1.5 rounded border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs text-white/80 hover:bg-white/[0.12] cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Clear Memory Vault</span>
+                </button>
+              )}
+            </div>
+
+            {memoryNotice && (
+              <p className="font-vhs text-[11px] text-emerald-300">{memoryNotice}</p>
+            )}
+          </div>
         )}
       </div>
 
@@ -483,22 +663,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </button>
 
         {!isDesktopRuntime && desktopZip && (
-          <a
-            href={desktopZip.downloadUrl}
-            download={desktopZip.fileName}
-            className={`flex items-center gap-2 rounded border px-3 py-1.5 text-xs font-semibold transition-colors ${
-              desktopZip.ready
-                ? 'border-sky-400/55 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30'
-                : 'border-white/12 bg-white/[0.04] text-white/55 pointer-events-none'
-            }`}
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>
-              {desktopZip.ready
-                ? `Download Windows .EXE (.ZIP${desktopZip.sizeMb ? ` · ${desktopZip.sizeMb} MB` : ''})`
-                : 'Packaging Windows .EXE (.ZIP)...'}
-            </span>
-          </a>
+          <WindowsExeDownloadButton
+            desktopZip={desktopZip}
+            className="flex items-center gap-2 rounded border border-sky-400/55 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30 transition-colors"
+          />
         )}
       </div>
     </div>

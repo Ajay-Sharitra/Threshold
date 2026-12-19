@@ -169,6 +169,56 @@ const BIOME_NEGATIVE_WHISPERS: Record<BiomeType, string[]> = {
     'Stop trying to outsmart me. I learned your pattern twenty steps ago.',
     'Nothing in this room existed until you turned the corner.',
   ],
+  hospital: [
+    'Ward four is still waiting for your chart.',
+    'Do not break another light. I can hear glass from three corridors away.',
+    'Something is dragging behind the operating curtains.',
+  ],
+  metro: [
+    'The last train left years ago. Step away from the yellow line.',
+    'Count your footsteps on the platform. There is an extra pair behind you.',
+    'The service tunnels loop back to wherever you least want to stand.',
+  ],
+  airport: [
+    'Your gate was closed before you arrived.',
+    'The hangar temperature is dropping. Keep moving or freeze in place.',
+    'Watch the baggage belt. Every suitcase is empty except one.',
+  ],
+  industrial: [
+    'Something heavy just crossed the steel catwalk above your head.',
+    'The boiler pressure is climbing, and every pipe leads straight to you.',
+    'Shoving crates only tells me which bay you are hiding in.',
+  ],
+  hotel: [
+    'Every corridor in this hotel bends inward toward the same room.',
+    'Check the service elevator. It only descends.',
+    'Someone left the ballroom lights on just to watch your shadow.',
+  ],
+  bunker: [
+    'Blast doors cannot keep out what is already inside the vents.',
+    'Your override codes were logged the moment you touched the keypad.',
+    'Command sealed this wing with you still standing in it.',
+  ],
+  office: [
+    'You passed the same cubicle desk four times.',
+    'The server racks are humming in time with your heartbeat.',
+    'Look behind the glass partition before you sprint.',
+  ],
+  cavern: [
+    'The underground lake is colder than you think. Watch your breath.',
+    'Every echo in this cavern comes back closer than before.',
+    'Stay on the narrow stone walkway. The dark water takes everything.',
+  ],
+  apartments: [
+    'Three knocks on an empty apartment door. Do not answer.',
+    'The stairwell leads right back to the floor you just left.',
+    'Someone is pacing the hallway directly above your ceiling.',
+  ],
+  fracture: [
+    'Up and down stopped meaning anything three rooms ago.',
+    'The architecture is folding around your footsteps.',
+    'Even when gravity flips, I still know where you land.',
+  ],
 };
 
 /**

@@ -3,8 +3,13 @@ import {
   BatteryCharging,
   Brain,
   CheckCircle2,
+  FileText,
+  Headphones,
   HeartPulse,
   Pause,
+  ThermometerSnowflake,
+  Wind,
+  X,
   Zap,
 } from 'lucide-react';
 import { EngineSettings, HudSnapshot } from '../engine/types';
@@ -15,6 +20,7 @@ interface CamcorderHudProps {
   onOpenPause: () => void;
   onOpenVisualizer: () => void;
   onInteract: () => void;
+  onDismissLore: () => void;
 }
 
 function formatTimecode(totalSeconds: number): string {
@@ -30,12 +36,15 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
   onOpenPause,
   onOpenVisualizer,
   onInteract,
+  onDismissLore,
 }) => {
   const showVhsOverlay = settings.vhsPreset !== 'cinematic';
   const highDread = hud.dreadLevel >= 65;
   const lowComposure = hud.composurePct <= 30;
   const lowBattery = hud.batteryPct <= 18;
   const lowStamina = hud.staminaPct <= 22;
+  const lowOxygen = hud.oxygenPct <= 32;
+  const freezingTemp = hud.temperatureC <= 6;
 
   // Map relative angle (-PI..PI) onto horizontal compass bar (-1..1, clamped at +/-90 deg)
   const clampedBearing = Math.max(-1, Math.min(1, hud.nearestTargetAngleRad / (Math.PI * 0.55)));
@@ -74,22 +83,24 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
       </div>
 
       {/* Minimalist center crosshair dot */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed top-1/2 left-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
-      >
+      {!hud.activeLoreDoc && (
         <div
-          className={`h-1.5 w-1.5 transition-transform duration-150 ${
-            hud.interactionPrompt
-              ? 'scale-150 bg-[#f2d08a]'
-              : 'scale-100 bg-white/45'
-          }`}
-        />
-      </div>
+          aria-hidden="true"
+          className="pointer-events-none fixed top-1/2 left-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
+        >
+          <div
+            className={`h-1.5 w-1.5 transition-transform duration-150 ${
+              hud.interactionPrompt
+                ? 'scale-150 bg-[#f2d08a]'
+                : 'scale-100 bg-white/45'
+            }`}
+          />
+        </div>
+      )}
 
       {/* Top Survival HUD Header */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-20 grid grid-cols-3 items-start px-8 pt-6">
-        {/* Top-Left: Chapter, Zone & Active Objective */}
+        {/* Top-Left: Mode / Chapter, Zone & Active Objective */}
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span
@@ -100,9 +111,9 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
               {hud.hudHijackText ??
                 (hud.campaignMode
                   ? hud.chapterNumberLabel.toUpperCase()
-                  : hud.godMode
-                    ? 'GOD MODE · UNCHAINED'
-                    : 'SANDBOX')}
+                  : hud.gameMode === 'infinite_descent'
+                    ? `DESCENT · FLOOR B${hud.descentFloor}`
+                    : hud.modeTitle.toUpperCase())}
             </span>
             <span className="font-vhs text-xs text-white/45" aria-hidden="true">
               ·
@@ -114,7 +125,7 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
 
           <div className="font-vhs flex flex-wrap items-center gap-2 text-xs text-white/65">
             <span>{hud.zoneName}</span>
-            {(hud.biomeType === 'mall' || hud.biomeType === 'house') && (
+            {(hud.biomeType === 'mall' || hud.biomeType === 'house' || hud.floorLevel > 1) && (
               <>
                 <span aria-hidden="true">/</span>
                 <span className="text-[#b8d4f0]">Floor {hud.floorLevel}</span>
@@ -124,10 +135,18 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
             <span className={highDread ? 'text-[#ff8f7a]' : undefined}>
               Dread {hud.dreadLevel}%
             </span>
+            {hud.evidenceCollected > 0 && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span className="text-[#d9c38c] tabular-nums">
+                  Evidence {hud.evidenceCollected}/{hud.evidenceTotal}
+                </span>
+              </>
+            )}
           </div>
 
-          {/* Primary Campaign Objective line */}
-          {hud.campaignMode && (
+          {/* Primary Campaign / Mode Objective line */}
+          {(hud.campaignMode || hud.gameMode === 'expedition' || hud.gameMode === 'containment' || hud.gameMode === 'infinite_descent') && (
             <div className="pt-1 space-y-1">
               <div
                 className={`font-vhs flex items-center gap-1.5 text-xs font-medium ${
@@ -139,26 +158,28 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
               </div>
 
               {/* Objective progress segments */}
-              <div className="flex items-center gap-1.5" aria-label="Objective progress">
-                {Array.from({ length: hud.objectivesRequired }).map((_, idx) => {
-                  const done = idx < hud.objectivesCompleted;
-                  return (
-                    <span
-                      key={idx}
-                      className={`h-1 w-7 transition-colors ${
-                        done ? 'bg-emerald-400' : 'bg-white/20'
-                      }`}
-                    />
-                  );
-                })}
-                <span className="font-vhs pl-1 text-[11px] text-white/55 tabular-nums">
-                  {hud.objectivesCompleted}/{hud.objectivesRequired}
-                </span>
-              </div>
+              {hud.campaignMode && (
+                <div className="flex items-center gap-1.5" aria-label="Objective progress">
+                  {Array.from({ length: hud.objectivesRequired }).map((_, idx) => {
+                    const done = idx < hud.objectivesCompleted;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-1 w-7 transition-colors ${
+                          done ? 'bg-emerald-400' : 'bg-white/20'
+                        }`}
+                      />
+                    );
+                  })}
+                  <span className="font-vhs pl-1 text-[11px] text-white/55 tabular-nums">
+                    {hud.objectivesCompleted}/{hud.objectivesRequired}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Subtle Predator AI & God-Mode Director telemetry line */}
+          {/* Subtle Predator AI & Mode status line */}
           <div
             className={`font-vhs text-[11px] tabular-nums ${
               hud.godMode
@@ -171,12 +192,8 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
             }`}
           >
             {hud.godMode
-              ? `${hud.directorStatus} · Chaos ${hud.chaosLevelPct}% · Worlds ${hud.synthesizedLevelsCount}`
-              : `${hud.aiPhaseLabel} · AI ${hud.aiIntelligencePct}%${
-                  hud.neuralSteps > 0 && hud.aiPhase >= 1
-                    ? ` · Predict ${hud.neuralAccuracyPct}%`
-                    : ''
-                }`}
+              ? `${hud.predatorFsmState} · ${hud.aiPersonalityLabel} · Chaos ${hud.chaosLevelPct}%`
+              : `${hud.predatorFsmState} · ${hud.aiPersonalityLabel} · AI ${hud.aiIntelligencePct}%`}
           </div>
         </div>
 
@@ -185,11 +202,9 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
           {hud.campaignMode && hud.nearestTargetDistM !== null && (
             <div className="w-56 sm:w-64 space-y-1">
               <div className="relative h-4 w-full border-b border-white/20">
-                {/* Center forward tick */}
                 <div className="absolute bottom-0 left-1/2 h-2 w-px -translate-x-1/2 bg-white/35" />
                 <div className="absolute bottom-0 left-[20%] h-1 w-px bg-white/18" />
                 <div className="absolute bottom-0 left-[80%] h-1 w-px bg-white/18" />
-                {/* Bearing indicator */}
                 <div
                   className={`absolute bottom-0 h-3 w-1.5 -translate-x-1/2 transition-all duration-100 ${
                     hud.exitUnlocked ? 'bg-emerald-400' : 'bg-[#f2d08a]'
@@ -209,6 +224,12 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
                 </span>
                 <span className="text-white/75 shrink-0">{hud.nearestTargetDistM}m</span>
               </div>
+            </div>
+          )}
+
+          {hud.gravityInverted && (
+            <div className="font-vhs text-center text-xs font-semibold tracking-widest text-fuchsia-300">
+              GRAVITY AXIS INVERTED
             </div>
           )}
 
@@ -242,7 +263,7 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
                   : 'SUBJECT · LOCATED'
                 : settings.autoWalk
                   ? 'AUTO-WALK ACTIVE'
-                  : 'SP · OCT 14 1996'}
+                  : `SP · SEED ${hud.worldSeed}`}
             </div>
             {settings.showFpsCounter && (
               <div className="font-vhs text-[11px] text-emerald-300/85 tabular-nums pt-0.5">
@@ -277,8 +298,63 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
         </div>
       </header>
 
+      {/* Archival Lore Document / Audio Tape Reader Overlay */}
+      {hud.activeLoreDoc && (
+        <div className="fixed inset-0 z-35 flex items-center justify-center bg-[#06080c]/75 p-6">
+          <div className="w-full max-w-lg rounded-md border border-[#d9c38c]/45 bg-[#0c0e12]/98 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 font-vhs text-[11px] uppercase tracking-[0.18em] text-[#d9c38c]">
+                  {hud.activeLoreDoc.kind === 'audio_log' ? (
+                    <Headphones className="h-3.5 w-3.5" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {hud.activeLoreDoc.kind === 'audio_log'
+                      ? 'Recovered Microcassette Transcript'
+                      : 'Recovered Facility Document'}
+                  </span>
+                </div>
+                <h3 className="font-vhs text-lg font-semibold text-[#f3efe2]">
+                  {hud.activeLoreDoc.title}
+                </h3>
+                <p className="font-vhs text-[11px] text-white/50">
+                  {hud.activeLoreDoc.author} · {hud.activeLoreDoc.timestamp}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onDismissLore}
+                className="rounded border border-white/15 bg-white/[0.05] p-1.5 text-white/70 hover:bg-white/[0.12] hover:text-white cursor-pointer"
+                aria-label="Close document"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="font-vhs text-sm leading-relaxed text-[#eae4d4] whitespace-pre-line">
+              {hud.activeLoreDoc.body}
+            </p>
+
+            <div className="flex items-center justify-between border-t border-white/10 pt-3">
+              <span className="font-vhs text-[11px] text-white/45 tabular-nums">
+                Archive {hud.evidenceCollected} / {hud.evidenceTotal}
+              </span>
+              <button
+                type="button"
+                onClick={onDismissLore}
+                className="rounded bg-[#d9c38c] px-4 py-1.5 font-vhs text-xs font-semibold text-[#0d0e11] hover:bg-[#ead8a8] cursor-pointer"
+              >
+                Close [Space / Esc]
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Center-Bottom Interaction Prompt */}
-      {hud.interactionPrompt && (
+      {hud.interactionPrompt && !hud.activeLoreDoc && (
         <div className="fixed bottom-32 left-1/2 z-25 -translate-x-1/2">
           <button
             type="button"
@@ -291,7 +367,7 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
       )}
 
       {/* Diegetic Subtitle / Objective / Trauma Feedback */}
-      {hud.inspectMessage && (
+      {hud.inspectMessage && !hud.activeLoreDoc && (
         <div className="pointer-events-none fixed bottom-20 left-1/2 z-25 -translate-x-1/2 max-w-xl px-4 text-center">
           <p
             className={`font-vhs rounded-md border px-4 py-2 text-xs leading-relaxed ${
@@ -305,8 +381,52 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
         </div>
       )}
 
-      {/* Bottom-Left: Streamlined Survival Gauges (Composure, Battery, Stamina) */}
+      {/* Bottom-Left: Streamlined Survival Gauges (Composure, Battery, Stamina, + Contextual Oxygen & Temp) */}
       <div className="pointer-events-none fixed bottom-6 left-8 z-20 w-56 space-y-2">
+        {/* Contextual Submerged Oxygen Gauge */}
+        {hud.showOxygenHud && (
+          <div className="space-y-0.5">
+            <div className="font-vhs flex items-center justify-between text-[11px] tabular-nums">
+              <span
+                className={`flex items-center gap-1.5 ${
+                  lowOxygen ? 'text-red-300' : 'text-cyan-200'
+                }`}
+              >
+                <Wind className="h-3 w-3" />
+                <span>Oxygen</span>
+              </span>
+              <span className={lowOxygen ? 'text-red-300' : 'text-cyan-200'}>
+                {hud.oxygenPct}%
+              </span>
+            </div>
+            <div className="h-1 w-full bg-white/14">
+              <div
+                className={`h-full transition-all duration-150 ${
+                  lowOxygen ? 'bg-red-500' : 'bg-cyan-300'
+                }`}
+                style={{ width: `${hud.oxygenPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Contextual Ambient Temperature Indicator */}
+        {hud.showTemperatureHud && (
+          <div className="font-vhs flex items-center justify-between text-[11px] tabular-nums">
+            <span
+              className={`flex items-center gap-1.5 ${
+                freezingTemp ? 'text-sky-300' : 'text-white/75'
+              }`}
+            >
+              <ThermometerSnowflake className="h-3 w-3" />
+              <span>Exposure Temp</span>
+            </span>
+            <span className={freezingTemp ? 'text-sky-200' : 'text-white/75'}>
+              {hud.temperatureC.toFixed(1)}°C
+            </span>
+          </div>
+        )}
+
         {/* Composure / Sanity */}
         <div className="space-y-0.5">
           <div className="font-vhs flex items-center justify-between text-[11px] tabular-nums">
@@ -389,8 +509,8 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
       <div className="pointer-events-none fixed right-8 bottom-6 z-20 hidden md:block text-right">
         <p className="font-vhs text-[11px] text-white/50">
           {hud.pointerLocked
-            ? 'WASD Move · Shift Sprint · Space Interact · F Light · G AI Level · X Director · V AI Console · Esc Pause'
-            : 'Click screen to look · WASD Move · Space Interact · F Light · G New AI Level · X AI Director · Esc Menu'}
+            ? 'WASD Move · Shift Sprint · Space Interact / Push · F Light · G AI Level · X Director · V AI Console · Esc Pause'
+            : 'Click screen to look · WASD Move · Space Interact / Push · F Light · G New AI Level · V AI Console · Esc Menu'}
         </p>
       </div>
     </>

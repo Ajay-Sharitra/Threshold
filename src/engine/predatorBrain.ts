@@ -15,6 +15,16 @@ const ALL_BIOMES: BiomeType[] = [
   'emerald',
   'house',
   'neural',
+  'hospital',
+  'metro',
+  'airport',
+  'industrial',
+  'hotel',
+  'bunker',
+  'office',
+  'cavern',
+  'apartments',
+  'fracture',
 ];
 
 /**
@@ -289,6 +299,106 @@ const BIOME_TRAUMA_SCRIPTS: Record<BiomeType, Omit<TraumaScript, 'avoidedBiome'>
     ],
     erosionTintHex: 0x180a1c,
   },
+  hospital: {
+    phobia: 'claustrophobia',
+    comfortBiome: 'hospital',
+    label: 'Ward 4 · Sterile Anxiety',
+    bleedBiome: 'bunker',
+    comfortLines: ['Triage Intercom: "Vital signs stabilized. Please remain in the waiting corridor."'],
+    traumaLines: ['Triage Intercom (distorted): "PATIENT STILL AWAKE ON THE OPERATING TABLE."'],
+    whisperTaunts: ['The antiseptic smell hides something rotting in the morgue.', 'A fluorescent bulb popped in the next ward.'],
+    erosionTintHex: 0x0a1c19,
+  },
+  metro: {
+    phobia: 'claustrophobia',
+    comfortBiome: 'metro',
+    label: 'Line 9 · Subterranean Isolation',
+    bleedBiome: 'industrial',
+    comfortLines: ['Platform PA: "Next southbound departure delayed indefinitely."'],
+    traumaLines: ['Platform PA: "STAND CLEAR. SOMETHING IS WALKING ALONG THE THIRD RAIL."'],
+    whisperTaunts: ['The train doors opened onto a brick wall.', 'Echoes down the tunnel are getting faster.'],
+    erosionTintHex: 0x1a140c,
+  },
+  airport: {
+    phobia: 'agoraphobia',
+    comfortBiome: 'airport',
+    label: 'Gate 17 · Departure Dread',
+    bleedBiome: 'mall',
+    comfortLines: ['Terminal Speaker: "All flights are currently boarding at Gate 17."'],
+    traumaLines: ['Terminal Speaker: "PASSENGER MANIFEST CONTAINS ONLY YOUR NAME."'],
+    whisperTaunts: ['Cold wind is pouring out of the sealed hangar.', 'Security scanners beeped with nobody inside.'],
+    erosionTintHex: 0x0b1420,
+  },
+  industrial: {
+    phobia: 'nyctophobia',
+    comfortBiome: 'industrial',
+    label: 'Sector I-77 · Heavy Machinery',
+    bleedBiome: 'bunker',
+    comfortLines: ['Plant Monitor: "Boiler pressure nominal across catwalk level two."'],
+    traumaLines: ['Plant Monitor: "CONTAINMENT VALVE RUPTURE. CATWALK FOOTSTEPS DETECTED."'],
+    whisperTaunts: ['Metal footsteps clanged above your head.', 'The dark bay smells of rust and ozone.'],
+    erosionTintHex: 0x1e1108,
+  },
+  hotel: {
+    phobia: 'scopophobia',
+    comfortBiome: 'hotel',
+    label: 'Grand Meridian · Endless Corridor',
+    bleedBiome: 'house',
+    comfortLines: ['Front Desk Bell: "Your suite on the third floor has been prepared."'],
+    traumaLines: ['Front Desk Bell: "CHECK-OUT HAS BEEN PERMANENTLY SUSPENDED."'],
+    whisperTaunts: ['Every room number on this hallway is the same.', 'Someone is standing on the ballroom balcony.'],
+    erosionTintHex: 0x1f0c10,
+  },
+  bunker: {
+    phobia: 'claustrophobia',
+    comfortBiome: 'bunker',
+    label: 'Directive 14 · Sealed Command',
+    bleedBiome: 'industrial',
+    comfortLines: ['Command Console: "Bulkhead seals intact. Air filtration active."'],
+    traumaLines: ['Command Console: "BREACH INSIDE INNER PERIMETER. DO NOT OPEN BLAST DOOR."'],
+    whisperTaunts: ['The keypad remembers every code you tried.', 'Air vents are carrying whispers from the barracks.'],
+    erosionTintHex: 0x141714,
+  },
+  office: {
+    phobia: 'monophobia',
+    comfortBiome: 'office',
+    label: 'Floor 19 · Infinite Cubicles',
+    bleedBiome: 'backrooms',
+    comfortLines: ['Intercom: "Overtime shift continues until all server nodes report green."'],
+    traumaLines: ['Intercom: "NOBODY ELSE WORKS ON THIS FLOOR. WHO IS TYPING?"'],
+    whisperTaunts: ['The CRT monitors flicked on behind your back.', 'Every glass wall reflects an empty corridor.'],
+    erosionTintHex: 0x101715,
+  },
+  cavern: {
+    phobia: 'thalassophobia',
+    comfortBiome: 'cavern',
+    label: 'Survey 11 · Abyssal Water',
+    bleedBiome: 'poolrooms',
+    comfortLines: ['Survey Radio: "Oxygen levels stable above the subterranean basin."'],
+    traumaLines: ['Survey Radio: "WATER LEVEL RISING. HYPOTHERMIA WARNING."'],
+    whisperTaunts: ['Ripples spread across the dark underground lake.', 'Cold air is draining your stamina.'],
+    erosionTintHex: 0x09161a,
+  },
+  apartments: {
+    phobia: 'intrusion_paranoia',
+    comfortBiome: 'apartments',
+    label: 'Building 6 · Stairwell Loop',
+    bleedBiome: 'house',
+    comfortLines: ['Intercom: "Maintenance has inspected stairwell B and rooftop access."'],
+    traumaLines: ['Intercom: "SOMEONE IS KNOCKING ON EVERY DOOR ON THIS LANDING."'],
+    whisperTaunts: ['The hallway light went out right behind you.', 'The stairs returned you to the same floor.'],
+    erosionTintHex: 0x171410,
+  },
+  fracture: {
+    phobia: 'kenophobia',
+    comfortBiome: 'fracture',
+    label: 'Manifold X-00 · Gravity Collapse',
+    bleedBiome: 'neural',
+    comfortLines: ['Metric Beacon: "Local Euclidean geometry temporarily stabilized."'],
+    traumaLines: ['Metric Beacon: "GRAVITY INVERSION IMMINENT. ORIENTATION LOST."'],
+    whisperTaunts: ['The ceiling is closer than the floor.', 'Rotating monoliths are sealing your path.'],
+    erosionTintHex: 0x170c24,
+  },
 };
 
 interface PersistedMemory {
@@ -316,6 +426,16 @@ function createZeroBiomeMap(): Record<BiomeType, number> {
     emerald: 0,
     house: 0,
     neural: 0,
+    hospital: 0,
+    metro: 0,
+    airport: 0,
+    industrial: 0,
+    hotel: 0,
+    bunker: 0,
+    office: 0,
+    cavern: 0,
+    apartments: 0,
+    fracture: 0,
   };
 }
 
@@ -736,5 +856,30 @@ export class PredatorBrain {
       compositePw: this.pw.compositePw,
       nextInfiltrationInSec: Math.max(0, Math.round(this.STUDY_INTERVAL_SEC - this.studyTimerSec)),
     };
+  }
+
+  public resetMemory(): void {
+    this.playthroughCount = 1;
+    for (const b of ALL_BIOMES) {
+      this.levelWeights[b] = 0;
+      this.erosionStages[b] = 0;
+      this.biomeVisits[b] = 0;
+      this.quickExits[b] = 0;
+    }
+    Object.assign(this.pw, createDefaultActionWeights());
+    this.pathHeatmap.clear();
+    this.recentPath.length = 0;
+    this.primaryComfortBiome = null;
+    this.primaryAvoidedBiome = null;
+    this.learnedPhobia = 'domestic_trauma';
+    this.studyTimerSec = 0;
+    this.propInteractionCounter = 0;
+    this.lastBiome = null;
+    this.currentBiomeStaySec = 0;
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
   }
 }

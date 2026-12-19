@@ -8,12 +8,15 @@ import {
   AiPovCameraMode,
   BiomePreference,
   BiomeType,
+  CustomNightmareConfig,
   DisplayMode,
   EngineSettings,
+  GameModeId,
   GameScreenState,
   GraphicsQuality,
   HudSnapshot,
   InteractableItem,
+  LoreDocument,
   MemoryVaultSnapshot,
   ResolutionPreset,
   SubjectEnvironmentRecon,
@@ -22,6 +25,13 @@ import {
   ViewportRect,
 } from './types';
 import { CAMPAIGN_CHAPTERS } from './gameCampaign';
+import {
+  DEFAULT_CUSTOM_NIGHTMARE,
+  DESCENT_BIOME_SEQUENCE,
+  GAME_MODE_DEFINITIONS,
+  getDynamicObjectiveForBiome,
+  LORE_DOCUMENTS,
+} from './gameModes';
 import { createMaterialLibrary, MaterialLibrary } from './textures';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
 import { AtmosphericLightingRig } from './lighting';
@@ -99,12 +109,24 @@ export class LiminalEngine {
   private inputPaused = false;
   private gameState: GameScreenState = 'intake';
 
-  // Survival Gameplay Resources (Stamina, Flashlight Battery, Psychological Composure)
+  // Survival Gameplay Resources (Stamina, Flashlight Battery, Psychological Composure, Oxygen & Cold)
   private stamina = 100;
   private staminaExhausted = false;
   private battery = 100;
   private composure = 100;
+  private oxygenPct = 100;
+  private temperatureC = 20.5;
+  private inSubmergedHazard = false;
+  private inColdHazard = false;
+  private oxygenGaspCooldown = 0;
   private runElapsedSec = 0;
+
+  // Ultimate Evolution Game Mode, Descent Floor, Evidence & Lore Reader State
+  private gameMode: GameModeId = 'god_endless';
+  private descentFloor = 1;
+  private customConfig: CustomNightmareConfig = { ...DEFAULT_CUSTOM_NIGHTMARE };
+  private readonly collectedLoreIds = new Set<string>();
+  private activeLoreDoc: LoreDocument | null = null;
 
   // Autonomous Gemini 4 Hydrogen Director & On-The-Go Level Synthesizer Timers
   private directorTimer = 14.0;
@@ -319,6 +341,11 @@ export class LiminalEngine {
       }
     };
     this.anomalies.godMode = initialSettings.godMode;
+    this.anomalies.intelligence.difficulty = initialSettings.aiDifficulty ?? 'adaptive';
+    this.anomalies.intelligence.setPersistentMemoryEnabled(
+      initialSettings.allowPersistentMemory ?? true,
+    );
+    this.anomalies.identity.setTelemetryAllowed(initialSettings.allowTelemetry ?? true);
     this.anomalies.onRequestGeminiSynthesize = (reason) => {
       void this.synthesizeAutonomousLevel(reason);
     };
@@ -342,6 +369,13 @@ export class LiminalEngine {
       this.vhsPass = new ShaderPass(VhsCamcorderShader);
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(initialSettings.vhsPreset);
       this.vhsPass.uniforms.uResolution.value.set(width, height);
+      if (initialSettings.optics) {
+        this.vhsPass.uniforms.uGrainScale.value = initialSettings.optics.filmGrain;
+        this.vhsPass.uniforms.uChromaticScale.value = initialSettings.optics.chromaticAberration;
+        this.vhsPass.uniforms.uVignetteScale.value = initialSettings.optics.vignette;
+        this.vhsPass.uniforms.uBloomScale.value = initialSettings.optics.bloom;
+        this.vhsPass.uniforms.uDistortionScale.value = initialSettings.optics.lensDistortion;
+      }
       this.composer.addPass(this.vhsPass);
 
       this.renderer.compile(this.scene, this.camera);
@@ -468,6 +502,13 @@ export class LiminalEngine {
 
     if (this.vhsPass) {
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(next.vhsPreset);
+      if (next.optics) {
+        this.vhsPass.uniforms.uGrainScale.value = next.optics.filmGrain;
+        this.vhsPass.uniforms.uChromaticScale.value = next.optics.chromaticAberration;
+        this.vhsPass.uniforms.uVignetteScale.value = next.optics.vignette;
+        this.vhsPass.uniforms.uBloomScale.value = next.optics.bloom;
+        this.vhsPass.uniforms.uDistortionScale.value = next.optics.lensDistortion;
+      }
     }
 
     if (next.monsterMode !== this.anomalies.monsterMode) {
@@ -475,6 +516,26 @@ export class LiminalEngine {
     }
 
     this.anomalies.godMode = next.godMode;
+    this.anomalies.intelligence.difficulty = next.aiDifficulty ?? 'adaptive';
+    this.anomalies.identity.setTelemetryAllowed(next.allowTelemetry ?? true);
+    this.anomalies.intelligence.setPersistentMemoryEnabled(next.allowPersistentMemory ?? true);
+
+    // Emit subtle flashlight click to Predator perception when toggled during play
+    if (next.flashlightOn !== prev.flashlightOn && this.gameState === 'playing') {
+      const ep = this.anomalies.getEntityWorldPos();
+      this.anomalies.intelligence.emitAcousticEvent(
+        'flashlight_click',
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z,
+        CELL_SIZE,
+        0.34,
+        14,
+        this.elapsed,
+        ep.x,
+        ep.z,
+      );
+    }
 
     this.audio.setEnabled(next.audioEnabled);
     this.audio.setVolume(next.audioVolume);
@@ -521,6 +582,9 @@ export class LiminalEngine {
 
   public startChapter(chapterIndex: number, resetRunClock = false): void {
     this.unlockAudio();
+    this.gameMode = 'campaign';
+    this.descentFloor = 1;
+    this.world.descentMode = false;
     const { dest, chapter } = this.world.loadChapter(chapterIndex);
     this.playerPos.copy(dest);
     this.footY = 0;
@@ -532,16 +596,20 @@ export class LiminalEngine {
     this.targetPitch = -0.02;
     this.activeDoorTransition = null;
     this.currentInteractable = null;
+    this.activeLoreDoc = null;
 
     this.stamina = 100;
     this.staminaExhausted = false;
     this.composure = 100;
+    this.oxygenPct = 100;
+    this.temperatureC = 20.5;
     this.battery = Math.max(this.battery, 90);
     if (resetRunClock) {
       this.runElapsedSec = 0;
     }
 
     this.anomalies.resetLevelDwell();
+    this.anomalies.nonEuclidean.reset();
     this.showInspectMessage(`${chapter.numberLabel} · ${chapter.briefing}`, 6.8, false);
     this.pickNextAutoWaypoint();
     this.setGameState('playing');
@@ -549,6 +617,9 @@ export class LiminalEngine {
 
   public startSandboxMode(biome: BiomePreference = 'backrooms'): void {
     this.unlockAudio();
+    this.gameMode = 'sandbox';
+    this.descentFloor = 1;
+    this.world.descentMode = false;
     this.settings.biomePreference = biome;
     this.world.campaignMode = false;
     this.world.setBiomePreference(biome, this.playerPos);
@@ -560,6 +631,10 @@ export class LiminalEngine {
     this.stamina = 100;
     this.battery = 100;
     this.composure = 100;
+    this.oxygenPct = 100;
+    this.temperatureC = 20.5;
+    this.activeLoreDoc = null;
+    this.anomalies.nonEuclidean.reset();
     this.showInspectMessage(
       `Free-Roam Exploration · ${this.world.getBiomeDisplayName(this.world.activeLevelBiome)}`,
       4.5,
@@ -567,6 +642,95 @@ export class LiminalEngine {
     );
     this.pickNextAutoWaypoint();
     this.setGameState('playing');
+  }
+
+  public startGameMode(mode: GameModeId, custom?: CustomNightmareConfig): void {
+    if (mode === 'campaign') {
+      this.startChapter(0, true);
+      return;
+    }
+    if (mode === 'god_endless') {
+      this.gameMode = 'god_endless';
+      this.world.descentMode = false;
+      this.startGodModeEndless();
+      return;
+    }
+    if (mode === 'sandbox') {
+      this.startSandboxMode(custom?.biome ?? 'hospital');
+      return;
+    }
+
+    this.unlockAudio();
+    this.gameMode = mode;
+    this.descentFloor = 1;
+    this.activeLoreDoc = null;
+    const def = GAME_MODE_DEFINITIONS[mode];
+
+    if (custom) {
+      this.customConfig = { ...custom };
+      this.world.setWorldSeed(custom.seed);
+      this.anomalies.intelligence.setPersonality(custom.aiPersonality, true);
+      this.anomalies.intelligence.difficulty = custom.aiDifficulty;
+    } else {
+      this.anomalies.intelligence.personalityLocked = false;
+      this.anomalies.intelligence.difficulty =
+        mode === 'nightmare_survival'
+          ? 'nightmare'
+          : mode === 'containment'
+            ? 'relentless'
+            : mode === 'observer'
+              ? 'forgiving'
+              : this.settings.aiDifficulty;
+    }
+
+    const startBiome: BiomeType = custom?.biome ?? def.defaultBiome;
+    this.world.campaignMode = false;
+    this.world.descentMode = mode === 'infinite_descent';
+    this.settings.biomePreference = mode === 'infinite_descent' || mode === 'expedition' ? 'seamless' : startBiome;
+    this.world.activeLevelBiome = startBiome;
+    this.world.setBiomePreference(startBiome, this.playerPos);
+
+    this.playerPos.set(0, EYE_HEIGHT, 2.0);
+    this.footY = 0;
+    this.velocity.set(0, 0, 0);
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.stamina = 100;
+    this.battery = mode === 'nightmare_survival' ? 58 : 100;
+    this.composure = 100;
+    this.oxygenPct = 100;
+    this.temperatureC = 20.5;
+    this.runElapsedSec = 0;
+    this.anomalies.resetLevelDwell();
+    this.anomalies.nonEuclidean.reset();
+    this.anomalies.godMode = mode === 'nightmare_survival' || mode === 'infinite_descent';
+
+    const obj = getDynamicObjectiveForBiome(startBiome, this.descentFloor);
+    this.showInspectMessage(`${def.title} · ${obj.fullText}`, 6.0, false);
+    this.pickNextAutoWaypoint();
+    this.setGameState('playing');
+  }
+
+  public dismissLoreOverlay(): void {
+    this.activeLoreDoc = null;
+    this.emitHud();
+  }
+
+  public exportAiMemoryJson(): string {
+    return this.anomalies.intelligence.exportMemoryJson();
+  }
+
+  public resetAiMemory(): void {
+    this.anomalies.intelligence.resetPersistentMemory();
+    this.anomalies.brain.resetMemory();
+    this.emitHud();
+  }
+
+  public clearMemoryVault(): MemoryVaultSnapshot {
+    this.anomalies.memoryVault.dispose();
+    this.anomalies.activeProjectedFile = null;
+    this.emitHud();
+    return this.anomalies.memoryVault.getSnapshot();
   }
 
   public async probeEnvironment(): Promise<SubjectEnvironmentRecon> {
@@ -1080,6 +1244,20 @@ export class LiminalEngine {
     }
 
     if (item.kind === 'portal' && item.targetBiome) {
+      // Emit door acoustic event to Predator perception!
+      const ep = this.anomalies.getEntityWorldPos();
+      this.anomalies.intelligence.emitAcousticEvent(
+        'door_open',
+        item.position.x,
+        item.position.y,
+        item.position.z,
+        CELL_SIZE,
+        0.58,
+        22,
+        this.elapsed,
+        ep.x,
+        ep.z,
+      );
       // Trigger smooth real-time 3D door swing-open animation revealing the other world before stepping through!
       this.audio.playDoorOpen(item.position);
       this.activeDoorTransition = {
@@ -1091,6 +1269,122 @@ export class LiminalEngine {
         progress: 0,
         duration: 0.85,
       };
+      this.currentInteractable = null;
+      this.emitHud();
+      return;
+    }
+
+    // Physical World Interactions: Pushable Crates/Carts, Breakable Lights, Lore Documents/Tapes, Keypads, Descent Elevator!
+    if (item.kind === 'pushable_crate') {
+      this.camera.getWorldDirection(_forward);
+      const moved = this.world.pushPhysicalObject(item, _forward.x, _forward.z);
+      if (moved) {
+        this.audio.playCrateScrape(item.position);
+        const ep = this.anomalies.getEntityWorldPos();
+        this.anomalies.intelligence.emitAcousticEvent(
+          'crate_scrape',
+          item.position.x,
+          item.position.y,
+          item.position.z,
+          CELL_SIZE,
+          0.74,
+          28,
+          this.elapsed,
+          ep.x,
+          ep.z,
+        );
+        this.showInspectMessage(item.inspectText, 4.4, false);
+      } else {
+        this.showInspectMessage('Blocked by solid structure—try pushing from another angle.', 3.0, false);
+      }
+      this.emitHud();
+      return;
+    }
+
+    if (item.kind === 'breakable_light') {
+      if (this.world.breakLightFixture(item)) {
+        this.audio.playGlassShatter(item.position);
+        const ep = this.anomalies.getEntityWorldPos();
+        this.anomalies.intelligence.emitAcousticEvent(
+          'glass_shatter',
+          item.position.x,
+          item.position.y,
+          item.position.z,
+          CELL_SIZE,
+          0.96,
+          36,
+          this.elapsed,
+          ep.x,
+          ep.z,
+        );
+        this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.35);
+        this.showInspectMessage(item.inspectText, 5.2, true);
+        this.currentInteractable = null;
+        this.emitHud();
+      }
+      return;
+    }
+
+    if ((item.kind === 'lore_document' || item.kind === 'audio_log') && item.loreDoc) {
+      this.collectedLoreIds.add(item.loreDoc.id);
+      this.activeLoreDoc = item.loreDoc;
+      this.audio.playSpatialStinger(item.position, 'tape');
+      this.showInspectMessage(
+        `${item.loreDoc.kind === 'audio_log' ? 'AUDIO TAPE' : 'ARCHIVAL RECORD'} · ${item.loreDoc.title} (${this.collectedLoreIds.size}/${LORE_DOCUMENTS.length})`,
+        5.5,
+        false,
+      );
+      this.emitHud();
+      return;
+    }
+
+    if (item.kind === 'keypad_door' || item.kind === 'vent_switch') {
+      const isVent = item.kind === 'vent_switch';
+      this.audio.playKeypadBeep(item.position, isVent);
+      const ep = this.anomalies.getEntityWorldPos();
+      this.anomalies.intelligence.emitAcousticEvent(
+        isVent ? 'switch_clunk' : 'keypad_beep',
+        item.position.x,
+        item.position.y,
+        item.position.z,
+        CELL_SIZE,
+        isVent ? 0.65 : 0.48,
+        24,
+        this.elapsed,
+        ep.x,
+        ep.z,
+      );
+      this.oxygenPct = Math.min(100, this.oxygenPct + 25);
+      this.composure = Math.min(100, this.composure + 12);
+      this.showInspectMessage(item.inspectText, 4.8, false);
+      this.emitHud();
+      return;
+    }
+
+    if (item.kind === 'descent_elevator') {
+      this.descentFloor += 1;
+      const nextBiome =
+        DESCENT_BIOME_SEQUENCE[(this.descentFloor - 1) % DESCENT_BIOME_SEQUENCE.length];
+      this.audio.playLayoutShiftGroan(item.position);
+      this.world.setWorldSeed(this.world.getWorldSeed() + this.descentFloor * 9973);
+      this.world.setBiomePreference(nextBiome, this.playerPos);
+      this.playerPos.set(0, EYE_HEIGHT, 2.0);
+      this.footY = 0;
+      this.velocity.set(0, 0, 0);
+      this.anomalies.nonEuclidean.recordMutation(
+        this.elapsed,
+        0,
+        0,
+        nextBiome,
+        'sector_link',
+        `Descended to Floor B${this.descentFloor} — ${this.world.getBiomeShortName(nextBiome)}`,
+      );
+      this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
+      this.showInspectMessage(
+        `FLOOR B${this.descentFloor} · ${this.world.getBiomeDisplayName(nextBiome)}`,
+        5.8,
+        true,
+      );
       this.currentInteractable = null;
       this.emitHud();
       return;
@@ -1450,6 +1744,19 @@ export class LiminalEngine {
       const curSin = Math.sin(this.bobPhase);
       if (this.lastBobSin >= -0.7 && curSin < -0.7) {
         this.audio.playFootstep(biome, sprinting);
+        const ep = this.anomalies.getEntityWorldPos();
+        this.anomalies.intelligence.emitAcousticEvent(
+          sprinting ? 'footstep_sprint' : 'footstep_walk',
+          this.playerPos.x,
+          this.playerPos.y,
+          this.playerPos.z,
+          CELL_SIZE,
+          sprinting ? 0.72 : 0.24,
+          sprinting ? 26 : 11,
+          this.elapsed,
+          ep.x,
+          ep.z,
+        );
       }
       this.lastBobSin = curSin;
     }
@@ -1468,7 +1775,7 @@ export class LiminalEngine {
     const swayRoll = Math.cos(this.bobPhase * 0.5) * bobAmp * 0.3;
     this.roll = THREE.MathUtils.damp(
       this.roll,
-      this.anomalies.cameraRollTarget + swayRoll,
+      this.anomalies.cameraRollTarget + this.anomalies.nonEuclidean.currentGravityRollRad + swayRoll,
       3.8,
       dt,
     );
@@ -1572,6 +1879,20 @@ export class LiminalEngine {
       tapeSeconds: Math.floor(this.runElapsedSec),
       pointerLocked: this.pointerLocked,
       webglFailed: this.contextLost,
+      gameMode: this.gameMode,
+      modeTitle: GAME_MODE_DEFINITIONS[this.gameMode].shortTitle,
+      descentFloor: this.descentFloor,
+      oxygenPct: Math.round(this.oxygenPct),
+      showOxygenHud: this.inSubmergedHazard || this.oxygenPct < 98,
+      temperatureC: Number(this.temperatureC.toFixed(1)),
+      showTemperatureHud: this.inColdHazard || this.temperatureC < 15.5,
+      evidenceCollected: this.collectedLoreIds.size,
+      evidenceTotal: LORE_DOCUMENTS.length,
+      predatorFsmState: this.anomalies.intelligence.fsmState,
+      aiPersonalityLabel: this.anomalies.intelligence.getPersonalityLabel(),
+      worldSeed: this.world.getWorldSeed(),
+      gravityInverted: this.anomalies.nonEuclidean.gravityInverted,
+      activeLoreDoc: this.activeLoreDoc,
     });
   }
 
@@ -1839,18 +2160,128 @@ export class LiminalEngine {
             }
           }
 
+          // Survival Hazards: Submerged Oxygen Depletion (Poolrooms/Cavern) & Cold Exposure (Cavern/Airport Hangar)
+          const hazard = this.world.getHazardAt(this.playerPos.x, this.playerPos.z);
+          this.inSubmergedHazard = hazard.submerged;
+          this.inColdHazard = hazard.cold;
+          const isObserver = GAME_MODE_DEFINITIONS[this.gameMode].observerSafe;
+          if (!isObserver && hazard.submerged) {
+            this.oxygenPct = Math.max(0, this.oxygenPct - dt * 6.5);
+            this.oxygenGaspCooldown -= dt;
+            if (this.oxygenPct < 38 && this.oxygenGaspCooldown <= 0) {
+              this.oxygenGaspCooldown = 3.2;
+              this.audio.playOxygenGasp();
+            }
+          } else {
+            this.oxygenPct = Math.min(100, this.oxygenPct + dt * 14);
+          }
+
+          const targetTemp = hazard.cold ? 3.2 : 20.5;
+          this.temperatureC += (targetTemp - this.temperatureC) * Math.min(1, dt * 0.25);
+          if (!isObserver && this.temperatureC < 9.5) {
+            this.stamina = Math.max(0, this.stamina - dt * 1.4);
+          }
+
+          // Non-Euclidean Geometry 2.0 (Gravity Inversion Zones + Rotating Architectural Sections)
+          const inGravZone = this.world.isInGravityInversionZone(this.playerPos.x, this.playerPos.z);
+          this.anomalies.nonEuclidean.update(
+            dt,
+            this.elapsed,
+            inGravZone,
+            this.world.rotatingParts,
+            this.anomalies.dread01,
+          );
+
+          // Multi-Layer Predator AI Intelligence & Autonomous World Director Tick
+          const ep = this.anomalies.getEntityWorldPos();
+          const pcx = Math.round(this.playerPos.x / CELL_SIZE);
+          const pcz = Math.round(this.playerPos.z / CELL_SIZE);
+          const ecx = Math.round(ep.x / CELL_SIZE);
+          const ecz = Math.round(ep.z / CELL_SIZE);
+          const toEntityX = ep.x - this.playerPos.x;
+          const toEntityZ = ep.z - this.playerPos.z;
+          const toLen = Math.hypot(toEntityX, toEntityZ) || 1;
+          const lookDot = (_forward.x * toEntityX + _forward.z * toEntityZ) / toLen;
+
+          const dirCmd = this.anomalies.intelligence.update({
+            dt,
+            elapsed: this.elapsed,
+            playerX: this.playerPos.x,
+            playerZ: this.playerPos.z,
+            playerCellX: pcx,
+            playerCellZ: pcz,
+            playerSpeed: this.lastMoveSpeed,
+            playerSprinting: this.lastSprinting,
+            playerFlashlightOn: effectiveFlashlightOn,
+            playerBatteryPct: this.battery,
+            playerStaminaPct: this.stamina,
+            playerLookAtEntityDot: lookDot,
+            entityX: ep.x,
+            entityZ: ep.z,
+            entityCellX: ecx,
+            entityCellZ: ecz,
+            entityHasLos: this.anomalies.lastEnemyHasLos,
+            biome: activeBiome,
+            pw: this.anomalies.brain.pw,
+            observerMode: isObserver,
+            getOpenNeighbors: (cx, cz) => this.world.getOpenNeighbors(cx, cz),
+            cellSize: CELL_SIZE,
+          });
+
+          if (dirCmd.kind !== 'none' && !isObserver) {
+            if (dirCmd.kind === 'gravity_inversion') {
+              this.anomalies.nonEuclidean.triggerManualGravityInversion(
+                9,
+                this.elapsed,
+                pcx,
+                pcz,
+                activeBiome,
+              );
+              this.audio.playLayoutShiftGroan(this.playerPos);
+            } else if (dirCmd.kind === 'audio_decoy') {
+              const decoyPos = new THREE.Vector3(
+                this.playerPos.x + (Math.random() - 0.5) * 14,
+                this.playerPos.y,
+                this.playerPos.z + (Math.random() - 0.5) * 14,
+              );
+              this.audio.playSpatialStinger(decoyPos, 'bang');
+            } else if (dirCmd.kind === 'corridor_flicker') {
+              this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.36);
+              this.audio.playSpatialStinger(this.playerPos, 'flicker');
+            } else if (dirCmd.kind === 'subtle_mutation') {
+              this.anomalies.nonEuclidean.recordMutation(
+                this.elapsed,
+                pcx,
+                pcz,
+                activeBiome,
+                'corridor_elongate',
+                dirCmd.reason,
+              );
+            } else if (dirCmd.kind === 'blackout_pressure') {
+              this.anomalies.blackoutActive = true;
+              this.audio.playSpatialStinger(this.playerPos, 'flicker');
+            }
+          }
+
           // Psychological Composure Drain vs. Calm Recovery (Predator's goal: make you yield!)
+          const hazardScale = GAME_MODE_DEFINITIONS[this.gameMode].hazardScale;
           const threatDrain =
-            (this.anomalies.blackoutActive ? 2.4 : 0) +
-            (this.anomalies.active ? 2.6 : 0) +
-            (this.anomalies.dread01 > 0.65 ? (this.anomalies.dread01 - 0.65) * 4.5 : 0);
-          if (threatDrain > 0.1 && !this.anomalies.visualizerOpen) {
+            ((this.anomalies.blackoutActive ? 2.4 : 0) +
+              (this.anomalies.active ? 2.6 : 0) +
+              (this.oxygenPct < 20 ? 3.5 : 0) +
+              (this.anomalies.dread01 > 0.65 ? (this.anomalies.dread01 - 0.65) * 4.5 : 0)) *
+            hazardScale;
+          if (threatDrain > 0.1 && !this.anomalies.visualizerOpen && !isObserver) {
             this.composure = Math.max(0, this.composure - threatDrain * dt);
           } else {
             this.composure = Math.min(100, this.composure + dt * 1.9);
           }
 
-          if (this.composure <= 0.2 && this.world.campaignMode && !this.anomalies.visualizerOpen) {
+          if (
+            this.composure <= 0.2 &&
+            GAME_MODE_DEFINITIONS[this.gameMode].lethalEntity &&
+            !this.anomalies.visualizerOpen
+          ) {
             this.audio.playAiResistanceGlitch(true);
             this.setGameState('yielded');
           }

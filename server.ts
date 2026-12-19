@@ -470,19 +470,25 @@ Design a stark, cinematic, haunting architectural nightmare (moody desatured ind
     }
   });
 
-  // 5. Standalone Windows x64 .EXE (.ZIP) Build Status & Direct Download Route
+  // 5. Standalone Windows x64 .EXE (.ZIP) Build Status & Chunked Cloud-Run-Safe Download Routes
+  // Cloud Run enforces a 32 MiB HTTP/1.1 response limit, so we stream 8 MiB chunks and
+  // assemble THRESHOLD-Windows-x64.zip losslessly in the browser with zero HTTP 500 errors.
   const winZipFileName = 'THRESHOLD-Windows-x64.zip';
   const winZipPath = path.resolve(__dirname, 'release', winZipFileName);
+  const WIN_ZIP_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MiB per chunk (safely under 32 MiB proxy limit)
 
   app.get('/api/desktop-build-status', (_req, res) => {
     try {
       if (fs.existsSync(winZipPath)) {
         const stat = fs.statSync(winZipPath);
+        const ready = stat.size > 1024 * 1024;
         res.json({
-          ready: stat.size > 1024 * 1024,
+          ready,
           fileName: winZipFileName,
           sizeBytes: stat.size,
           sizeMb: (stat.size / (1024 * 1024)).toFixed(1),
+          chunkSizeBytes: WIN_ZIP_CHUNK_BYTES,
+          chunkCount: ready ? Math.ceil(stat.size / WIN_ZIP_CHUNK_BYTES) : 0,
           downloadUrl: '/api/download-windows-exe',
         });
         return;
@@ -495,8 +501,42 @@ Design a stark, cinematic, haunting architectural nightmare (moody desatured ind
       fileName: winZipFileName,
       sizeBytes: 0,
       sizeMb: null,
+      chunkSizeBytes: WIN_ZIP_CHUNK_BYTES,
+      chunkCount: 0,
       downloadUrl: '/api/download-windows-exe',
     });
+  });
+
+  app.get('/api/download-windows-exe/chunk/:index', (req, res) => {
+    if (!fs.existsSync(winZipPath)) {
+      res.status(503).json({ error: 'Windows .EXE .ZIP archive is not built yet.' });
+      return;
+    }
+    const stat = fs.statSync(winZipPath);
+    const totalChunks = Math.ceil(stat.size / WIN_ZIP_CHUNK_BYTES);
+    const idx = Number.parseInt(req.params.index, 10);
+    if (!Number.isFinite(idx) || idx < 0 || idx >= totalChunks) {
+      res.status(400).json({ error: 'Invalid chunk index.' });
+      return;
+    }
+
+    const start = idx * WIN_ZIP_CHUNK_BYTES;
+    const end = Math.min(stat.size - 1, start + WIN_ZIP_CHUNK_BYTES - 1);
+    const chunkLen = end - start + 1;
+
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(chunkLen));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Chunk-Index', String(idx));
+    res.setHeader('X-Total-Chunks', String(totalChunks));
+
+    const stream = fs.createReadStream(winZipPath, { start, end });
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).end('Failed to read archive chunk.');
+      }
+    });
+    stream.pipe(res);
   });
 
   app.get('/api/download-windows-exe', (_req, res) => {
@@ -507,17 +547,144 @@ Design a stark, cinematic, haunting architectural nightmare (moody desatured ind
       return;
     }
     const stat = fs.statSync(winZipPath);
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${winZipFileName}"`);
-    res.setHeader('Content-Length', String(stat.size));
+    const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
+    const totalChunks = Math.ceil(stat.size / WIN_ZIP_CHUNK_BYTES);
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    const stream = fs.createReadStream(winZipPath);
-    stream.on('error', () => {
-      if (!res.headersSent) {
-        res.status(500).end('Failed to read Windows build archive.');
+    res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Downloading THRESHOLD-Windows-x64.zip</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #07090d; color: #f3efe2; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      padding: 24px;
+    }
+    .card {
+      width: 100%; max-width: 520px; border: 1px solid rgba(255,255,255,0.14);
+      background: #0d1016; border-radius: 10px; padding: 28px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+    }
+    .kicker { font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase; color: #d9c38c; margin: 0 0 6px; }
+    h1 { font-size: 22px; margin: 0 0 10px; letter-spacing: 0.08em; }
+    p { font-size: 13px; line-height: 1.55; color: rgba(243,239,226,0.72); margin: 0 0 18px; }
+    .bar-bg { width: 100%; height: 8px; background: rgba(255,255,255,0.12); border-radius: 4px; overflow: hidden; margin-bottom: 10px; }
+    .bar-fill { width: 0%; height: 100%; background: #38bdf8; transition: width 0.15s ease; }
+    .meta { display: flex; justify-content: space-between; font-size: 12px; color: rgba(243,239,226,0.75); margin-bottom: 18px; }
+    .btn {
+      display: inline-block; width: 100%; text-align: center; padding: 11px 16px; border-radius: 6px;
+      border: 1px solid rgba(56,189,248,0.55); background: rgba(56,189,248,0.18); color: #e0f2fe;
+      font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none;
+    }
+    .btn:hover { background: rgba(56,189,248,0.28); }
+    .btn[disabled] { opacity: 0.5; cursor: default; }
+    .err { color: #fda4af; font-size: 12px; margin-top: 10px; }
+    .note { font-size: 11px; color: rgba(243,239,226,0.5); margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="kicker">THRESHOLD · Windows x64 Standalone</div>
+    <h1>THRESHOLD-Windows-x64.zip</h1>
+    <p>Assembling standalone Windows build (${sizeMb} MB, includes <strong>THRESHOLD.exe</strong>) in verified 8 MB segments so your browser receives the complete archive.</p>
+    <div class="bar-bg"><div id="fill" class="bar-fill"></div></div>
+    <div class="meta">
+      <span id="status">Starting download...</span>
+      <span id="pct">0%</span>
+    </div>
+    <button id="saveBtn" class="btn" disabled>Downloading chunks (0 / ${totalChunks})...</button>
+    <div id="err" class="err"></div>
+    <div class="note">After download finishes, extract the ZIP folder and double-click THRESHOLD.exe.</div>
+  </div>
+  <script>
+    (async () => {
+      const totalChunks = ${totalChunks};
+      const totalBytes = ${stat.size};
+      const fileName = ${JSON.stringify(winZipFileName)};
+      const fill = document.getElementById('fill');
+      const status = document.getElementById('status');
+      const pctEl = document.getElementById('pct');
+      const saveBtn = document.getElementById('saveBtn');
+      const errEl = document.getElementById('err');
+
+      let downloadedBytes = 0;
+      let completedChunks = 0;
+      const buffers = new Array(totalChunks);
+
+      function updateUi() {
+        const pct = Math.min(100, Math.round((downloadedBytes / Math.max(1, totalBytes)) * 100));
+        fill.style.width = pct + '%';
+        pctEl.textContent = pct + '%';
+        const mbDone = (downloadedBytes / (1024 * 1024)).toFixed(1);
+        status.textContent = mbDone + ' / ${sizeMb} MB';
+        saveBtn.textContent = 'Downloading segments (' + completedChunks + ' / ' + totalChunks + ')...';
       }
-    });
-    stream.pipe(res);
+
+      async function fetchChunk(i) {
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch('/api/download-windows-exe/chunk/' + i, { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const buf = await res.arrayBuffer();
+            buffers[i] = buf;
+            downloadedBytes += buf.byteLength;
+            completedChunks++;
+            updateUi();
+            return;
+          } catch (e) {
+            lastErr = e;
+            await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          }
+        }
+        throw lastErr || new Error('Chunk ' + i + ' failed');
+      }
+
+      try {
+        let nextIdx = 0;
+        const workers = Array.from({ length: 3 }, async () => {
+          while (nextIdx < totalChunks) {
+            const i = nextIdx++;
+            await fetchChunk(i);
+          }
+        });
+        await Promise.all(workers);
+
+        status.textContent = 'Packaging ZIP file...';
+        const blob = new Blob(buffers, { type: 'application/zip' });
+        const url = URL.createObjectURL(blob);
+
+        function triggerSave() {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save ' + fileName + ' (${sizeMb} MB)';
+        saveBtn.onclick = triggerSave;
+        status.textContent = 'Download complete — saving file...';
+        fill.style.width = '100%';
+        pctEl.textContent = '100%';
+        triggerSave();
+      } catch (e) {
+        errEl.textContent = 'Download interrupted: ' + (e && e.message ? e.message : String(e)) + '. Click Reload to try again.';
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Retry Download';
+        saveBtn.onclick = () => location.reload();
+      }
+    })();
+  </script>
+</body>
+</html>`);
   });
 
   if (!IS_PROD) {

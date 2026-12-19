@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Cpu,
-  Download,
   Flame,
   FolderOpen,
   Globe,
@@ -23,6 +22,7 @@ import {
 import { requestSubjectDossier } from '../engine/aiDirectorClient';
 import type { DesktopZipStatus } from '../App';
 import { SettingsPanel } from './SettingsPanel';
+import { WindowsExeDownloadButton } from './WindowsExeDownloadButton';
 
 interface PreGameDossierProps {
   recon: SubjectEnvironmentRecon;
@@ -33,6 +33,9 @@ interface PreGameDossierProps {
   onUpdateSettings: (partial: Partial<EngineSettings>) => void;
   onResetSettings: () => void;
   onGrantMemoryFolder: () => void;
+  onClearMemoryVault: () => void;
+  onResetAiMemory: () => void;
+  onExportAiMemory: () => void;
   onCompleteIntake: (
     profile: SubjectIntakeProfile,
     launchMode: 'god_endless' | 'campaign' | 'title',
@@ -58,6 +61,9 @@ export const PreGameDossier: React.FC<PreGameDossierProps> = ({
   onUpdateSettings,
   onResetSettings,
   onGrantMemoryFolder,
+  onClearMemoryVault,
+  onResetAiMemory,
+  onExportAiMemory,
   onCompleteIntake,
 }) => {
   const [name, setName] = useState('');
@@ -149,6 +155,19 @@ export const PreGameDossier: React.FC<PreGameDossierProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              onClick={() => onUpdateSettings({ allowTelemetry: !settings.allowTelemetry })}
+              className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                settings.allowTelemetry
+                  ? 'border-amber-400/45 bg-amber-500/12 text-amber-100 hover:bg-amber-500/22'
+                  : 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+              }`}
+              title="Toggle live network/IP reconnaissance vs fictionalized offline dossier"
+            >
+              <span>Telemetry: {settings.allowTelemetry ? 'LIVE' : 'MASKED'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSettingsOpen(true)}
               className="flex items-center gap-1.5 rounded border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white/85 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
             >
@@ -157,22 +176,10 @@ export const PreGameDossier: React.FC<PreGameDossierProps> = ({
             </button>
 
             {!isDesktopRuntime && (
-              <a
-                href={desktopZip.downloadUrl}
-                download={desktopZip.fileName}
-                className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  desktopZip.ready
-                    ? 'border-sky-400/55 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30'
-                    : 'border-white/12 bg-white/[0.04] text-white/50 pointer-events-none'
-                }`}
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>
-                  {desktopZip.ready
-                    ? `Download Windows .EXE (.ZIP${desktopZip.sizeMb ? ` · ${desktopZip.sizeMb} MB` : ''})`
-                    : 'Packaging Windows .EXE...'}
-                </span>
-              </a>
+              <WindowsExeDownloadButton
+                desktopZip={desktopZip}
+                className="flex items-center gap-1.5 rounded border border-sky-400/55 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30 transition-colors"
+              />
             )}
 
             <div className="font-vhs text-right text-xs tabular-nums pl-1">
@@ -427,13 +434,24 @@ export const PreGameDossier: React.FC<PreGameDossierProps> = ({
                         : 'Grant one folder of your choice so the AI gradually discovers 1–2 files per run, projects your images onto corridor walls, and warps audio/text into the maze (100% local, never uploaded).'}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onGrantMemoryFolder}
-                    className="shrink-0 rounded border border-[#d9c38c]/55 bg-[#d9c38c]/15 px-3 py-1.5 font-vhs text-xs font-semibold text-[#f5e5ba] hover:bg-[#d9c38c]/28 transition-colors cursor-pointer"
-                  >
-                    {memoryVault.granted ? 'Change Folder' : 'Grant Folder'}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {memoryVault.granted && (
+                      <button
+                        type="button"
+                        onClick={onClearMemoryVault}
+                        className="rounded border border-white/15 bg-white/[0.04] px-2.5 py-1.5 font-vhs text-xs text-white/70 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onGrantMemoryFolder}
+                      className="rounded border border-[#d9c38c]/55 bg-[#d9c38c]/15 px-3 py-1.5 font-vhs text-xs font-semibold text-[#f5e5ba] hover:bg-[#d9c38c]/28 transition-colors cursor-pointer"
+                    >
+                      {memoryVault.granted ? 'Change Folder' : 'Grant Folder'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Submit & Fast Skip */}
@@ -593,6 +611,9 @@ export const PreGameDossier: React.FC<PreGameDossierProps> = ({
               desktopZip={desktopZip}
               onUpdateSettings={onUpdateSettings}
               onResetSettings={onResetSettings}
+              onResetAiMemory={onResetAiMemory}
+              onExportAiMemory={onExportAiMemory}
+              onClearMemoryVault={onClearMemoryVault}
             />
           </div>
         </div>

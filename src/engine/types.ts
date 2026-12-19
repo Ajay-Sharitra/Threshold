@@ -11,12 +11,137 @@ export type BiomeType =
   | 'mall'
   | 'emerald'
   | 'house'
-  | 'neural';
+  | 'neural'
+  // THRESHOLD: ULTIMATE EVOLUTION — 10 New Architectural Environments
+  | 'hospital'
+  | 'metro'
+  | 'airport'
+  | 'industrial'
+  | 'hotel'
+  | 'bunker'
+  | 'office'
+  | 'cavern'
+  | 'apartments'
+  | 'fracture';
 
 export type BiomePreference = 'seamless' | BiomeType;
 export type VhsPreset = 'cinematic' | '1996' | 'degraded';
 export type MonsterMode = 'stalking' | 'distant' | 'off';
 export type AiEvolutionPhase = 0 | 1 | 2 | 3;
+export type AiDifficulty = 'forgiving' | 'adaptive' | 'relentless' | 'nightmare';
+
+export type GameModeId =
+  | 'campaign'
+  | 'god_endless'
+  | 'sandbox'
+  | 'nightmare_survival'
+  | 'expedition'
+  | 'containment'
+  | 'infinite_descent'
+  | 'observer'
+  | 'custom_nightmare';
+
+export type PredatorFsmState =
+  | 'DORMANT'
+  | 'OBSERVING'
+  | 'INVESTIGATING'
+  | 'STALKING'
+  | 'SHADOWING'
+  | 'MISDIRECTING'
+  | 'TESTING'
+  | 'HUNTING'
+  | 'AMBUSHING'
+  | 'RETREATING'
+  | 'REPOSITIONING'
+  | 'ADAPTING'
+  | 'RECOVERING';
+
+export type AiPersonalityId =
+  | 'silent_observer'
+  | 'patient_hunter'
+  | 'manipulator'
+  | 'territorial'
+  | 'opportunist'
+  | 'architect'
+  | 'mimic';
+
+export type PlayerArchetype =
+  | 'ANALYZING'
+  | 'AGGRESSIVE'
+  | 'CAUTIOUS'
+  | 'EXPLORER'
+  | 'SPEEDRUNNER'
+  | 'HIDER'
+  | 'FLASHLIGHT_RELIANT'
+  | 'AVOIDANT';
+
+export interface AcousticEvent {
+  id: number;
+  kind:
+    | 'footstep_walk'
+    | 'footstep_sprint'
+    | 'door_open'
+    | 'glass_shatter'
+    | 'crate_scrape'
+    | 'switch_clunk'
+    | 'flashlight_click'
+    | 'keypad_beep'
+    | 'alarm';
+  position: { x: number; y: number; z: number };
+  cellX: number;
+  cellZ: number;
+  loudness: number; // 0..1
+  radiusM: number;
+  timeSec: number;
+  investigated: boolean;
+}
+
+export interface LoreDocument {
+  id: string;
+  biome: BiomeType;
+  kind: 'document' | 'audio_log';
+  title: string;
+  code: string;
+  author: string;
+  timestamp: string;
+  body: string;
+}
+
+export interface OpticsConfig {
+  filmGrain: number; // 0..1
+  chromaticAberration: number; // 0..1
+  vignette: number; // 0..1
+  bloom: number; // 0..1
+  lensDistortion: number; // 0..1
+}
+
+export interface WorldMutationRecord {
+  id: number;
+  timeSec: number;
+  cellX: number;
+  cellZ: number;
+  biome: BiomeType;
+  kind:
+    | 'corridor_elongate'
+    | 'topology_shift'
+    | 'gravity_inversion'
+    | 'portal_remap'
+    | 'rotational_fold'
+    | 'breaker_trip'
+    | 'sector_link';
+  summary: string;
+}
+
+export interface CustomNightmareConfig {
+  biome: BiomeType;
+  aiPersonality: AiPersonalityId;
+  aiDifficulty: AiDifficulty;
+  anomalyFrequency: 'low' | 'normal' | 'high' | 'extreme';
+  resourceScarcity: 'abundant' | 'balanced' | 'scarce';
+  worldComplexity: 'standard' | 'labyrinth' | 'fractured';
+  seed: number;
+}
+
 export type GameScreenState =
   | 'intake'
   | 'title'
@@ -237,6 +362,10 @@ export interface EngineSettings {
   mouseSensitivity: number;
   invertY: boolean;
   headBob: boolean;
+  optics: OpticsConfig;
+  aiDifficulty: AiDifficulty;
+  allowTelemetry: boolean;
+  allowPersistentMemory: boolean;
 }
 
 export type PhobiaProfile =
@@ -290,7 +419,14 @@ export interface InteractableItem {
     | 'sign'
     | 'window'
     | 'comfort_prop'
-    | 'intake_terminal';
+    | 'intake_terminal'
+    | 'pushable_crate'
+    | 'breakable_light'
+    | 'lore_document'
+    | 'audio_log'
+    | 'keypad_door'
+    | 'vent_switch'
+    | 'descent_elevator';
   prompt: string;
   inspectText: string;
   targetBiome?: BiomeType;
@@ -303,6 +439,12 @@ export interface InteractableItem {
   supplyId?: string;
   /** Optional biome association for comfort props whose dialogue dynamically shifts 4:1 into trauma */
   propBiome?: BiomeType;
+  /** Optional lore document or audio log payload */
+  loreDoc?: LoreDocument;
+  /** Optional linked LightAnchor for breakable light fixtures */
+  lightAnchorRef?: LightAnchor;
+  /** Optional keypad code for locked doors */
+  keypadCode?: string;
 }
 
 export interface RampZone {
@@ -379,6 +521,21 @@ export interface HudSnapshot {
   tapeSeconds: number;
   pointerLocked: boolean;
   webglFailed: boolean;
+  // Ultimate Evolution HUD extensions
+  gameMode: GameModeId;
+  modeTitle: string;
+  descentFloor: number;
+  oxygenPct: number;
+  showOxygenHud: boolean;
+  temperatureC: number;
+  showTemperatureHud: boolean;
+  evidenceCollected: number;
+  evidenceTotal: number;
+  predatorFsmState: PredatorFsmState;
+  aiPersonalityLabel: string;
+  worldSeed: number;
+  gravityInverted: boolean;
+  activeLoreDoc: LoreDocument | null;
 }
 
 export interface WallCollider {
@@ -491,6 +648,27 @@ export interface AiMindTelemetry {
   memoryVault: MemoryVaultSnapshot;
   cells: VisualizerCellSnapshot[];
   thoughtLog: AiThoughtEvent[];
+  // Ultimate Evolution Multi-Layer AI & Director Telemetry
+  fsmState: PredatorFsmState;
+  personalityId: AiPersonalityId;
+  personalityLabel: string;
+  playerArchetype: PlayerArchetype;
+  bayesianConfidencePct: number;
+  bayesianAccuracyPct: number;
+  navPath: Array<{ cx: number; cz: number; x: number; z: number }>;
+  soundEvents: AcousticEvent[];
+  mutationHistory: WorldMutationRecord[];
+  directorPaused: boolean;
+  directorTensionPct: number;
+  directorStage: string;
+  aiDifficulty: AiDifficulty;
+  worldSeed: number;
+  persistentMemoryEnabled: boolean;
+  memoryRecordCount: number;
+  diagnosticMode: boolean;
+  perceptionHearingRangeM: number;
+  perceptionVisionRangeM: number;
+  lastHeardLabel: string | null;
 }
 
 export type AiPovCameraMode = 'entity_eyes' | 'ambush_cam' | 'overwatch';
@@ -518,9 +696,16 @@ export type AiOverrideCommand =
   | { type: 'non_euclid_fold' }
   | { type: 'force_ambush'; behind?: boolean }
   | { type: 'gravity_tilt' }
+  | { type: 'gravity_invert' }
   | { type: 'mirror_stalker' }
   | { type: 'crimson_lockdown' }
   | { type: 'reality_fracture' }
   | { type: 'director_pulse' }
   | { type: 'project_memory_artifact' }
-  | { type: 'set_god_mode'; enabled: boolean };
+  | { type: 'set_god_mode'; enabled: boolean }
+  | { type: 'pause_director'; paused: boolean }
+  | { type: 'set_difficulty'; difficulty: AiDifficulty }
+  | { type: 'set_personality'; personality: AiPersonalityId }
+  | { type: 'reset_ai_memory' }
+  | { type: 'toggle_persistent_memory'; enabled: boolean }
+  | { type: 'toggle_diagnostics'; enabled: boolean };

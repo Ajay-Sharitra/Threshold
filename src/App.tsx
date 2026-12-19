@@ -10,7 +10,9 @@ import {
   AiOverrideCommand,
   AiPovCameraMode,
   BiomePreference,
+  CustomNightmareConfig,
   EngineSettings,
+  GameModeId,
   GameScreenState,
   HudSnapshot,
   MemoryVaultSnapshot,
@@ -59,6 +61,16 @@ const INITIAL_SETTINGS: EngineSettings = {
   mouseSensitivity: 1.0,
   invertY: false,
   headBob: true,
+  optics: {
+    filmGrain: 0.42,
+    chromaticAberration: 0.42,
+    vignette: 0.48,
+    bloom: 0.55,
+    lensDistortion: 0.32,
+  },
+  aiDifficulty: 'adaptive',
+  allowTelemetry: true,
+  allowPersistentMemory: true,
 };
 
 function loadPersistedSettings(): EngineSettings {
@@ -69,6 +81,10 @@ function loadPersistedSettings(): EngineSettings {
     return {
       ...INITIAL_SETTINGS,
       ...parsed,
+      optics: {
+        ...INITIAL_SETTINGS.optics,
+        ...(parsed.optics ?? {}),
+      },
       autoWalk: false,
     };
   } catch {
@@ -127,6 +143,9 @@ const INITIAL_HUD: HudSnapshot = {
   chapterSubtitle: FIRST_CHAPTER.subtitle,
   zoneName: 'Entry Vestibule',
   campaignMode: true,
+  gameMode: 'campaign',
+  modeTitle: 'Six-Chapter Campaign',
+  descentFloor: 1,
   objectiveLabel: `${FIRST_CHAPTER.actionVerb} 3 ${FIRST_CHAPTER.objectivePlural} (0/3)`,
   objectivesCompleted: 0,
   objectivesRequired: 3,
@@ -137,6 +156,17 @@ const INITIAL_HUD: HudSnapshot = {
   staminaPct: 100,
   batteryPct: 100,
   composurePct: 100,
+  oxygenPct: 100,
+  showOxygenHud: false,
+  temperatureC: 20.5,
+  showTemperatureHud: false,
+  evidenceCollected: 0,
+  evidenceTotal: 16,
+  predatorFsmState: 'DORMANT',
+  aiPersonalityLabel: 'Silent Observer',
+  worldSeed: 19961014,
+  gravityInverted: false,
+  activeLoreDoc: null,
   floorLevel: 1,
   cellX: 0,
   cellZ: 0,
@@ -220,10 +250,26 @@ export default function App() {
 
   const updateSettings = useCallback((partial: Partial<EngineSettings>) => {
     setSettings((prev) => {
-      const next = { ...prev, ...partial };
+      const next: EngineSettings = {
+        ...prev,
+        ...partial,
+        optics: partial.optics ? { ...prev.optics, ...partial.optics } : prev.optics,
+      };
       persistSettings(next);
       engineRef.current?.unlockAudio();
       engineRef.current?.updateSettings(next);
+      if (partial.allowTelemetry !== undefined && engineRef.current) {
+        setRecon(engineRef.current.getReconSnapshot());
+        if (partial.allowTelemetry) {
+          setReconLoading(true);
+          void engineRef.current.probeEnvironment().then((liveRecon) => {
+            setRecon(liveRecon);
+            setReconLoading(false);
+          });
+        } else {
+          setReconLoading(false);
+        }
+      }
       return next;
     });
   }, []);
@@ -292,6 +338,68 @@ export default function App() {
     engineRef.current?.startSandboxMode(biome);
   }, []);
 
+  const handleStartGameMode = useCallback(
+    (mode: GameModeId, custom?: CustomNightmareConfig) => {
+      setVisualizerOpen(false);
+      engineRef.current?.setVisualizerOpen(false);
+      engineRef.current?.unlockAudio();
+      if (mode === 'campaign') {
+        handleStartChapter(0, true);
+        return;
+      }
+      if (mode === 'god_endless') {
+        handleStartGodModeEndless();
+        return;
+      }
+      if (mode === 'sandbox') {
+        handleStartSandbox('seamless');
+        return;
+      }
+      setSettings((prev) => ({
+        ...prev,
+        autoWalk: false,
+        monsterMode: mode === 'observer' ? 'off' : prev.monsterMode === 'off' ? 'stalking' : prev.monsterMode,
+        aiDifficulty: custom?.aiDifficulty ?? prev.aiDifficulty,
+      }));
+      engineRef.current?.startGameMode(mode, custom);
+    },
+    [handleStartChapter, handleStartGodModeEndless, handleStartSandbox],
+  );
+
+  const handleDismissLore = useCallback(() => {
+    engineRef.current?.dismissLoreOverlay();
+  }, []);
+
+  const handleResetAiMemory = useCallback(() => {
+    engineRef.current?.resetAiMemory();
+    if (engineRef.current && visualizerOpen) {
+      setMindTelemetry(engineRef.current.getAiMindTelemetry());
+    }
+  }, [visualizerOpen]);
+
+  const handleExportAiMemory = useCallback(() => {
+    const json = engineRef.current?.exportAiMemoryJson();
+    if (!json) return;
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `threshold-ai-memory-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }, []);
+
+  const handleClearMemoryVault = useCallback(() => {
+    if (!engineRef.current) return;
+    const snap = engineRef.current.clearMemoryVault();
+    setMemoryVault(snap);
+    if (visualizerOpen) {
+      setMindTelemetry(engineRef.current.getAiMindTelemetry());
+    }
+  }, [visualizerOpen]);
+
   const handleCompleteIntake = useCallback(
     (profile: SubjectIntakeProfile, launchMode: 'god_endless' | 'campaign' | 'title') => {
       setSettings((prev) => ({ ...prev, godMode: profile.godMode }));
@@ -318,7 +426,6 @@ export default function App() {
       thresholdDesktop?: { pickMemoryFolder?: () => Promise<unknown> };
       showDirectoryPicker?: () => Promise<unknown>;
     };
-    // Prefer native Desktop IPC or showDirectoryPicker when outside cross-origin iframes; fallback to universal webkitdirectory input
     const canNativePick =
       Boolean(w.thresholdDesktop?.pickMemoryFolder) ||
       (typeof w.showDirectoryPicker === 'function' && window.self === window.top);
@@ -534,9 +641,15 @@ export default function App() {
       }
 
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
 
       if (e.code === 'Escape') {
+        if (hudRef.current.activeLoreDoc) {
+          engineRef.current?.dismissLoreOverlay();
+          return;
+        }
         if (visualizerOpen) {
           setVisualizerState(false);
         } else if (gameStateRef.current === 'playing') {
@@ -551,7 +664,11 @@ export default function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        engineRef.current?.interact();
+        if (hudRef.current.activeLoreDoc) {
+          engineRef.current?.dismissLoreOverlay();
+        } else {
+          engineRef.current?.interact();
+        }
       } else if (e.code === 'KeyV') {
         handleToggleVisualizer();
       } else if (e.code === 'KeyF') {
@@ -633,6 +750,9 @@ export default function App() {
           onUpdateSettings={updateSettings}
           onResetSettings={resetSettings}
           onGrantMemoryFolder={handleGrantMemoryFolder}
+          onClearMemoryVault={handleClearMemoryVault}
+          onResetAiMemory={handleResetAiMemory}
+          onExportAiMemory={handleExportAiMemory}
           onCompleteIntake={handleCompleteIntake}
         />
       )}
@@ -649,9 +769,13 @@ export default function App() {
           onStartChapter={handleStartChapter}
           onStartGodModeEndless={handleStartGodModeEndless}
           onStartSandbox={handleStartSandbox}
+          onStartGameMode={handleStartGameMode}
           onOpenIntake={handleOpenIntake}
           onGrantMemoryFolder={handleGrantMemoryFolder}
+          onClearMemoryVault={handleClearMemoryVault}
           onProjectMemoryArtifact={handleProjectMemoryArtifact}
+          onResetAiMemory={handleResetAiMemory}
+          onExportAiMemory={handleExportAiMemory}
           onResume={handleResume}
           onReturnToTitle={handleReturnToTitle}
           onOpenAiConsole={() => setVisualizerState(true)}
@@ -686,6 +810,7 @@ export default function App() {
           onClose={() => setVisualizerState(false)}
           onOverride={handleAiOverride}
           onGrantMemoryFolder={handleGrantMemoryFolder}
+          onExportAiMemory={handleExportAiMemory}
         />
       )}
 
@@ -697,6 +822,7 @@ export default function App() {
           onOpenPause={handleOpenPause}
           onOpenVisualizer={handleToggleVisualizer}
           onInteract={handleInteract}
+          onDismissLore={handleDismissLore}
         />
       )}
     </main>

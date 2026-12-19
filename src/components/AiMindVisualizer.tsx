@@ -5,6 +5,7 @@ import {
   Camera,
   Cpu,
   Crosshair,
+  Download,
   Eye,
   EyeOff,
   FastForward,
@@ -13,23 +14,30 @@ import {
   Image as ImageIcon,
   Lock,
   MessageSquareWarning,
+  Pause,
+  Play,
+  Radio,
   RefreshCw,
   ShieldAlert,
   Terminal,
+  Trash2,
   UserRoundSearch,
   VolumeX,
   X,
   Zap,
 } from 'lucide-react';
 import {
+  AiDifficulty,
   AiMindTelemetry,
   AiOverrideCommand,
+  AiPersonalityId,
   AiPovCameraMode,
   AiThoughtEvent,
   BiomeType,
   HudSnapshot,
   ViewportRect,
 } from '../engine/types';
+import { AI_PERSONALITY_META } from '../engine/gameModes';
 import { CELL_SIZE } from '../engine/worldGenerator';
 
 interface AiMindVisualizerProps {
@@ -42,6 +50,7 @@ interface AiMindVisualizerProps {
   onClose: () => void;
   onOverride: (cmd: AiOverrideCommand) => { accepted: boolean; message: string };
   onGrantMemoryFolder: () => void;
+  onExportAiMemory: () => void;
 }
 
 type MapClickMode = 'rewrite_cell' | 'relocate_enemy';
@@ -66,47 +75,28 @@ const BIOME_MAP_FILL: Record<BiomeType, string> = {
   emerald: '#12261e',
   house: '#2a1f19',
   neural: '#251733',
+  hospital: '#1b2b2b',
+  metro: '#1f232a',
+  airport: '#1b2330',
+  industrial: '#2b2019',
+  hotel: '#2c191d',
+  bunker: '#1f251d',
+  office: '#20262e',
+  cavern: '#181e24',
+  apartments: '#28231d',
+  fracture: '#281533',
 };
 
-const THOUGHT_STYLE: Record<
-  AiThoughtEvent['kind'],
-  { tag: string; tagClass: string; borderClass: string }
-> = {
-  resisted: {
-    tag: 'RESISTED',
-    tagClass: 'text-red-300',
-    borderClass: 'border-l-red-500',
-  },
-  mutation: {
-    tag: 'SHIFT',
-    tagClass: 'text-amber-300',
-    borderClass: 'border-l-amber-400',
-  },
-  stalker: {
-    tag: 'ENTITY',
-    tagClass: 'text-rose-300',
-    borderClass: 'border-l-rose-400',
-  },
-  challenge: {
-    tag: 'VOICE',
-    tagClass: 'text-violet-300',
-    borderClass: 'border-l-violet-400',
-  },
-  autonomous: {
-    tag: 'AUTO',
-    tagClass: 'text-orange-300',
-    borderClass: 'border-l-orange-400',
-  },
-  override_ok: {
-    tag: 'EXEC',
-    tagClass: 'text-emerald-300',
-    borderClass: 'border-l-emerald-400',
-  },
-  prediction: {
-    tag: 'RNN',
-    tagClass: 'text-sky-300',
-    borderClass: 'border-l-sky-400',
-  },
+const PERSONALITY_LIST = Object.keys(AI_PERSONALITY_META) as AiPersonalityId[];
+
+const THOUGHT_STYLE: Record<AiThoughtEvent['kind'], { tag: string; tagClass: string }> = {
+  resisted: { tag: 'RESISTED', tagClass: 'text-red-300' },
+  mutation: { tag: 'SHIFT', tagClass: 'text-amber-300' },
+  stalker: { tag: 'ENTITY', tagClass: 'text-rose-300' },
+  challenge: { tag: 'VOICE', tagClass: 'text-violet-300' },
+  autonomous: { tag: 'AUTO', tagClass: 'text-orange-300' },
+  override_ok: { tag: 'EXEC', tagClass: 'text-emerald-300' },
+  prediction: { tag: 'BAYES', tagClass: 'text-sky-300' },
 };
 
 const POV_MODE_LABELS: Record<AiPovCameraMode, string> = {
@@ -131,6 +121,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
   onClose,
   onOverride,
   onGrantMemoryFolder,
+  onExportAiMemory,
 }) => {
   const aiPovSlotRef = useRef<HTMLDivElement | null>(null);
   const subjectCamSlotRef = useRef<HTMLDivElement | null>(null);
@@ -151,7 +142,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     {
       id: 1,
       kind: 'info',
-      text: 'PREDATOR-OS v4.2 READY · Type "help" for commands (blackout, ambush, seal, fold, synth, evolve, pov).',
+      text: 'PREDATOR-OS v5.0 READY · Type "help" for commands (blackout, ambush, seal, fold, invert, pause, diag, personality, difficulty, resetmem).',
     },
   ]);
 
@@ -159,7 +150,6 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     setCliLog((prev) => [...prev.slice(-26), { id: Date.now() + Math.random(), kind, text }]);
   }, []);
 
-  // Keep CLI scrolled to bottom when new output arrives
   useEffect(() => {
     if (cliScrollRef.current) {
       cliScrollRef.current.scrollTop = cliScrollRef.current.scrollHeight;
@@ -198,7 +188,6 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     };
   }, [syncViewportRects, onUpdateViewports]);
 
-  // Sync autonomy slider when AI fights back and raises its own dominance
   useEffect(() => {
     if (telemetry) {
       setSliderDraft(telemetry.autonomyLevel);
@@ -235,8 +224,39 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     if (verb === 'help' || verb === '?') {
       appendCli(
         'info',
-        'CMDS: blackout | ambush [ahead|behind] | seal | fold | synth | evolve | project | reveal | provoke | banish | mute | pov <eyes|ambush|overwatch> | name <text> | autonomy <15-100> | clear',
+        'CMDS: blackout | ambush [ahead|behind] | seal | fold | invert | synth | evolve | pause | resume | diag | personality <id> | difficulty <forgiving|adaptive|relentless|nightmare> | resetmem | project | pov <eyes|ambush|overwatch> | clear',
       );
+      return;
+    }
+    if (verb === 'pause') {
+      sendCommand({ type: 'pause_director', paused: true });
+      return;
+    }
+    if (verb === 'resume') {
+      sendCommand({ type: 'pause_director', paused: false });
+      return;
+    }
+    if (verb === 'invert' || verb === 'gravity') {
+      sendCommand({ type: 'gravity_invert' });
+      return;
+    }
+    if (verb === 'diag' || verb === 'diagnostics') {
+      sendCommand({ type: 'toggle_diagnostics', enabled: !(telemetry?.diagnosticMode ?? false) });
+      return;
+    }
+    if (verb === 'resetmem') {
+      sendCommand({ type: 'reset_ai_memory' });
+      return;
+    }
+    if (verb === 'personality' && PERSONALITY_LIST.includes(arg as AiPersonalityId)) {
+      sendCommand({ type: 'set_personality', personality: arg as AiPersonalityId });
+      return;
+    }
+    if (
+      verb === 'difficulty' &&
+      (['forgiving', 'adaptive', 'relentless', 'nightmare'] as string[]).includes(arg.toLowerCase())
+    ) {
+      sendCommand({ type: 'set_difficulty', difficulty: arg.toLowerCase() as AiDifficulty });
       return;
     }
     if (verb === 'project' || verb === 'vault' || verb === 'file') {
@@ -308,7 +328,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       }
       if (m === 'ambush' || m === 'cctv') {
         onChangePovMode('ambush_cam');
-        appendCli('ok', 'OPTICAL FEED → RNN AMBUSH CORNER CAM');
+        appendCli('ok', 'OPTICAL FEED → BAYESIAN AMBUSH CAM');
         return;
       }
       if (m === 'overwatch' || m === 'chase') {
@@ -320,7 +340,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     appendCli('resist', `UNKNOWN DIRECTIVE "${trimmed}" — type "help" for valid commands.`);
   };
 
-  // Draw Live Top-Down Tactical Sector Map (9x9 grid, walls, mutations, trails, RNN prediction, Entity)
+  // Draw Live Top-Down Tactical Sector Map (9x9 grid, walls, A* nav path, acoustic sonar rings, mutations, trails, Entity)
   useEffect(() => {
     const canvas = mapCanvasRef.current;
     if (!canvas || !telemetry) return;
@@ -417,7 +437,48 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       }
     }
 
-    // RNN Predicted target cell reticle
+    // Active Acoustic Event Sonar Rings (real hearing perception)
+    for (const ev of telemetry.soundEvents ?? []) {
+      const [sx, sy] = worldToCanvas(ev.position.x, ev.position.z);
+      const radiusPx = Math.min(cellPx * 3.2, (ev.radiusM / CELL_SIZE) * cellPx * 0.65);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(4, radiusPx * (0.55 + pulse * 0.45)), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Real A* Navigation Path (emerald dashed waypoints)
+    if (telemetry.navPath && telemetry.navPath.length > 0) {
+      const [ex0, ey0] = worldToCanvas(telemetry.enemyX, telemetry.enemyZ);
+      ctx.save();
+      ctx.setLineDash([3, 2]);
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(ex0, ey0);
+      for (const wp of telemetry.navPath) {
+        const [wx, wy] = worldToCanvas(wp.x, wp.z);
+        ctx.lineTo(wx, wy);
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#34d399';
+      for (const wp of telemetry.navPath) {
+        const [wx, wy] = worldToCanvas(wp.x, wp.z);
+        ctx.beginPath();
+        ctx.arc(wx, wy, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Predicted target cell reticle
     const pCol = telemetry.predictedCellX - (pcx - 4);
     const pRow = telemetry.predictedCellZ - (pcz - 4);
     if (pCol >= 0 && pCol < gridSpan && pRow >= 0 && pRow < gridSpan) {
@@ -443,13 +504,13 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       ctx.stroke();
     }
 
-    // RNN Predicted Trajectory
+    // Predicted Trajectory
     if (telemetry.predictedWaypoints.length > 0) {
       const [px, py] = worldToCanvas(telemetry.playerX, telemetry.playerZ);
       ctx.save();
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = '#c084fc';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(px, py);
       for (const wp of telemetry.predictedWaypoints) {
@@ -475,6 +536,19 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
 
     const [ex, ey] = worldToCanvas(telemetry.enemyX, telemetry.enemyZ);
     const [etx, ety] = worldToCanvas(telemetry.enemyTargetX, telemetry.enemyTargetZ);
+
+    // Diagnostic mode: draw entity acoustic & visual sensing radii
+    if (telemetry.diagnosticMode) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.32)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.arc(ex, ey, cellPx * 1.9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.setLineDash([3, 3]);
     ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
@@ -537,7 +611,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
     if (!ctx) return;
 
     const w = 310;
-    const h = 118;
+    const h = 112;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
       canvas.width = w * dpr;
@@ -637,41 +711,76 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <Brain className="h-4 w-4 text-red-400 shrink-0" />
           <div className="min-w-0">
-            <div className="flex items-center gap-3 font-vhs text-xs tracking-wider text-white">
-              <span className="font-semibold">PREDATOR CORE · EXCLUSIVE AI CONSOLE</span>
+            <div className="flex flex-wrap items-center gap-3 font-vhs text-xs tracking-wider text-white">
+              <span className="font-semibold">PREDATOR CORE · AI OPERATIONS CONSOLE</span>
               <span className="text-[#8a96aa] tabular-nums">
-                {hud.biomeLabel.toUpperCase()} · FL {hud.floorLevel}
+                {hud.biomeLabel.toUpperCase()} · SEED {telemetry.worldSeed}
               </span>
+              <span className="text-rose-300">FSM: {telemetry.fsmState}</span>
               {autoWalk && (
                 <span className="text-amber-300 text-[11px]">SUBJECT AUTO-WALK</span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3 font-vhs text-[11px] text-[#8f9bb0] truncate">
-              <span className="text-red-300">STRATEGY: {telemetry.activeStrategy}</span>
+              <span className="text-amber-200">{telemetry.personalityLabel}</span>
+              <span className="text-sky-300">ARCHETYPE: {telemetry.playerArchetype.toUpperCase()}</span>
               <span className="tabular-nums">
-                PHASE {telemetry.aiPhase}/3 · INTEL {telemetry.aiIntelligencePct}%
+                DIRECTOR: {telemetry.directorStage.toUpperCase()} ({telemetry.directorTensionPct}%)
               </span>
               <span className="tabular-nums text-emerald-300">
                 {telemetry.fps} FPS · DRS {telemetry.renderScalePct}%
               </span>
-              <span className="text-sky-300 truncate">{telemetry.localLlmMode}</span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              sendCommand({ type: 'pause_director', paused: !telemetry.directorPaused })
+            }
+            className={`flex items-center gap-1 border px-2 py-1 font-vhs text-[11px] cursor-pointer transition-colors ${
+              telemetry.directorPaused
+                ? 'border-amber-400/65 bg-amber-500/20 text-amber-200'
+                : 'border-[#2c3445] bg-[#12161f] text-white/80 hover:bg-[#1a2230]'
+            }`}
+          >
+            {telemetry.directorPaused ? (
+              <Play className="h-3 w-3" />
+            ) : (
+              <Pause className="h-3 w-3" />
+            )}
+            <span>{telemetry.directorPaused ? 'Resume Director' : 'Pause Director'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              sendCommand({ type: 'toggle_diagnostics', enabled: !telemetry.diagnosticMode })
+            }
+            className={`flex items-center gap-1 border px-2 py-1 font-vhs text-[11px] cursor-pointer transition-colors ${
+              telemetry.diagnosticMode
+                ? 'border-sky-400/65 bg-sky-500/20 text-sky-200'
+                : 'border-[#2c3445] bg-[#12161f] text-white/75 hover:bg-[#1a2230]'
+            }`}
+          >
+            <Radio className="h-3 w-3" />
+            <span>Diagnostics {telemetry.diagnosticMode ? 'ON' : 'OFF'}</span>
+          </button>
+
           <button
             type="button"
             disabled={telemetry.aiPhase >= 3}
             onClick={() => sendCommand({ type: 'advance_phase' })}
-            className={`flex items-center gap-1.5 border px-2.5 py-1 font-vhs text-[11px] transition-colors ${
+            className={`flex items-center gap-1 border px-2 py-1 font-vhs text-[11px] transition-colors ${
               telemetry.aiPhase >= 3
                 ? 'border-white/10 bg-white/[0.02] text-white/35 cursor-not-allowed'
                 : 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/28 cursor-pointer'
             }`}
           >
-            <FastForward className="h-3.5 w-3.5" />
-            <span>{telemetry.aiPhase >= 3 ? 'MAX PHASE' : 'Evolve AI (+1)'}</span>
+            <FastForward className="h-3 w-3" />
+            <span>{telemetry.aiPhase >= 3 ? 'MAX PHASE' : 'Evolve (+1)'}</span>
           </button>
 
           <button
@@ -681,7 +790,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
             title="Return to First-Person View (V or Esc)"
           >
             <X className="h-3.5 w-3.5" />
-            <span>Exit Console [V]</span>
+            <span>Exit [V]</span>
           </button>
         </div>
       </header>
@@ -702,7 +811,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
       )}
 
       {/* 3-COLUMN EXCLUSIVE WORKSPACE BODY */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.15fr_0.92fr_0.93fr]">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.12fr_0.94fr_0.94fr]">
         {/* COLUMN 1: LIVE 3D GPU-SCISSORED OPTICAL MONITORS (TRANSPARENT CUTOUTS!) */}
         <div className="flex flex-col min-h-0 border-r border-[#252c38] bg-transparent">
           {/* AI POV BEZEL HEADER (OPAQUE) */}
@@ -729,12 +838,11 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
             </div>
           </div>
 
-          {/* LIVE 3D AI POV MONITOR CUTOUT (100% TRANSPARENT TO SHOW WEBGL SCISSOR PASS!) */}
+          {/* LIVE 3D AI POV MONITOR CUTOUT */}
           <div
             ref={aiPovSlotRef}
             className="relative flex-[1.55] min-h-[210px] bg-transparent overflow-hidden"
           >
-            {/* Thin tactical SVG optical reticle over the live 3D AI POV */}
             <svg
               className="pointer-events-none absolute inset-0 h-full w-full"
               viewBox="0 0 100 100"
@@ -750,13 +858,14 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
               <line x1="50" y1="51" x2="50" y2="53" stroke="rgba(248,113,113,0.65)" strokeWidth="0.35" />
             </svg>
 
-            <div className="pointer-events-none absolute top-2.5 left-3 flex items-center gap-3 font-vhs text-[10px] text-red-200 drop-shadow">
-              <span className="tabular-nums">
-                DIST {telemetry.enemyDistM.toFixed(1)}M
-              </span>
+            <div className="pointer-events-none absolute top-2.5 left-3 flex flex-wrap items-center gap-3 font-vhs text-[10px] text-red-200 drop-shadow">
+              <span className="tabular-nums">DIST {telemetry.enemyDistM.toFixed(1)}M</span>
               <span className={telemetry.enemyHasLos ? 'text-red-300 font-semibold' : 'text-amber-200'}>
-                {telemetry.enemyHasLos ? 'DIRECT LOS LOCKED' : 'WALL OCCLUDED · TRACKING'}
+                {telemetry.enemyHasLos ? 'DIRECT LOS LOCKED' : 'WALL OCCLUDED · ACOUSTIC TRACK'}
               </span>
+              {telemetry.lastHeardLabel && (
+                <span className="text-yellow-300">HEARD: {telemetry.lastHeardLabel.toUpperCase()}</span>
+              )}
               {telemetry.blackoutActive && (
                 <span className="text-amber-300 font-semibold">CIRCUIT BLACKOUT</span>
               )}
@@ -764,16 +873,16 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
 
             <div className="pointer-events-none absolute bottom-2 left-3 right-3 flex items-center justify-between font-vhs text-[10px] text-white/80 drop-shadow tabular-nums">
               <span>
-                ENTITY STATE: {telemetry.enemyState.toUpperCase()} · POS ({telemetry.enemyX.toFixed(0)},{' '}
-                {telemetry.enemyZ.toFixed(0)})
+                FSM: {telemetry.fsmState} · A* NODES: {telemetry.navPath?.length ?? 0}
               </span>
               <span>
-                RNN TARGET: {telemetry.nnPredictedLabel} ({telemetry.nnAccuracyPct}%)
+                BAYES: {telemetry.nnPredictedLabel} ({telemetry.bayesianConfidencePct}% · ACC{' '}
+                {telemetry.bayesianAccuracyPct}%)
               </span>
             </div>
           </div>
 
-          {/* SUBJECT CAM BEZEL HEADER (OPAQUE) */}
+          {/* SUBJECT CAM BEZEL HEADER */}
           <div className="flex items-center justify-between border-y border-[#252c38] bg-[#080a0e] px-3 py-1.5">
             <div className="flex items-center gap-2 font-vhs text-[11px] text-sky-300">
               <Camera className="h-3.5 w-3.5 shrink-0" />
@@ -787,30 +896,30 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
             </span>
           </div>
 
-          {/* LIVE 3D SUBJECT CAM CUTOUT (100% TRANSPARENT TO SHOW PLAYER WEBGL SCISSOR PASS!) */}
+          {/* LIVE 3D SUBJECT CAM CUTOUT */}
           <div
             ref={subjectCamSlotRef}
             className="relative flex-1 min-h-[140px] bg-transparent overflow-hidden"
           >
             <div className="pointer-events-none absolute top-2 left-3 font-vhs text-[10px] text-sky-200/90 drop-shadow tabular-nums">
-              REC · CAM-01 · {hud.biomeLabel.toUpperCase()}
+              REC · CAM-01 · {hud.biomeLabel.toUpperCase()} · {hud.modeTitle.toUpperCase()}
             </div>
             <div className="pointer-events-none absolute bottom-2 right-3 font-vhs text-[10px] text-white/75 drop-shadow tabular-nums">
-              HABIT: {telemetry.nnDominantHabit} · FLOOR {hud.floorLevel}
+              ARCHETYPE: {telemetry.playerArchetype.toUpperCase()} · FLOOR {hud.floorLevel}
             </div>
           </div>
 
           {/* BOTTOM BEZEL STRIP */}
           <div className="flex items-center justify-between border-t border-[#252c38] bg-[#080a0e] px-3 py-1.5 font-vhs text-[10px] text-[#8d99ae]">
-            <span>DUAL-CAMERA GPU FEED · 1:1 REALTIME</span>
-            <span className="truncate max-w-[60%] text-rose-200">
+            <span>DUAL-CAMERA GPU FEED · ACOUSTIC + LOS PERCEPTION</span>
+            <span className="truncate max-w-[55%] text-rose-200">
               {telemetry.lastVoiceLine ? `"${telemetry.lastVoiceLine}"` : 'ACOUSTIC CHANNEL STANDBY'}
             </span>
           </div>
         </div>
 
-        {/* COLUMN 2: TACTICAL SECTOR MAP & LIVE RNN NEURAL MONITOR */}
-        <div className="flex flex-col min-h-0 overflow-y-auto border-r border-[#252c38] bg-[#090c11] p-3 space-y-3">
+        {/* COLUMN 2: TACTICAL SECTOR MAP, COGNITIVE INTELLIGENCE & RNN MONITOR */}
+        <div className="flex flex-col min-h-0 overflow-y-auto border-r border-[#252c38] bg-[#090c11] p-3 space-y-2.5">
           {/* TACTICAL SECTOR MAP */}
           <div className="border border-[#232a36] bg-[#0c1017] p-2.5">
             <div className="mb-1.5 flex items-center justify-between font-vhs text-[11px]">
@@ -818,7 +927,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                 SECTOR MAP · ({telemetry.playerCellX}, {telemetry.playerCellZ})
               </span>
               <span className="text-rose-300 tabular-nums">
-                {telemetry.enemyState.toUpperCase()} · {telemetry.enemyDistM.toFixed(1)}M
+                {telemetry.fsmState} · {telemetry.enemyDistM.toFixed(1)}M
               </span>
             </div>
 
@@ -834,8 +943,9 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
             <div className="mt-2 flex flex-wrap items-center justify-between gap-1 font-vhs text-[10px] text-[#95a2b7]">
               <span className="text-sky-300">■ Subject</span>
               <span className="text-rose-400">◆ Predator</span>
-              <span className="text-violet-300">○ RNN Pred</span>
-              <span className="text-amber-300">□ Shifted</span>
+              <span className="text-emerald-300">⋯ A* Path</span>
+              <span className="text-yellow-300">◎ Sound</span>
+              <span className="text-violet-300">○ Pred</span>
             </div>
 
             <div className="mt-2 grid grid-cols-2 gap-1.5">
@@ -848,7 +958,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                     : 'border-[#252c38] bg-[#0f141d] text-[#8d99ae] hover:text-white'
                 }`}
               >
-                Map Click: Rewrite Room
+                Click: Rewrite Room
               </button>
               <button
                 type="button"
@@ -859,7 +969,114 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                     : 'border-[#252c38] bg-[#0f141d] text-[#8d99ae] hover:text-white'
                 }`}
               >
-                Map Click: Move Entity
+                Click: Move Entity
+              </button>
+            </div>
+          </div>
+
+          {/* MULTI-LAYER COGNITIVE CORE (FSM, PERSONALITY, BAYESIAN MODEL, DIFFICULTY, MEMORY) */}
+          <div className="border border-[#232a36] bg-[#0c1017] p-2.5 space-y-2 font-vhs text-[10px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[#d9c38c]">MULTI-LAYER PREDATOR CORE</span>
+              <span className="text-white/60 tabular-nums">
+                TENSION {telemetry.directorTensionPct}% · {telemetry.directorStage.toUpperCase()}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 text-white/75 tabular-nums">
+              <div>
+                FSM: <span className="text-rose-300 font-semibold">{telemetry.fsmState}</span>
+              </div>
+              <div className="text-right">
+                STRATEGY: <span className="text-amber-200">{telemetry.activeStrategy}</span>
+              </div>
+              <div>
+                BAYES PRED: <span className="text-sky-300">{telemetry.nnPredictedLabel}</span>
+              </div>
+              <div className="text-right">
+                CONF/ACC:{' '}
+                <span className="text-emerald-300">
+                  {telemetry.bayesianConfidencePct}% / {telemetry.bayesianAccuracyPct}%
+                </span>
+              </div>
+              <div>
+                ARCHETYPE: <span className="text-violet-300 uppercase">{telemetry.playerArchetype}</span>
+              </div>
+              <div className="text-right">
+                MEMORY:{' '}
+                <span className="text-white/90">
+                  {telemetry.persistentMemoryEnabled ? `${telemetry.memoryRecordCount} REC` : 'VOLATILE'}
+                </span>
+              </div>
+            </div>
+
+            {/* Personality & Difficulty Selectors */}
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#1e2430]">
+              <select
+                aria-label="Predator AI Personality"
+                value={telemetry.personalityId}
+                onChange={(e) =>
+                  sendCommand({
+                    type: 'set_personality',
+                    personality: e.target.value as AiPersonalityId,
+                  })
+                }
+                className="border border-[#2a3140] bg-[#07090d] px-1.5 py-1 text-[10px] text-[#f3efe2] focus:outline-none"
+              >
+                {PERSONALITY_LIST.map((pid) => (
+                  <option key={pid} value={pid}>
+                    {AI_PERSONALITY_META[pid].label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Predator AI Difficulty"
+                value={telemetry.aiDifficulty}
+                onChange={(e) =>
+                  sendCommand({
+                    type: 'set_difficulty',
+                    difficulty: e.target.value as AiDifficulty,
+                  })
+                }
+                className="border border-[#2a3140] bg-[#07090d] px-1.5 py-1 text-[10px] text-rose-200 uppercase focus:outline-none"
+              >
+                <option value="forgiving">Difficulty: Forgiving</option>
+                <option value="adaptive">Difficulty: Adaptive</option>
+                <option value="relentless">Difficulty: Relentless</option>
+                <option value="nightmare">Difficulty: Nightmare</option>
+              </select>
+            </div>
+
+            {/* Persistent Memory Controls */}
+            <div className="grid grid-cols-3 gap-1 pt-0.5">
+              <button
+                type="button"
+                onClick={() =>
+                  sendCommand({
+                    type: 'toggle_persistent_memory',
+                    enabled: !telemetry.persistentMemoryEnabled,
+                  })
+                }
+                className="border border-[#2a3140] bg-[#10151f] px-1.5 py-1 text-[9px] text-white/80 hover:bg-[#1a2232] cursor-pointer"
+              >
+                Mem: {telemetry.persistentMemoryEnabled ? 'SAVE' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={onExportAiMemory}
+                className="flex items-center justify-center gap-1 border border-sky-400/40 bg-sky-500/12 px-1.5 py-1 text-[9px] text-sky-200 hover:bg-sky-500/24 cursor-pointer"
+              >
+                <Download className="h-2.5 w-2.5" />
+                <span>Export</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendCommand({ type: 'reset_ai_memory' })}
+                className="flex items-center justify-center gap-1 border border-red-400/40 bg-red-500/12 px-1.5 py-1 text-[9px] text-red-200 hover:bg-red-500/24 cursor-pointer"
+              >
+                <Trash2 className="h-2.5 w-2.5" />
+                <span>Reset</span>
               </button>
             </div>
           </div>
@@ -875,10 +1092,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
               </span>
             </div>
 
-            <canvas
-              ref={netCanvasRef}
-              className="w-full h-[118px] border border-[#252c38]"
-            />
+            <canvas ref={netCanvasRef} className="w-full h-[112px] border border-[#252c38]" />
 
             <div className="mt-2 space-y-1">
               {MOVE_LABELS.map((label, idx) => {
@@ -901,30 +1115,20 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
               })}
             </div>
 
-            <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[#232a36] pt-2 font-vhs text-[10px] text-[#9aa6ba]">
-              <div>
-                COMFORT:{' '}
-                <span className="text-amber-200 uppercase">
-                  {telemetry.comfortBiome ?? 'LEARNING'}
-                </span>
+            {/* World Mutation History */}
+            {telemetry.mutationHistory && telemetry.mutationHistory.length > 0 && (
+              <div className="mt-2 border-t border-[#232a36] pt-2 space-y-1 font-vhs text-[9px]">
+                <div className="text-amber-300">WORLD MUTATION LOG</div>
+                {telemetry.mutationHistory.slice(0, 3).map((m) => (
+                  <div key={m.id} className="flex items-center justify-between gap-2 text-white/65">
+                    <span className="truncate">{m.summary}</span>
+                    <span className="shrink-0 text-white/40 tabular-nums">
+                      {formatSec(m.timeSec)}
+                    </span>
+                  </div>
+                ))}
               </div>
-              <div>
-                AVOIDED:{' '}
-                <span className="text-red-300 uppercase">
-                  {telemetry.avoidedBiome ?? 'SCANNING'}
-                </span>
-              </div>
-              <div>
-                TURN HABIT: <span className="text-white">{telemetry.nnDominantHabit}</span>
-              </div>
-              <div className="tabular-nums">
-                RESISTANCE:{' '}
-                <span className="text-red-300">
-                  {telemetry.resistanceRatePct}% ({telemetry.overridesResisted}/
-                  {telemetry.overridesAttempted})
-                </span>
-              </div>
-            </div>
+            )}
           </div>
         </div>
 
@@ -956,12 +1160,6 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
               <div className="truncate text-right">PING: <span className="text-sky-200">{telemetry.recon.pingMs}ms</span></div>
               <div className="truncate">GPU: <span className="text-white/85">{telemetry.recon.gpuRenderer}</span></div>
               <div className="truncate text-right">NODE: <span className="text-white/85">{telemetry.recon.serverRegion}</span></div>
-              <div className="truncate">ISP: <span className="text-white/75">{telemetry.recon.isp}</span></div>
-              <div className="truncate text-right">
-                {telemetry.recon.batteryPct !== null
-                  ? `BAT: ${telemetry.recon.batteryPct}%`
-                  : `${telemetry.recon.osLabel} · ${telemetry.recon.cpuCores}T`}
-              </div>
             </div>
             <form
               onSubmit={(e) => {
@@ -995,7 +1193,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
             <div className="flex items-center justify-between font-vhs text-[11px] gap-2">
               <span className="flex items-center gap-1.5 text-red-200 truncate">
                 <Activity className="h-3.5 w-3.5 text-red-400 shrink-0" />
-                <span className="truncate">GOD-MODE DIRECTIVES</span>
+                <span className="truncate">WORLD &amp; PREDATOR DIRECTIVES</span>
               </span>
               <button
                 type="button"
@@ -1017,15 +1215,15 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                 className="col-span-2 flex items-center justify-center gap-1.5 border border-red-400/70 bg-red-500/25 px-2 py-1.5 font-vhs text-[10px] font-semibold text-red-100 hover:bg-red-500/40 cursor-pointer"
               >
                 <Flame className="h-3 w-3 shrink-0" />
-                <span>AUTONOMOUS GEMINI DIRECTOR PULSE</span>
+                <span>AUTONOMOUS DIRECTOR PULSE</span>
               </button>
               <button
                 type="button"
-                onClick={() => sendCommand({ type: 'gravity_tilt' })}
-                className="flex items-center justify-center gap-1.5 border border-fuchsia-400/45 bg-fuchsia-500/15 px-2 py-1.5 font-vhs text-[10px] text-fuchsia-200 hover:bg-fuchsia-500/28 cursor-pointer"
+                onClick={() => sendCommand({ type: 'gravity_invert' })}
+                className="flex items-center justify-center gap-1.5 border border-fuchsia-400/50 bg-fuchsia-500/18 px-2 py-1.5 font-vhs text-[10px] text-fuchsia-200 hover:bg-fuchsia-500/30 cursor-pointer"
               >
                 <RefreshCw className="h-3 w-3 shrink-0" />
-                <span>Gravity Tilt</span>
+                <span>Invert Gravity</span>
               </button>
               <button
                 type="button"
@@ -1133,13 +1331,13 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
             </div>
           </div>
 
-          {/* MEMORY ARTIFACT VAULT AGENT (INCREMENTAL LOCAL FILE PROJECTION) */}
+          {/* MEMORY ARTIFACT VAULT AGENT */}
           <div className="border border-[#d9c38c]/30 bg-[#110f0b] p-2.5 space-y-1.5">
             <div className="flex items-center justify-between gap-2 font-vhs text-[10px]">
               <span className="flex items-center gap-1.5 text-[#f1dfb1] truncate">
                 <FolderOpen className="h-3.5 w-3.5 text-[#d9c38c] shrink-0" />
                 <span className="truncate">
-                  MEMORY VAULT ·{' '}
+                  VAULT ·{' '}
                   {telemetry.memoryVault.granted
                     ? `${telemetry.memoryVault.folderLabel} (${telemetry.memoryVault.unearthedCount}/${telemetry.memoryVault.totalIndexed})`
                     : 'NOT LINKED'}
@@ -1164,23 +1362,6 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                 </button>
               </div>
             </div>
-            {telemetry.memoryVault.recentArtifacts.length > 0 ? (
-              <div className="flex flex-wrap gap-1 font-vhs text-[9px] text-white/75">
-                {telemetry.memoryVault.recentArtifacts.slice(0, 4).map((a, idx) => (
-                  <span
-                    key={`${a.name}-${idx}`}
-                    className="border border-white/12 bg-white/[0.04] px-1.5 py-0.5 truncate max-w-[140px]"
-                    title={`${a.name} (${a.category} · ${a.sizeLabel})`}
-                  >
-                    [{a.category.toUpperCase()}] {a.name}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="font-vhs text-[9px] text-white/50">
-                Grant an opt-in folder to incrementally unearth photos, audio &amp; notes into the 3D maze.
-              </p>
-            )}
           </div>
 
           {/* INTERACTIVE AI COMMAND TERMINAL + LIVE THOUGHT STREAM */}
@@ -1188,23 +1369,19 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
             <div className="flex items-center justify-between border-b border-[#1e2430] bg-[#0c1017] px-2.5 py-1.5 font-vhs text-[10px] text-[#9aa6ba]">
               <span className="flex items-center gap-1.5 text-emerald-300">
                 <Terminal className="h-3.5 w-3.5" />
-                <span>PREDATOR COMMAND CONSOLE & COGNITIVE FEED</span>
+                <span>PREDATOR COMMAND CONSOLE &amp; COGNITIVE FEED</span>
               </span>
               <span className="tabular-nums">{telemetry.thoughtLog.length} LOGS</span>
             </div>
 
             <div
               ref={cliScrollRef}
-              className="flex-1 min-h-[120px] overflow-y-auto p-2 space-y-1.5 font-vhs text-[10px]"
+              className="flex-1 min-h-[110px] overflow-y-auto p-2 space-y-1.5 font-vhs text-[10px]"
             >
-              {/* Recent AI autonomous thoughts & room shifts */}
               {telemetry.thoughtLog.slice(0, 10).map((ev) => {
                 const st = THOUGHT_STYLE[ev.kind];
                 return (
-                  <div
-                    key={ev.id}
-                    className={`border-l-2 ${st.borderClass} bg-white/[0.025] px-2 py-1`}
-                  >
+                  <div key={ev.id} className="border border-white/8 bg-white/[0.02] px-2 py-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className={`font-semibold ${st.tagClass}`}>
                         [{st.tag}] {ev.title}
@@ -1218,7 +1395,6 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                 );
               })}
 
-              {/* Interactive CLI responses */}
               {cliLog.map((line) => (
                 <div
                   key={line.id}
@@ -1250,7 +1426,7 @@ export const AiMindVisualizer: React.FC<AiMindVisualizerProps> = ({
                 type="text"
                 value={cliInput}
                 onChange={(e) => setCliInput(e.target.value)}
-                placeholder="Type directive: blackout, ambush, seal, fold, pov ambush, help..."
+                placeholder="blackout, ambush, invert, pause, diag, personality mimic, help..."
                 className="flex-1 bg-transparent font-vhs text-[11px] text-white placeholder:text-white/30 focus:outline-none"
               />
               <button

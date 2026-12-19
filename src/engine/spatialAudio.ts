@@ -410,10 +410,17 @@ export class LiminalSpatialAudio {
         listener.setOrientation(cameraForward.x, cameraForward.y, cameraForward.z, 0, 1, 0);
       }
 
-      const isMall = biome === 'mall' || biome === 'supermarket';
-      const isPool = biome === 'poolrooms';
-      const isNeural = biome === 'neural';
-      const isEchoHall = biome === 'emerald' || biome === 'school' || biome === 'arcade' || isNeural;
+      const isMall = biome === 'mall' || biome === 'supermarket' || biome === 'airport';
+      const isPool = biome === 'poolrooms' || biome === 'cavern';
+      const isNeural = biome === 'neural' || biome === 'fracture';
+      const isEchoHall =
+        biome === 'emerald' ||
+        biome === 'school' ||
+        biome === 'arcade' ||
+        biome === 'metro' ||
+        biome === 'industrial' ||
+        biome === 'hospital' ||
+        isNeural;
 
       if (this.humPanner && this.humGain) {
         if (nearestLightPos) {
@@ -423,7 +430,7 @@ export class LiminalSpatialAudio {
         const baseBackroomsHum = isDormantOpening && biome === 'backrooms' ? 0.105 : 0.048;
         const targetHum = this.klaxonActive
           ? 0.008
-          : isPool || biome === 'house'
+          : isPool || biome === 'house' || biome === 'hotel'
             ? 0.015
             : isFlickering
               ? isDormantOpening
@@ -434,10 +441,10 @@ export class LiminalSpatialAudio {
       }
 
       if (this.reverbSend && this.hvacGain && this.muzakGain && this.muzakPanner) {
-        const wetLevel = isPool ? 0.95 : isNeural ? 0.88 : isMall || isEchoHall ? 0.72 : 0.42;
+        const wetLevel = isPool ? 0.96 : isNeural ? 0.9 : isMall || isEchoHall ? 0.74 : 0.42;
         this.reverbSend.gain.setTargetAtTime(wetLevel, t, 0.35);
         this.hvacGain.gain.setTargetAtTime(
-          isDormantOpening ? 0.075 : isMall || isNeural ? 0.15 : 0.1,
+          isDormantOpening ? 0.075 : isMall || isNeural || biome === 'industrial' || biome === 'bunker' ? 0.15 : 0.1,
           t,
           0.35,
         );
@@ -485,10 +492,16 @@ export class LiminalSpatialAudio {
       }
     }
 
-    // Echoing lonely water drips in Poolrooms / Emerald / Neural
-    if (biome === 'poolrooms' || biome === 'emerald' || biome === 'neural') {
+    // Echoing lonely water drips in Poolrooms / Cavern / Metro / Emerald / Neural
+    if (
+      biome === 'poolrooms' ||
+      biome === 'cavern' ||
+      biome === 'metro' ||
+      biome === 'emerald' ||
+      biome === 'neural'
+    ) {
       this.dripAccum += dt;
-      if (this.dripAccum > (biome === 'poolrooms' ? 2.6 : 4.6)) {
+      if (this.dripAccum > (biome === 'poolrooms' || biome === 'cavern' ? 2.4 : 4.6)) {
         this.dripAccum = 0;
         const dripPos = new THREE.Vector3(
           camera.position.x + (Math.random() - 0.5) * 14,
@@ -890,13 +903,19 @@ export class LiminalSpatialAudio {
     if (now - this.lastStepTime < (sprinting ? 0.27 : 0.41)) return;
     this.lastStepTime = now;
 
-    const isWater = biome === 'poolrooms';
+    const isWater = biome === 'poolrooms' || biome === 'cavern';
     const isHard =
       biome === 'mall' ||
       biome === 'school' ||
       biome === 'supermarket' ||
-      biome === 'emerald';
-    const isWood = biome === 'house';
+      biome === 'emerald' ||
+      biome === 'hospital' ||
+      biome === 'metro' ||
+      biome === 'airport' ||
+      biome === 'industrial' ||
+      biome === 'bunker' ||
+      biome === 'fracture';
+    const isWood = biome === 'house' || biome === 'apartments';
     const dur = isWater ? 0.16 : isWood ? 0.1 : 0.075;
 
     const src = this.ctx.createBufferSource();
@@ -1487,6 +1506,127 @@ export class LiminalSpatialAudio {
       .catch(() => {
         // Ignore undecodable formats cleanly
       });
+  }
+
+  /** Crisp high-frequency glass shatter when breaking a fluorescent light fixture */
+  public playGlassShatter(worldPos: THREE.Vector3): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.whiteNoiseBuf || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const panner = this.createPanner(2.5, 42, 0.9);
+    this.setPannerPos(panner, worldPos.x, worldPos.y, worldPos.z);
+
+    // Burst of high-pass shattered glass noise + 5 sparkling shard pings
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuf;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2600;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.36, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+    src.connect(hp);
+    hp.connect(ng);
+    ng.connect(panner);
+    src.start(t, Math.random() * 0.6, 0.36);
+
+    for (let i = 0; i < 5; i++) {
+      const off = i * 0.045 + Math.random() * 0.03;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(2400 + Math.random() * 2800, t + off);
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(0.11, t + off);
+      og.gain.exponentialRampToValueAtTime(0.0008, t + off + 0.12);
+      osc.connect(og);
+      og.connect(panner);
+      osc.start(t + off);
+      osc.stop(t + off + 0.14);
+    }
+
+    panner.connect(this.masterMixBus);
+    panner.connect(this.reverbNode);
+    this.scheduleDisconnect(panner, 1100);
+  }
+
+  /** Heavy scraping floor resonance when shoving crates or wheeled carts */
+  public playCrateScrape(worldPos: THREE.Vector3): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.brownNoiseBuf || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const panner = this.createPanner(2.5, 36, 1.0);
+    this.setPannerPos(panner, worldPos.x, 0.4, worldPos.z);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.brownNoiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(240, t);
+    bp.frequency.linearRampToValueAtTime(420, t + 0.25);
+    bp.frequency.linearRampToValueAtTime(170, t + 0.55);
+    bp.Q.value = 3.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.32, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(panner);
+    panner.connect(this.masterMixBus);
+    panner.connect(this.reverbNode);
+    src.start(t, Math.random() * 0.7, 0.62);
+    this.scheduleDisconnect(panner, 1000);
+  }
+
+  /** Electronic security keypad confirmation tones / mechanical damper switch */
+  public playKeypadBeep(worldPos: THREE.Vector3, metallic = false): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const panner = this.createPanner(2.5, 32, 1.0);
+    this.setPannerPos(panner, worldPos.x, worldPos.y, worldPos.z);
+
+    const tones = metallic ? [190, 145] : [880, 1175, 1397];
+    tones.forEach((f, i) => {
+      const off = i * 0.095;
+      const osc = this.ctx!.createOscillator();
+      osc.type = metallic ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(f, t + off);
+      const g = this.ctx!.createGain();
+      g.gain.setValueAtTime(0.16, t + off);
+      g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.085);
+      osc.connect(g);
+      g.connect(panner);
+      osc.start(t + off);
+      osc.stop(t + off + 0.09);
+    });
+
+    panner.connect(this.masterMixBus);
+    panner.connect(this.reverbNode);
+    this.scheduleDisconnect(panner, 700);
+  }
+
+  /** Tense gasping breath when oxygen drops critically low in flooded Poolrooms/Cavern basins */
+  public playOxygenGasp(): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.breathNoiseBuf || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.breathNoiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, t);
+    bp.frequency.linearRampToValueAtTime(1150, t + 0.25);
+    bp.Q.value = 2.0;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.24, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterMixBus);
+    src.start(t, 0, 0.45);
   }
 
   public dispose(): void {
