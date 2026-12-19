@@ -10,11 +10,15 @@ import {
   AiOverrideCommand,
   AiPovCameraMode,
   BiomePreference,
+  BiomeType,
   CustomNightmareConfig,
   EngineSettings,
+  ExpeditionSectorOption,
   GameModeId,
   GameScreenState,
   HudSnapshot,
+  InventoryItemId,
+  LoadingStageSnapshot,
   MemoryVaultSnapshot,
   SubjectEnvironmentRecon,
   SubjectIntakeProfile,
@@ -26,11 +30,30 @@ import {
   loadCampaignSave,
   saveCampaignProgress,
 } from './engine/gameCampaign';
+import { createInitialExpeditionProgress } from './engine/missionGenerator';
+import {
+  DEFAULT_ACCESSIBILITY,
+  DEFAULT_AUDIO_BUSES,
+  DEFAULT_KEYBINDS,
+  exportSaveJson,
+  loadPersistentSave,
+  normalizeSettings,
+  PersistentSaveData,
+  resetPersistentSave,
+  resolveMenuBackdropForProgress,
+  savePersistentData,
+} from './engine/saveManager';
 import { CamcorderHud } from './components/CamcorderHud';
 import { AiMindVisualizer } from './components/AiMindVisualizer';
 import { ExitClearanceTerminal } from './components/ExitClearanceTerminal';
 import { GameScreens } from './components/GameScreens';
+import { MissionDebuggerModal } from './components/MissionDebuggerModal';
+import { MissionInteractiveModal } from './components/MissionInteractiveModal';
 import { PreGameDossier } from './components/PreGameDossier';
+import { FieldToolsOverlay, FieldToolsTab } from './components/FieldToolsOverlay';
+import { InventoryOverlay } from './components/InventoryOverlay';
+import { MissionBriefingModal } from './components/MissionBriefingModal';
+import { SectorLoadingOverlay } from './components/SectorLoadingOverlay';
 
 const SETTINGS_STORAGE_KEY = 'threshold_settings_v1';
 
@@ -47,7 +70,8 @@ const INITIAL_SETTINGS: EngineSettings = {
   monsterMode: 'stalking',
   flashlightOn: true,
   audioEnabled: true,
-  audioVolume: 0.72,
+  audioVolume: 0.75,
+  audioBuses: { ...DEFAULT_AUDIO_BUSES },
   autoWalk: false,
   godMode: true,
   resolutionPreset: 'native',
@@ -62,30 +86,35 @@ const INITIAL_SETTINGS: EngineSettings = {
   invertY: false,
   headBob: true,
   optics: {
-    filmGrain: 0.42,
-    chromaticAberration: 0.42,
+    filmGrain: 0.36,
+    chromaticAberration: 0.32,
     vignette: 0.48,
     bloom: 0.55,
-    lensDistortion: 0.32,
+    lensDistortion: 0.25,
   },
   aiDifficulty: 'adaptive',
   allowTelemetry: true,
   allowPersistentMemory: true,
+  keybinds: { ...DEFAULT_KEYBINDS },
+  accessibility: { ...DEFAULT_ACCESSIBILITY },
+  menuBackdrop: 'security_room',
 };
 
-function loadPersistedSettings(): EngineSettings {
+function loadPersistedSettings(saveData: PersistentSaveData): EngineSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return INITIAL_SETTINGS;
+    if (!raw) {
+      return {
+        ...INITIAL_SETTINGS,
+        menuBackdrop: resolveMenuBackdropForProgress('auto', saveData),
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<EngineSettings>;
+    const normalized = normalizeSettings(parsed, INITIAL_SETTINGS);
     return {
-      ...INITIAL_SETTINGS,
-      ...parsed,
-      optics: {
-        ...INITIAL_SETTINGS.optics,
-        ...(parsed.optics ?? {}),
-      },
+      ...normalized,
       autoWalk: false,
+      menuBackdrop: resolveMenuBackdropForProgress(parsed.menuBackdrop, saveData),
     };
   } catch {
     return INITIAL_SETTINGS;
@@ -163,7 +192,7 @@ const INITIAL_HUD: HudSnapshot = {
   evidenceCollected: 0,
   evidenceTotal: 16,
   predatorFsmState: 'DORMANT',
-  aiPersonalityLabel: 'Silent Observer',
+  aiPersonalityLabel: 'The Watcher',
   worldSeed: 19961014,
   gravityInverted: false,
   activeLoreDoc: null,
@@ -204,6 +233,40 @@ const INITIAL_HUD: HudSnapshot = {
   tapeSeconds: 0,
   pointerLocked: false,
   webglFailed: false,
+  activeMission: null,
+  envSystems: {
+    powerOnline: true,
+    emergencyLighting: false,
+    waterFlooded: false,
+    waterLevelM: 0,
+    pumpsRunning: false,
+    ventilationOnline: true,
+    airQualityPct: 100,
+    securityActive: false,
+    camerasAlerted: false,
+    elevatorPowered: true,
+    machineryDistractionSec: 0,
+    barricadesActive: 0,
+  },
+  inventory: {
+    keyItems: [],
+    noiseDecoys: 1,
+    chemFlares: 2,
+    medKits: 1,
+    flashLures: 0,
+    bypassCharges: 0,
+    equippedTool: 'flashlight',
+    decodedCodes: [],
+    items: [],
+  },
+  isCrouching: false,
+  isHiding: false,
+  noiseLevelPct: 0,
+  visibilityPct: 28,
+  architecturalStyle: 'institutional',
+  activePuzzleNode: null,
+  activeMoralNode: null,
+  expedition: createInitialExpeditionProgress(),
 };
 
 const INITIAL_VAULT: MemoryVaultSnapshot = {
@@ -222,12 +285,15 @@ export default function App() {
   const engineRef = useRef<LiminalEngine | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [gameState, setGameState] = useState<GameScreenState>('intake');
+  const [saveData, setSaveData] = useState<PersistentSaveData>(() => loadPersistentSave().data);
+  const [gameState, setGameState] = useState<GameScreenState>('title');
   const [recon, setRecon] = useState<SubjectEnvironmentRecon>(INITIAL_RECON);
   const [reconLoading, setReconLoading] = useState(true);
   const [memoryVault, setMemoryVault] = useState<MemoryVaultSnapshot>(INITIAL_VAULT);
   const [campaignSave, setCampaignSave] = useState<CampaignSaveData>(() => loadCampaignSave());
-  const [settings, setSettings] = useState<EngineSettings>(() => loadPersistedSettings());
+  const [settings, setSettings] = useState<EngineSettings>(() =>
+    loadPersistedSettings(loadPersistentSave().data),
+  );
   const [desktopZip, setDesktopZip] = useState<DesktopZipStatus>({
     ready: false,
     fileName: 'THRESHOLD-Windows-x64.zip',
@@ -235,7 +301,13 @@ export default function App() {
     downloadUrl: '/api/download-windows-exe',
   });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [loadingStage, setLoadingStage] = useState<LoadingStageSnapshot | null>(null);
   const [visualizerOpen, setVisualizerOpen] = useState(false);
+  const [missionDebuggerOpen, setMissionDebuggerOpen] = useState(false);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [briefingOpen, setBriefingOpen] = useState(false);
+  const [fieldToolsOpen, setFieldToolsOpen] = useState(false);
+  const [fieldToolsTab, setFieldToolsTab] = useState<FieldToolsTab>('map');
   const [povMode, setPovMode] = useState<AiPovCameraMode>('entity_eyes');
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [mindTelemetry, setMindTelemetry] = useState<AiMindTelemetry | null>(null);
@@ -248,12 +320,77 @@ export default function App() {
   const gameStateRef = useRef(gameState);
   gameStateRef.current = gameState;
 
+  // Apply Accessibility CSS tokens & High Contrast class live
+  useEffect(() => {
+    const acc = settings.accessibility ?? DEFAULT_ACCESSIBILITY;
+    document.documentElement.style.setProperty('--ui-scale', String(acc.uiScale));
+    document.documentElement.style.setProperty('--text-scale', String(acc.textScale));
+    if (acc.highContrast) {
+      document.documentElement.classList.add('high-contrast');
+    } else {
+      document.documentElement.classList.remove('high-contrast');
+    }
+  }, [settings.accessibility]);
+
+  // Persist Lore & Biome discoveries automatically into v3 Save Archive
+  useEffect(() => {
+    if (hud.activeLoreDoc) {
+      const loreId = hud.activeLoreDoc.id;
+      setSaveData((prev) => {
+        if (prev.progression.discoveredLoreIds.includes(loreId)) return prev;
+        const next: PersistentSaveData = {
+          ...prev,
+          progression: {
+            ...prev.progression,
+            discoveredLoreIds: [...prev.progression.discoveredLoreIds, loreId],
+          },
+          updatedAtIso: new Date().toISOString(),
+        };
+        savePersistentData(next);
+        return next;
+      });
+    }
+  }, [hud.activeLoreDoc]);
+
+  useEffect(() => {
+    const biome = hud.biomeType;
+    setSaveData((prev) => {
+      if (prev.progression.unlockedEnvironments.includes(biome)) return prev;
+      const next: PersistentSaveData = {
+        ...prev,
+        progression: {
+          ...prev.progression,
+          unlockedEnvironments: [...prev.progression.unlockedEnvironments, biome],
+        },
+        updatedAtIso: new Date().toISOString(),
+      };
+      savePersistentData(next);
+      return next;
+    });
+  }, [hud.biomeType]);
+
+  const handlePlayUiCue = useCallback(
+    (kind: 'hover' | 'click' | 'confirm' | 'alert' | 'error') => {
+      engineRef.current?.playUiCue(kind);
+    },
+    [],
+  );
+
   const updateSettings = useCallback((partial: Partial<EngineSettings>) => {
     setSettings((prev) => {
       const next: EngineSettings = {
         ...prev,
         ...partial,
         optics: partial.optics ? { ...prev.optics, ...partial.optics } : prev.optics,
+        audioBuses: partial.audioBuses
+          ? { ...(prev.audioBuses ?? DEFAULT_AUDIO_BUSES), ...partial.audioBuses }
+          : prev.audioBuses,
+        keybinds: partial.keybinds
+          ? { ...(prev.keybinds ?? DEFAULT_KEYBINDS), ...partial.keybinds }
+          : prev.keybinds,
+        accessibility: partial.accessibility
+          ? { ...(prev.accessibility ?? DEFAULT_ACCESSIBILITY), ...partial.accessibility }
+          : prev.accessibility,
       };
       persistSettings(next);
       engineRef.current?.unlockAudio();
@@ -309,6 +446,8 @@ export default function App() {
 
   const handleStartChapter = useCallback((chapterIndex: number, resetClock: boolean) => {
     setVisualizerOpen(false);
+    setInventoryOpen(false);
+    setBriefingOpen(false);
     engineRef.current?.setVisualizerOpen(false);
     engineRef.current?.unlockAudio();
     engineRef.current?.startChapter(chapterIndex, resetClock);
@@ -321,17 +460,89 @@ export default function App() {
       saveCampaignProgress(next);
       return next;
     });
+    setSaveData((prev) => {
+      const next: PersistentSaveData = {
+        ...prev,
+        lastSession: {
+          mode: 'campaign',
+          biome: CAMPAIGN_CHAPTERS[chapterIndex]?.biome ?? 'backrooms',
+          seed: hudRef.current.worldSeed,
+          sectorNumber: chapterIndex + 1,
+        },
+        campaign: {
+          ...prev.campaign,
+          currentChapter: chapterIndex,
+          highestUnlockedChapter: Math.max(prev.campaign.highestUnlockedChapter, chapterIndex),
+        },
+        updatedAtIso: new Date().toISOString(),
+      };
+      savePersistentData(next);
+      return next;
+    });
+  }, []);
+
+  const handleStartCartArena = useCallback(() => {
+    setVisualizerOpen(false);
+    setInventoryOpen(false);
+    engineRef.current?.setVisualizerOpen(false);
+    engineRef.current?.unlockAudio();
+    engineRef.current?.startCartTestArena();
   }, []);
 
   const handleStartGodModeEndless = useCallback(() => {
     setVisualizerOpen(false);
+    setMissionDebuggerOpen(false);
+    setInventoryOpen(false);
     engineRef.current?.setVisualizerOpen(false);
     setSettings((prev) => ({ ...prev, godMode: true, autoWalk: false }));
     engineRef.current?.startGodModeEndless();
   }, []);
 
+  const handleStartExpedition = useCallback((option?: ExpeditionSectorOption) => {
+    setVisualizerOpen(false);
+    setMissionDebuggerOpen(false);
+    setInventoryOpen(false);
+    engineRef.current?.setVisualizerOpen(false);
+    setSettings((prev) => ({ ...prev, godMode: false, autoWalk: false }));
+    engineRef.current?.startProceduralExpedition(option);
+    setSaveData((prev) => {
+      const next: PersistentSaveData = {
+        ...prev,
+        lastSession: {
+          mode: 'expedition',
+          biome: option?.biome ?? hudRef.current.biomeType,
+          seed: option?.seed ?? hudRef.current.worldSeed,
+          sectorNumber: hudRef.current.expedition.sectorNumber,
+        },
+        updatedAtIso: new Date().toISOString(),
+      };
+      savePersistentData(next);
+      return next;
+    });
+  }, []);
+
+  const handleRegenerateMissionDebug = useCallback((seed?: number, biome?: BiomeType) => {
+    setVisualizerOpen(false);
+    engineRef.current?.setVisualizerOpen(false);
+    engineRef.current?.regenerateMissionDebug(seed, biome);
+  }, []);
+
+  const handleSubmitPuzzleCode = useCallback((nodeId: string, code: string) => {
+    if (!engineRef.current) return { ok: false, message: 'Engine offline.' };
+    return engineRef.current.submitPuzzleCode(nodeId, code);
+  }, []);
+
+  const handleSelectMoralChoice = useCallback((nodeId: string, choiceId: string) => {
+    engineRef.current?.selectMoralChoice(nodeId, choiceId);
+  }, []);
+
+  const handleDismissMissionModal = useCallback(() => {
+    engineRef.current?.dismissMissionModal();
+  }, []);
+
   const handleStartSandbox = useCallback((biome: BiomePreference) => {
     setVisualizerOpen(false);
+    setInventoryOpen(false);
     engineRef.current?.setVisualizerOpen(false);
     engineRef.current?.unlockAudio();
     setSettings((prev) => ({ ...prev, biomePreference: biome, autoWalk: false }));
@@ -341,6 +552,7 @@ export default function App() {
   const handleStartGameMode = useCallback(
     (mode: GameModeId, custom?: CustomNightmareConfig) => {
       setVisualizerOpen(false);
+      setInventoryOpen(false);
       engineRef.current?.setVisualizerOpen(false);
       engineRef.current?.unlockAudio();
       if (mode === 'campaign') {
@@ -358,10 +570,25 @@ export default function App() {
       setSettings((prev) => ({
         ...prev,
         autoWalk: false,
-        monsterMode: mode === 'observer' ? 'off' : prev.monsterMode === 'off' ? 'stalking' : prev.monsterMode,
+        monsterMode:
+          mode === 'observer' ? 'off' : prev.monsterMode === 'off' ? 'stalking' : prev.monsterMode,
         aiDifficulty: custom?.aiDifficulty ?? prev.aiDifficulty,
       }));
       engineRef.current?.startGameMode(mode, custom);
+      setSaveData((prev) => {
+        const next: PersistentSaveData = {
+          ...prev,
+          lastSession: {
+            mode,
+            biome: custom?.biome ?? hudRef.current.biomeType,
+            seed: custom?.seed ?? hudRef.current.worldSeed,
+            sectorNumber: 1,
+          },
+          updatedAtIso: new Date().toISOString(),
+        };
+        savePersistentData(next);
+        return next;
+      });
     },
     [handleStartChapter, handleStartGodModeEndless, handleStartSandbox],
   );
@@ -389,6 +616,27 @@ export default function App() {
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }, []);
+
+  const handleExportSaveJson = useCallback(() => {
+    const json = exportSaveJson(saveData);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `threshold-save-v${saveData.version}-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }, [saveData]);
+
+  const handleResetSaveData = useCallback(() => {
+    const fresh = resetPersistentSave();
+    setSaveData(fresh);
+    setCampaignSave(fresh.campaign);
+    saveCampaignProgress(fresh.campaign);
+    engineRef.current?.playUiCue('alert');
   }, []);
 
   const handleClearMemoryVault = useCallback(() => {
@@ -477,6 +725,9 @@ export default function App() {
 
   const handleReturnToTitle = useCallback(() => {
     setVisualizerOpen(false);
+    setInventoryOpen(false);
+    setBriefingOpen(false);
+    setFieldToolsOpen(false);
     engineRef.current?.setVisualizerOpen(false);
     engineRef.current?.setGameState('title');
   }, []);
@@ -534,7 +785,29 @@ export default function App() {
     }
   }, []);
 
-  // Mount Three.js WebGL engine once inside isolated container & run live environment recon
+  const handleUseInventoryItem = useCallback((itemId: InventoryItemId) => {
+    if (!engineRef.current) return { ok: false, message: 'Engine offline.' };
+    return engineRef.current.useInventoryItem(itemId);
+  }, []);
+
+  const handleCombineInventoryItems = useCallback((a: InventoryItemId, b: InventoryItemId) => {
+    if (!engineRef.current) return { ok: false, message: 'Engine offline.' };
+    return engineRef.current.combineInventoryItems(a, b);
+  }, []);
+
+  const handleDropInventoryItem = useCallback((itemId: InventoryItemId) => {
+    if (!engineRef.current) return { ok: false, message: 'Engine offline.' };
+    return engineRef.current.dropInventoryItem(itemId);
+  }, []);
+
+  const handleEquipInventoryTool = useCallback(
+    (tool: NonNullable<HudSnapshot['inventory']['equippedTool']>) => {
+      engineRef.current?.equipInventoryTool(tool);
+    },
+    [],
+  );
+
+  // Mount Three.js WebGL engine once inside isolated container
   useEffect(() => {
     const container = canvasMountRef.current;
     if (!container) return;
@@ -563,6 +836,26 @@ export default function App() {
               saveCampaignProgress(updated);
               return updated;
             });
+            setSaveData((prev) => {
+              const updated: PersistentSaveData = {
+                ...prev,
+                progression: {
+                  ...prev.progression,
+                  completedMissionCount: prev.progression.completedMissionCount + 1,
+                },
+                campaign: {
+                  ...prev.campaign,
+                  currentChapter: nextChapterIdx,
+                  highestUnlockedChapter: Math.max(
+                    prev.campaign.highestUnlockedChapter,
+                    nextChapterIdx,
+                  ),
+                },
+                updatedAtIso: new Date().toISOString(),
+              };
+              savePersistentData(updated);
+              return updated;
+            });
           } else if (nextState === 'escaped') {
             const clearSec = Math.max(1, Math.round(hudRef.current.tapeSeconds));
             setCampaignSave((prev) => {
@@ -579,8 +872,48 @@ export default function App() {
               saveCampaignProgress(updated);
               return updated;
             });
+            setSaveData((prev) => {
+              const updated: PersistentSaveData = {
+                ...prev,
+                progression: {
+                  ...prev.progression,
+                  completedMissionCount: prev.progression.completedMissionCount + 1,
+                },
+                campaign: {
+                  ...prev.campaign,
+                  highestUnlockedChapter: CAMPAIGN_CHAPTERS.length - 1,
+                  currentChapter: 0,
+                  totalClears: prev.campaign.totalClears + 1,
+                  bestClearTimeSec:
+                    prev.campaign.bestClearTimeSec === null
+                      ? clearSec
+                      : Math.min(prev.campaign.bestClearTimeSec, clearSec),
+                },
+                updatedAtIso: new Date().toISOString(),
+              };
+              savePersistentData(updated);
+              return updated;
+            });
+          } else if (nextState === 'yielded') {
+            setSaveData((prev) => {
+              const updated: PersistentSaveData = {
+                ...prev,
+                progression: {
+                  ...prev.progression,
+                  predatorEncountersLogged: prev.progression.predatorEncountersLogged + 1,
+                },
+                updatedAtIso: new Date().toISOString(),
+              };
+              savePersistentData(updated);
+              return updated;
+            });
           }
         },
+      );
+      engine.setLoadingCallback((snap) => setLoadingStage(snap));
+      const initialBackdrop = settingsRef.current.menuBackdrop;
+      engine.setMenuBackdrop(
+        initialBackdrop && initialBackdrop !== 'auto' ? initialBackdrop : 'security_room',
       );
       engineRef.current = engine;
       setRecon(engine.getReconSnapshot());
@@ -591,7 +924,6 @@ export default function App() {
         }
       });
 
-      // Check whether the packaged Windows x64 .EXE .ZIP build is ready for 1-click download
       void fetch('/api/desktop-build-status')
         .then((r) => (r.ok ? r.json() : null))
         .then((data: DesktopZipStatus | null) => {
@@ -629,23 +961,46 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [visualizerOpen]);
 
-  // Global keyboard shortcuts scoped to active gameplay state
+  // Global keyboard shortcuts respecting custom remapped keybinds
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (intakeOpen) {
-        if (e.code === 'Escape') {
-          handleCloseIntake();
-        }
+        if (e.code === 'Escape') handleCloseIntake();
         return;
       }
 
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
         return;
       }
 
+      const kb = settingsRef.current.keybinds ?? DEFAULT_KEYBINDS;
+
       if (e.code === 'Escape') {
+        if (briefingOpen) {
+          setBriefingOpen(false);
+          return;
+        }
+        if (inventoryOpen) {
+          setInventoryOpen(false);
+          return;
+        }
+        if (fieldToolsOpen) {
+          setFieldToolsOpen(false);
+          return;
+        }
+        if (missionDebuggerOpen) {
+          setMissionDebuggerOpen(false);
+          return;
+        }
+        if (hudRef.current.activePuzzleNode || hudRef.current.activeMoralNode) {
+          engineRef.current?.dismissMissionModal();
+          return;
+        }
         if (hudRef.current.activeLoreDoc) {
           engineRef.current?.dismissLoreOverlay();
           return;
@@ -662,27 +1017,47 @@ export default function App() {
 
       if (gameStateRef.current !== 'playing') return;
 
-      if (e.code === 'Space') {
+      if (e.code === kb.inventory) {
         e.preventDefault();
+        setInventoryOpen((prev) => !prev);
+        engineRef.current?.playUiCue('click');
+        return;
+      }
+
+      if (e.code === kb.map) {
+        e.preventDefault();
+        setFieldToolsTab('map');
+        setFieldToolsOpen((prev) => (prev && fieldToolsTab === 'map' ? false : true));
+        return;
+      }
+
+      if (e.code === kb.recorder) {
+        setFieldToolsTab('recorder');
+        setFieldToolsOpen((prev) => (prev && fieldToolsTab === 'recorder' ? false : true));
+        return;
+      }
+
+      if (e.code === 'Space' || e.code === kb.interact) {
+        if (e.code === 'Space') e.preventDefault();
         if (hudRef.current.activeLoreDoc) {
           engineRef.current?.dismissLoreOverlay();
         } else {
           engineRef.current?.interact();
         }
-      } else if (e.code === 'KeyV') {
+      } else if (e.code === kb.mission) {
+        setMissionDebuggerOpen((prev) => !prev);
+      } else if (e.code === kb.aiConsole) {
         handleToggleVisualizer();
-      } else if (e.code === 'KeyF') {
+      } else if (e.code === kb.flashlight) {
         updateSettings({ flashlightOn: !settingsRef.current.flashlightOn });
-      } else if (e.code === 'KeyE') {
+      } else if (e.code === 'KeyT') {
         engineRef.current?.triggerAnomaly();
       } else if (e.code === 'KeyR') {
         engineRef.current?.triggerLayoutShift();
-      } else if (e.code === 'KeyG') {
+      } else if (e.code === 'KeyB') {
         engineRef.current?.synthesizeNewNeuralLevel();
       } else if (e.code === 'KeyX') {
         engineRef.current?.triggerAutonomousDirectorPulse();
-      } else if (e.code === 'KeyM') {
-        updateSettings({ audioEnabled: !settingsRef.current.audioEnabled });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -692,12 +1067,17 @@ export default function App() {
     handleToggleVisualizer,
     setVisualizerState,
     visualizerOpen,
+    missionDebuggerOpen,
+    inventoryOpen,
+    briefingOpen,
+    fieldToolsOpen,
+    fieldToolsTab,
     intakeOpen,
     handleCloseIntake,
   ]);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#09090b]">
+    <main className="relative h-screen w-screen overflow-hidden bg-[#07080a]">
       {/* Dedicated isolated WebGL canvas mount */}
       <div
         ref={canvasMountRef}
@@ -709,27 +1089,27 @@ export default function App() {
 
       {/* Graceful fallback if WebGL is unavailable */}
       {(webglError || hud.webglFailed) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c0d10] p-8 text-center">
-          <div className="max-w-md space-y-3 border border-white/12 bg-[#14161a] p-6 rounded-xl">
-            <h2 className="text-lg font-semibold text-[#f0ede2]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080a] p-8 text-center">
+          <div className="max-w-md space-y-3 border border-[#22262f] bg-[#0d0f13] p-6">
+            <h2 className="font-display text-lg font-semibold uppercase text-[#e5e2d9]">
               3D Graphics Context Unavailable
             </h2>
-            <p className="text-sm text-white/70">
+            <p className="text-xs text-[#989b9f]">
               {webglError ??
                 'The WebGL rendering context was interrupted. Reload the view to resume real-time 3D rendering.'}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="rounded-lg bg-[#d9c38c] px-4 py-2 text-xs font-semibold text-[#111214] cursor-pointer"
+              className="bg-[#d6b87a] px-4 py-2 font-mono-tech text-xs font-semibold uppercase text-[#07080a] cursor-pointer"
             >
-              Reload Viewport
+              RELOAD VIEWPORT
             </button>
           </div>
         </div>
       )}
 
-      {/* Hidden universal opt-in folder picker fallback (works in every browser & iframe) */}
+      {/* Hidden universal opt-in folder picker fallback */}
       <input
         ref={folderInputRef}
         type="file"
@@ -739,7 +1119,10 @@ export default function App() {
         {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
       />
 
-      {/* Pre-Game Subject Reconnaissance & Psychological Intake Dossier */}
+      {/* Real-Stage Sector Initialization Loading Overlay */}
+      <SectorLoadingOverlay loading={loadingStage} />
+
+      {/* Optional Subject Recon Dossier (accessible from Main Menu / Settings) */}
       {!webglError && gameState === 'intake' && (
         <PreGameDossier
           recon={recon}
@@ -757,25 +1140,30 @@ export default function App() {
         />
       )}
 
-      {/* Title, Pause, Chapter Clear, Yielded Game Over, and Escaped Victory screens */}
+      {/* Redesigned Industrial Title, Pause, Chapter Clear, Yielded & Escaped Screens */}
       {!webglError && !visualizerOpen && gameState !== 'intake' && (
         <GameScreens
           gameState={gameState}
           hud={hud}
           settings={settings}
           campaignSave={campaignSave}
+          saveData={saveData}
           memoryVault={memoryVault}
           desktopZip={desktopZip}
           onStartChapter={handleStartChapter}
+          onStartExpedition={handleStartExpedition}
           onStartGodModeEndless={handleStartGodModeEndless}
           onStartSandbox={handleStartSandbox}
           onStartGameMode={handleStartGameMode}
+          onStartCartArena={handleStartCartArena}
           onOpenIntake={handleOpenIntake}
           onGrantMemoryFolder={handleGrantMemoryFolder}
           onClearMemoryVault={handleClearMemoryVault}
           onProjectMemoryArtifact={handleProjectMemoryArtifact}
           onResetAiMemory={handleResetAiMemory}
           onExportAiMemory={handleExportAiMemory}
+          onExportSaveJson={handleExportSaveJson}
+          onResetSaveData={handleResetSaveData}
           onResume={handleResume}
           onReturnToTitle={handleReturnToTitle}
           onOpenAiConsole={() => setVisualizerState(true)}
@@ -786,10 +1174,11 @@ export default function App() {
           onShiftLayout={handleShiftLayout}
           onSynthesizeLevel={handleSynthesizeLevel}
           onSubmitSubjectName={handleSubmitTerminalName}
+          onPlayUiCue={handlePlayUiCue}
         />
       )}
 
-      {/* Diegetic 1996 Backrooms Exit Clearance Terminal (triggered only by in-world 3D terminal) */}
+      {/* Diegetic 1996 Exit Clearance Terminal */}
       {!webglError && intakeOpen && (
         <ExitClearanceTerminal
           existingName={hud.playerName}
@@ -798,7 +1187,7 @@ export default function App() {
         />
       )}
 
-      {/* Exclusive Full-Workspace Predator AI Operations Console with Live 3D AI POV */}
+      {/* Exclusive Full-Workspace Predator AI Operations Console */}
       {!webglError && visualizerOpen && (
         <AiMindVisualizer
           telemetry={mindTelemetry}
@@ -814,13 +1203,84 @@ export default function App() {
         />
       )}
 
-      {/* Streamlined In-Game Survival HUD (visible only during active play) */}
+      {/* Inventory & Equipment Overlay ([I]) */}
+      {!webglError && inventoryOpen && (
+        <InventoryOverlay
+          open={inventoryOpen}
+          hud={hud}
+          onClose={() => setInventoryOpen(false)}
+          onUseItem={handleUseInventoryItem}
+          onCombineItems={handleCombineInventoryItems}
+          onDropItem={handleDropInventoryItem}
+          onEquipTool={handleEquipInventoryTool}
+        />
+      )}
+
+      {/* Mission Briefing Modal */}
+      {!webglError && briefingOpen && hud.activeMission && (
+        <MissionBriefingModal
+          open={briefingOpen}
+          mission={hud.activeMission}
+          biomeDisplayName={hud.biomeLabel}
+          actionLabel="RETURN TO SECTOR"
+          onDeploy={() => setBriefingOpen(false)}
+          onCancel={() => setBriefingOpen(false)}
+        />
+      )}
+
+      {/* Procedural Mission Dependency Graph Debugger ([M]) */}
+      {!webglError && missionDebuggerOpen && (
+        <MissionDebuggerModal
+          open={missionDebuggerOpen}
+          mission={hud.activeMission}
+          envSystems={hud.envSystems}
+          architecturalStyle={hud.architecturalStyle}
+          onClose={() => setMissionDebuggerOpen(false)}
+          onRegenerate={handleRegenerateMissionDebug}
+        />
+      )}
+
+      {/* Interactive Terminal Cipher & Moral Decision Modal */}
+      {!webglError && (hud.activePuzzleNode || hud.activeMoralNode) && (
+        <MissionInteractiveModal
+          puzzleNode={hud.activePuzzleNode}
+          moralNode={hud.activeMoralNode}
+          onSubmitPuzzle={handleSubmitPuzzleCode}
+          onSelectMoralChoice={handleSelectMoralChoice}
+          onDismiss={handleDismissMissionModal}
+        />
+      )}
+
+      {/* Fog-of-War Portable Map [Tab] & Microcassette Recorder [J] */}
+      {!webglError && fieldToolsOpen && (
+        <FieldToolsOverlay
+          open={fieldToolsOpen}
+          initialTab={fieldToolsTab}
+          hud={hud}
+          onClose={() => setFieldToolsOpen(false)}
+          onTogglePin={(cx, cz) => engineRef.current?.toggleMapRoomPin(cx, cz)}
+          onPlayTape={() => engineRef.current?.playRecorderTapeAudio()}
+        />
+      )}
+
+      {/* Minimal Industrial Survival HUD */}
       {!webglError && gameState === 'playing' && !visualizerOpen && (
         <CamcorderHud
           hud={hud}
           settings={settings}
           onOpenPause={handleOpenPause}
           onOpenVisualizer={handleToggleVisualizer}
+          onOpenMissionDebugger={() => setMissionDebuggerOpen(true)}
+          onOpenFieldMap={() => {
+            setFieldToolsTab('map');
+            setFieldToolsOpen(true);
+          }}
+          onOpenFieldRecorder={() => {
+            setFieldToolsTab('recorder');
+            setFieldToolsOpen(true);
+          }}
+          onOpenInventory={() => setInventoryOpen(true)}
+          onOpenBriefing={() => setBriefingOpen(true)}
           onInteract={handleInteract}
           onDismissLore={handleDismissLore}
         />

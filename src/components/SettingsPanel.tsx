@@ -1,497 +1,503 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Download,
-  Eye,
-  EyeOff,
-  Flame,
-  Gamepad2,
-  Monitor,
-  RotateCcw,
-  Shield,
-  Sliders,
-  Trash2,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+  DEFAULT_ACCESSIBILITY,
+  DEFAULT_AUDIO_BUSES,
+  DEFAULT_KEYBINDS,
+  formatKeyCode,
+  GRAPHICS_PRESET_PROFILES,
+  PersistentSaveData,
+} from '../engine/saveManager';
 import {
   AiDifficulty,
+  AudioBusVolumes,
   DisplayMode,
   EngineSettings,
   GraphicsQuality,
-  MonsterMode,
-  OpticsConfig,
+  KeybindMap,
+  MenuBackdropId,
   ResolutionPreset,
   VhsPreset,
 } from '../engine/types';
-import type { DesktopZipStatus } from '../App';
-import { WindowsExeDownloadButton } from './WindowsExeDownloadButton';
 
-type SettingsTab = 'display' | 'graphics' | 'audio' | 'controls' | 'privacy';
-
-interface SettingsPanelProps {
+export interface SettingsPanelProps {
   settings: EngineSettings;
-  desktopZip?: DesktopZipStatus;
+  saveData?: PersistentSaveData;
+  desktopZipReady?: boolean;
+  desktopZipSizeMb?: string | null;
+  desktopZipUrl?: string;
   onUpdateSettings: (partial: Partial<EngineSettings>) => void;
   onResetSettings: () => void;
   onResetAiMemory?: () => void;
   onExportAiMemory?: () => void;
-  onClearMemoryVault?: () => void;
-  compact?: boolean;
+  onExportSaveJson?: () => void;
+  onResetSaveData?: () => void;
+  onOpenReconDossier?: () => void;
+  onPlayUiCue?: (kind: 'hover' | 'click' | 'confirm' | 'alert' | 'error') => void;
 }
 
-const RESOLUTIONS: Array<[ResolutionPreset, string]> = [
-  ['native', 'Native'],
-  ['1280x720', '1280×720'],
-  ['1600x900', '1600×900'],
-  ['1920x1080', '1920×1080'],
-  ['2560x1440', '2560×1440'],
+type SettingsTab = 'display' | 'graphics' | 'audio' | 'controls' | 'accessibility' | 'system';
+
+const KEYBIND_LABELS: Array<{ key: keyof KeybindMap; label: string }> = [
+  { key: 'moveForward', label: 'Move Forward' },
+  { key: 'moveBack', label: 'Move Backward' },
+  { key: 'moveLeft', label: 'Strafe Left' },
+  { key: 'moveRight', label: 'Strafe Right' },
+  { key: 'sprint', label: 'Sprint' },
+  { key: 'crouch', label: 'Crouch Toggle' },
+  { key: 'interact', label: 'Interact / Use' },
+  { key: 'flashlight', label: 'Flashlight Toggle' },
+  { key: 'inventory', label: 'Inventory & Gear' },
+  { key: 'map', label: 'Portable Map' },
+  { key: 'recorder', label: 'Microcassette Recorder' },
+  { key: 'decoy', label: 'Deploy Acoustic Decoy' },
+  { key: 'flare', label: 'Ignite Flare / Throw Prop' },
+  { key: 'medkit', label: 'Apply Field Stabilizer' },
+  { key: 'mission', label: 'Mission Graph' },
+  { key: 'aiConsole', label: 'AI Operations Console' },
 ];
 
-const DISPLAY_MODES: Array<[DisplayMode, string]> = [
-  ['windowed', 'Windowed'],
-  ['borderless', 'Borderless'],
-  ['fullscreen', 'Fullscreen'],
+const AUDIO_BUS_LABELS: Array<{ key: keyof AudioBusVolumes; label: string; desc: string }> = [
+  { key: 'master', label: 'Master Output', desc: 'Global dynamic range bus' },
+  { key: 'ambience', label: 'Room Ambience', desc: 'Infrasonic pressure, HVAC, ballast hum' },
+  { key: 'music', label: 'Dread & Music', desc: 'Distant ghost hall pads & tension beds' },
+  { key: 'environment', label: 'Environment', desc: 'Doors, carts, klaxons, machinery' },
+  { key: 'player', label: 'Player Foley', desc: 'Footsteps, breathing, heartbeat' },
+  { key: 'predator', label: 'Predator Cues', desc: 'Pursuer steps, stalker strings, vanishes' },
+  { key: 'ui', label: 'Terminal UI', desc: 'Menu clicks, alerts, relay feedback' },
+  { key: 'voice', label: 'Voice Synthesis', desc: 'Predator whispers & intercepted PA speech' },
 ];
 
-const GRAPHICS_QUALITIES: Array<[GraphicsQuality, string]> = [
-  ['low', 'Low'],
-  ['medium', 'Medium'],
-  ['high', 'High'],
-  ['ultra', 'Ultra'],
-];
-
-const VHS_PRESETS: Array<[VhsPreset, string]> = [
-  ['cinematic', 'Cinematic'],
-  ['1996', '1996 VHS'],
-  ['degraded', 'Degraded'],
-];
-
-const MONSTER_MODES: Array<[MonsterMode, string]> = [
-  ['stalking', 'Predator'],
-  ['distant', 'Distant'],
-  ['off', 'Off'],
-];
-
-const AI_DIFFICULTIES: Array<[AiDifficulty, string]> = [
-  ['forgiving', 'Forgiving'],
-  ['adaptive', 'Adaptive'],
-  ['relentless', 'Relentless'],
-  ['nightmare', 'Nightmare'],
-];
-
-const OPTICS_SLIDERS: Array<{ key: keyof OpticsConfig; label: string }> = [
-  { key: 'filmGrain', label: 'Film Grain' },
-  { key: 'chromaticAberration', label: 'Chromatic Aberration' },
-  { key: 'vignette', label: 'Optical Vignette' },
-  { key: 'bloom', label: 'Bloom & Halation' },
-  { key: 'lensDistortion', label: 'Lens Curvature' },
+const MENU_BACKDROPS: Array<{ id: MenuBackdropId; label: string }> = [
+  { id: 'security_room', label: 'Security Monitoring Room' },
+  { id: 'empty_mall', label: 'Abandoned Mall Concourse' },
+  { id: 'research_corridor', label: 'Dark Research Corridor' },
+  { id: 'hotel_reception', label: 'Empty Hotel Reception' },
+  { id: 'institutional_hallway', label: 'Flickering Institutional Hallway' },
 ];
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
-  desktopZip,
+  saveData,
+  desktopZipReady,
+  desktopZipSizeMb,
+  desktopZipUrl = '/api/download-windows-exe',
   onUpdateSettings,
   onResetSettings,
   onResetAiMemory,
   onExportAiMemory,
-  onClearMemoryVault,
-  compact = false,
+  onExportSaveJson,
+  onResetSaveData,
+  onOpenReconDossier,
+  onPlayUiCue,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('display');
-  const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<SettingsTab>('graphics');
+  const [listeningKey, setListeningKey] = useState<keyof KeybindMap | null>(null);
+  const [confirmResetSave, setConfirmResetSave] = useState(false);
 
-  const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
-    { id: 'display', label: 'Display', icon: <Monitor className="h-3.5 w-3.5" /> },
-    { id: 'graphics', label: 'Optics', icon: <Sliders className="h-3.5 w-3.5" /> },
-    { id: 'audio', label: 'Audio & AI', icon: <Volume2 className="h-3.5 w-3.5" /> },
-    { id: 'controls', label: 'Controls', icon: <Gamepad2 className="h-3.5 w-3.5" /> },
-    { id: 'privacy', label: 'Privacy', icon: <Shield className="h-3.5 w-3.5" /> },
-  ];
+  const buses = settings.audioBuses ?? { ...DEFAULT_AUDIO_BUSES, master: settings.audioVolume };
+  const keybinds = settings.keybinds ?? DEFAULT_KEYBINDS;
+  const acc = settings.accessibility ?? DEFAULT_ACCESSIBILITY;
 
-  const isDesktopRuntime =
-    typeof window !== 'undefined' &&
-    Boolean((window as unknown as { thresholdDesktop?: { isDesktop?: boolean } }).thresholdDesktop?.isDesktop);
+  useEffect(() => {
+    if (!listeningKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setListeningKey(null);
+        return;
+      }
+      onUpdateSettings({
+        keybinds: {
+          ...keybinds,
+          [listeningKey]: e.code,
+        },
+      });
+      onPlayUiCue?.('confirm');
+      setListeningKey(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [listeningKey, keybinds, onUpdateSettings, onPlayUiCue]);
 
-  const updateOptics = (key: keyof OpticsConfig, val: number) => {
+  const applyGraphicsPreset = (preset: GraphicsQuality) => {
+    onPlayUiCue?.('click');
+    if (preset === 'custom') {
+      onUpdateSettings({ graphicsQuality: 'custom' });
+      return;
+    }
+    const profile = GRAPHICS_PRESET_PROFILES[preset] ?? GRAPHICS_PRESET_PROFILES.high;
     onUpdateSettings({
+      graphicsQuality: preset,
+      shadowsEnabled: profile.shadowsEnabled,
+      renderScalePct: profile.renderScalePct,
       optics: {
         ...settings.optics,
-        [key]: val,
+        ...profile.optics,
       },
     });
   };
 
+  const updateBus = (busKey: keyof AudioBusVolumes, value: number) => {
+    const nextBuses: AudioBusVolumes = { ...buses, [busKey]: value };
+    onUpdateSettings({
+      audioBuses: nextBuses,
+      audioVolume: busKey === 'master' ? value : nextBuses.master,
+    });
+  };
+
   return (
-    <div className="space-y-4">
-      {/* Tab navigation bar */}
-      <div className="grid grid-cols-5 gap-1 rounded border border-white/10 bg-[#07090d] p-1">
-        {tabs.map((tab) => (
+    <div className="space-y-5 text-[#e5e2d9]">
+      {/* Tab Navigation Bar */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-[#22262f] pb-3">
+        {(
+          [
+            { id: 'display', label: 'DISPLAY' },
+            { id: 'graphics', label: 'GRAPHICS' },
+            { id: 'audio', label: 'AUDIO (8-BUS)' },
+            { id: 'controls', label: 'CONTROLS' },
+            { id: 'accessibility', label: 'ACCESSIBILITY' },
+            { id: 'system', label: 'SAVE & SYSTEM' },
+          ] as const
+        ).map((item) => (
           <button
-            key={tab.id}
+            key={item.id}
             type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center justify-center gap-1 rounded px-1.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-              activeTab === tab.id
-                ? 'bg-[#d9c38c] text-[#0c0d10]'
-                : 'text-white/65 hover:bg-white/[0.06] hover:text-white'
+            onClick={() => {
+              onPlayUiCue?.('click');
+              setTab(item.id);
+            }}
+            className={`px-3 py-1.5 border font-mono-tech text-[10px] tracking-[0.16em] uppercase transition-colors cursor-pointer ${
+              tab === item.id
+                ? 'border-[#d6b87a] bg-[#12151b] text-[#d6b87a]'
+                : 'border-[#22262f] bg-[#07080a] text-[#989b9f] hover:border-[#3c4352] hover:text-[#e5e2d9]'
             }`}
           >
-            {tab.icon}
-            <span className="truncate">{tab.label}</span>
+            {item.label}
           </button>
         ))}
       </div>
 
-      {/* Tab Body */}
-      <div className={`space-y-3.5 ${compact ? 'min-h-[220px]' : 'min-h-[250px]'}`}>
-        {activeTab === 'display' && (
-          <>
-            {/* Resolution Preset */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-white/85">Resolution</span>
-                <span className="font-vhs text-[11px] text-[#d9c38c]">
-                  {settings.resolutionPreset === 'native' ? 'Display Native' : settings.resolutionPreset}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
-                {RESOLUTIONS.map(([preset, label]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => onUpdateSettings({ resolutionPreset: preset })}
-                    className={`rounded border px-2 py-1.5 font-vhs text-[11px] transition-colors cursor-pointer ${
-                      settings.resolutionPreset === preset
-                        ? 'border-[#d9c38c] bg-[#d9c38c]/20 text-[#f5e7be]'
-                        : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Display Mode */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-white/85">Display Mode</span>
-                <span className="font-vhs text-[11px] text-white/45">
-                  {isDesktopRuntime ? 'Desktop Native Window' : 'Browser Viewport'}
-                </span>
+      {/* DISPLAY TAB */}
+      {tab === 'display' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-2.5">
+              <div className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+                DISPLAY MODE
               </div>
               <div className="grid grid-cols-3 gap-1.5">
-                {DISPLAY_MODES.map(([mode, label]) => (
+                {(['windowed', 'borderless', 'fullscreen'] as DisplayMode[]).map((mode) => (
                   <button
                     key={mode}
                     type="button"
                     onClick={() => onUpdateSettings({ displayMode: mode })}
-                    className={`rounded border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`py-2 border font-mono-tech text-[10px] uppercase tracking-[0.12em] cursor-pointer ${
                       settings.displayMode === mode
-                        ? 'border-[#d9c38c] bg-[#d9c38c]/20 text-[#f5e7be]'
-                        : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08] hover:text-white'
+                        ? 'border-[#d6b87a] bg-[#12151b] text-[#d6b87a]'
+                        : 'border-[#22262f] text-[#989b9f] hover:border-[#3c4352]'
                     }`}
                   >
-                    {label}
+                    {mode}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Internal Render Scale */}
+            <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-2.5">
+              <div className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+                RENDER RESOLUTION
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['native', '1280x720', '1600x900', '1920x1080', '2560x1440'] as ResolutionPreset[]).map(
+                  (res) => (
+                    <button
+                      key={res}
+                      type="button"
+                      onClick={() => onUpdateSettings({ resolutionPreset: res })}
+                      className={`py-1.5 border font-mono-tech text-[10px] uppercase cursor-pointer ${
+                        settings.resolutionPreset === res
+                          ? 'border-[#d6b87a] bg-[#12151b] text-[#d6b87a]'
+                          : 'border-[#22262f] text-[#989b9f] hover:border-[#3c4352]'
+                      }`}
+                    >
+                      {res}
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-3">
+            <div className="flex items-center justify-between font-mono-tech text-xs">
+              <span className="text-[#989b9f]">RENDER SCALE</span>
+              <span className="tabular-nums text-[#d6b87a]">{settings.renderScalePct}%</span>
+            </div>
+            <input
+              type="range"
+              min={50}
+              max={135}
+              step={5}
+              value={settings.renderScalePct}
+              onChange={(e) =>
+                onUpdateSettings({
+                  renderScalePct: Number(e.target.value),
+                  graphicsQuality: 'custom',
+                })
+              }
+              className="w-full accent-[#d6b87a]"
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+                <span className="font-mono-tech text-[11px] text-[#e5e2d9]">
+                  ADAPTIVE 60 FPS SCALING (DRS)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.adaptiveDrs}
+                  onChange={(e) => onUpdateSettings({ adaptiveDrs: e.target.checked })}
+                  className="accent-[#d6b87a]"
+                />
+              </label>
+              <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+                <span className="font-mono-tech text-[11px] text-[#e5e2d9]">
+                  SHOW FPS TELEMETRY
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.showFpsCounter}
+                  onChange={(e) => onUpdateSettings({ showFpsCounter: e.target.checked })}
+                  className="accent-[#d6b87a]"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GRAPHICS TAB */}
+      {tab === 'graphics' && (
+        <div className="space-y-4">
+          {/* 5 Explicit Graphics Presets */}
+          <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+                RENDERING PRESET
+              </span>
+              <span className="font-mono-tech text-[10px] text-[#d6b87a] uppercase">
+                ACES FILMIC · PMREM IBL
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {(['cinematic', 'high', 'medium', 'low', 'custom'] as GraphicsQuality[]).map(
+                (tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => applyGraphicsPreset(tier)}
+                    className={`py-2 border font-mono-tech text-[10px] uppercase tracking-[0.12em] cursor-pointer ${
+                      settings.graphicsQuality === tier
+                        ? 'border-[#d6b87a] bg-[#12151b] text-[#d6b87a]'
+                        : 'border-[#22262f] text-[#989b9f] hover:border-[#3c4352]'
+                    }`}
+                  >
+                    {tier}
+                  </button>
+                ),
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Optical / Post-Processing Preset */}
+            <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-3">
+              <div className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+                OPTICAL SIGNAL PROFILE
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'cinematic', label: 'CLEAN FILM' },
+                    { id: '1996', label: 'ANALOG 1996' },
+                    { id: 'degraded', label: 'DEGRADED' },
+                  ] as Array<{ id: VhsPreset; label: string }>
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ vhsPreset: p.id })}
+                    className={`py-1.5 border font-mono-tech text-[10px] uppercase cursor-pointer ${
+                      settings.vhsPreset === p.id
+                        ? 'border-[#d6b87a] bg-[#12151b] text-[#d6b87a]'
+                        : 'border-[#22262f] text-[#989b9f] hover:border-[#3c4352]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+                <span className="font-mono-tech text-[11px]">REAL-TIME DYNAMIC SHADOWS</span>
+                <input
+                  type="checkbox"
+                  checked={settings.shadowsEnabled}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      shadowsEnabled: e.target.checked,
+                      graphicsQuality: 'custom',
+                    })
+                  }
+                  className="accent-[#d6b87a]"
+                />
+              </label>
+            </div>
+
+            {/* Menu 3D Environment Selector */}
+            <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-2.5">
+              <div className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+                TITLE 3D SURVEILLANCE FEED
+              </div>
+              <div className="space-y-1">
+                {MENU_BACKDROPS.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ menuBackdrop: b.id })}
+                    className={`w-full px-2.5 py-1.5 border text-left font-mono-tech text-[10px] uppercase tracking-[0.1em] cursor-pointer ${
+                      (settings.menuBackdrop ?? 'security_room') === b.id
+                        ? 'border-[#d6b87a] bg-[#12151b] text-[#d6b87a]'
+                        : 'border-[#1a1e26] text-[#989b9f] hover:border-[#3c4352]'
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Fine Optics Sliders */}
+          <div className="border border-[#22262f] bg-[#07080a] p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {(
+              [
+                { key: 'filmGrain', label: 'Film Grain' },
+                { key: 'bloom', label: 'Atmospheric Halation' },
+                { key: 'vignette', label: 'Lens Vignette' },
+                { key: 'chromaticAberration', label: 'Chromatic Fringe' },
+              ] as const
+            ).map((opt) => (
+              <div key={opt.key} className="space-y-1">
+                <div className="flex justify-between font-mono-tech text-[10px] uppercase">
+                  <span className="text-[#989b9f]">{opt.label}</span>
+                  <span className="tabular-nums text-[#e5e2d9]">
+                    {Math.round(settings.optics[opt.key] * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.optics[opt.key]}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      graphicsQuality: 'custom',
+                      optics: { ...settings.optics, [opt.key]: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full accent-[#d6b87a]"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 8-BUS AUDIO TAB */}
+      {tab === 'audio' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between border border-[#22262f] bg-[#07080a] px-4 py-3">
+            <div>
+              <div className="font-mono-tech text-xs uppercase text-[#e5e2d9]">
+                SPATIAL 3D AUDIO ENGINE (8-BUS MATRIX)
+              </div>
+              <div className="font-mono-tech text-[10px] text-[#646972]">
+                Predator-proximity adaptive ducking &amp; acoustic wall occlusion active
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onPlayUiCue?.('confirm')}
+                className="px-2.5 py-1 border border-[#22262f] hover:border-[#d6b87a] font-mono-tech text-[10px] uppercase text-[#d6b87a] cursor-pointer"
+              >
+                TEST TONE
+              </button>
+              <label className="flex items-center gap-2 font-mono-tech text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.audioEnabled}
+                  onChange={(e) => onUpdateSettings({ audioEnabled: e.target.checked })}
+                  className="accent-[#d6b87a]"
+                />
+                <span>{settings.audioEnabled ? 'ON' : 'MUTED'}</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {AUDIO_BUS_LABELS.map((b) => (
+              <div key={b.key} className="border border-[#22262f] bg-[#07080a] p-3 space-y-1.5">
+                <div className="flex items-center justify-between font-mono-tech text-[11px]">
+                  <span className="uppercase text-[#e5e2d9]">{b.label}</span>
+                  <span className="tabular-nums text-[#d6b87a]">
+                    {Math.round(buses[b.key] * 100)}%
+                  </span>
+                </div>
+                <div className="text-[10px] text-[#646972]">{b.desc}</div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={buses[b.key]}
+                  onChange={(e) => updateBus(b.key, Number(e.target.value))}
+                  className="w-full accent-[#d6b87a]"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* CONTROLS & KEYBINDS TAB */}
+      {tab === 'controls' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border border-[#22262f] bg-[#07080a] p-4">
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-white/85">Render Scale</span>
-                <span className="font-vhs text-[#d9c38c] tabular-nums">
-                  {settings.renderScalePct}%
+              <div className="flex justify-between font-mono-tech text-[10px] uppercase">
+                <span className="text-[#989b9f]">MOUSE SENSITIVITY</span>
+                <span className="tabular-nums text-[#d6b87a]">
+                  {settings.mouseSensitivity.toFixed(2)}x
                 </span>
               </div>
               <input
                 type="range"
-                min={60}
-                max={125}
-                step={5}
-                value={settings.renderScalePct}
-                onChange={(e) => onUpdateSettings({ renderScalePct: Number(e.target.value) })}
-                className="w-full accent-[#d9c38c] cursor-pointer"
+                min={0.35}
+                max={2.4}
+                step={0.05}
+                value={settings.mouseSensitivity}
+                onChange={(e) => onUpdateSettings({ mouseSensitivity: Number(e.target.value) })}
+                className="w-full accent-[#d6b87a]"
               />
             </div>
 
-            {/* Adaptive 60 FPS DRS + Show FPS Counter */}
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ adaptiveDrs: !settings.adaptiveDrs })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                  settings.adaptiveDrs
-                    ? 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200'
-                    : 'border-white/10 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span>60 FPS Auto-Scale</span>
-                <span className="font-vhs text-[11px]">{settings.adaptiveDrs ? 'ON' : 'OFF'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ showFpsCounter: !settings.showFpsCounter })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                  settings.showFpsCounter
-                    ? 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200'
-                    : 'border-white/10 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span>Show FPS Counter</span>
-                <span className="font-vhs text-[11px]">{settings.showFpsCounter ? 'ON' : 'OFF'}</span>
-              </button>
-            </div>
-          </>
-        )}
-
-        {activeTab === 'graphics' && (
-          <>
-            {/* Graphics Quality Preset */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-white/85">Graphics Quality</span>
-                <span className="font-vhs text-[11px] text-[#d9c38c] uppercase">
-                  {settings.graphicsQuality}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {GRAPHICS_QUALITIES.map(([quality, label]) => (
-                  <button
-                    key={quality}
-                    type="button"
-                    onClick={() =>
-                      onUpdateSettings({
-                        graphicsQuality: quality,
-                        shadowsEnabled: quality === 'low' ? false : settings.shadowsEnabled,
-                      })
-                    }
-                    className={`rounded border px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      settings.graphicsQuality === quality
-                        ? 'border-[#d9c38c] bg-[#d9c38c]/20 text-[#f5e7be]'
-                        : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Camera / VHS Filter */}
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-white/85 block">Camera Optics Preset</span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {VHS_PRESETS.map(([preset, label]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => onUpdateSettings({ vhsPreset: preset })}
-                    className={`rounded border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      settings.vhsPreset === preset
-                        ? 'border-[#d9c38c] bg-[#d9c38c]/20 text-[#f5e7be]'
-                        : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Granular Cinematic Optics Sliders */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 border-t border-white/10 pt-2.5">
-              {OPTICS_SLIDERS.map(({ key, label }) => {
-                const value = settings.optics?.[key] ?? 0.45;
-                return (
-                  <div key={key} className="space-y-0.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-white/80">{label}</span>
-                      <span className="font-vhs text-[#d9c38c] tabular-nums">
-                        {Math.round(value * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={2}
-                      value={Math.round(value * 100)}
-                      onChange={(e) => updateOptics(key, Number(e.target.value) / 100)}
-                      className="w-full accent-[#d9c38c] cursor-pointer"
-                    />
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Dynamic Shadows + Head Bob */}
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ shadowsEnabled: !settings.shadowsEnabled })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                  settings.shadowsEnabled && settings.graphicsQuality !== 'low'
-                    ? 'border-[#d9c38c]/45 bg-[#d9c38c]/14 text-[#f5e7be]'
-                    : 'border-white/10 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span>Dynamic Shadows</span>
-                <span className="font-vhs text-[11px]">
-                  {settings.shadowsEnabled && settings.graphicsQuality !== 'low' ? 'ON' : 'OFF'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ headBob: !settings.headBob })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                  settings.headBob
-                    ? 'border-[#d9c38c]/45 bg-[#d9c38c]/14 text-[#f5e7be]'
-                    : 'border-white/10 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span>Camera Head Bob</span>
-                <span className="font-vhs text-[11px]">{settings.headBob ? 'ON' : 'OFF'}</span>
-              </button>
-            </div>
-          </>
-        )}
-
-        {activeTab === 'audio' && (
-          <>
-            {/* Master Volume */}
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-white/85">Master Volume</span>
-                <span className="font-vhs text-[#d9c38c] tabular-nums">
-                  {settings.audioEnabled ? `${Math.round(settings.audioVolume * 100)}%` : 'MUTED'}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={2}
-                value={Math.round(settings.audioVolume * 100)}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    audioVolume: Number(e.target.value) / 100,
-                    audioEnabled: Number(e.target.value) > 0,
-                  })
-                }
-                className="w-full accent-[#d9c38c] cursor-pointer"
-              />
-            </div>
-
-            {/* Audio Mute + God Mode */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ audioEnabled: !settings.audioEnabled })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                  settings.audioEnabled
-                    ? 'border-white/22 bg-white/10 text-white'
-                    : 'border-white/10 bg-white/[0.03] text-white/55'
-                }`}
-              >
-                <span className="flex items-center gap-1.5">
-                  {settings.audioEnabled ? (
-                    <Volume2 className="h-3.5 w-3.5" />
-                  ) : (
-                    <VolumeX className="h-3.5 w-3.5" />
-                  )}
-                  <span>Spatial Audio</span>
-                </span>
-                <span className="font-vhs text-[11px]">{settings.audioEnabled ? 'ON' : 'MUTED'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ godMode: !settings.godMode })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
-                  settings.godMode
-                    ? 'border-red-400/60 bg-red-500/20 text-red-100'
-                    : 'border-white/10 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span className="flex items-center gap-1.5">
-                  <Flame className="h-3.5 w-3.5" />
-                  <span>GOD MODE AI</span>
-                </span>
-                <span className="font-vhs text-[11px]">{settings.godMode ? 'ON' : 'OFF'}</span>
-              </button>
-            </div>
-
-            {/* AI Difficulty */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-white/85">Predator AI Difficulty</span>
-                <span className="font-vhs text-[11px] text-rose-300 uppercase">
-                  {settings.aiDifficulty}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {AI_DIFFICULTIES.map(([diff, label]) => (
-                  <button
-                    key={diff}
-                    type="button"
-                    onClick={() => onUpdateSettings({ aiDifficulty: diff })}
-                    className={`rounded border px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      settings.aiDifficulty === diff
-                        ? 'border-rose-400/70 bg-rose-500/20 text-rose-100'
-                        : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Entity Aggression Mode */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-white/85">Entity Stalking Mode</span>
-                <span className="flex items-center gap-1 font-vhs text-[11px] text-amber-200/85">
-                  {settings.monsterMode === 'off' ? (
-                    <EyeOff className="h-3 w-3" />
-                  ) : (
-                    <Eye className="h-3 w-3" />
-                  )}
-                  <span>{settings.monsterMode.toUpperCase()}</span>
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {MONSTER_MODES.map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => onUpdateSettings({ monsterMode: mode })}
-                    className={`rounded border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      settings.monsterMode === mode
-                        ? 'border-amber-400/65 bg-amber-500/18 text-amber-100'
-                        : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </>
-        )}
-
-        {activeTab === 'controls' && (
-          <>
-            {/* Field of View */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-white/85">Camera Field of View (FOV)</span>
-                <span className="font-vhs text-[#d9c38c] tabular-nums">{settings.fov}°</span>
+              <div className="flex justify-between font-mono-tech text-[10px] uppercase">
+                <span className="text-[#989b9f]">FIELD OF VIEW (FOV)</span>
+                <span className="tabular-nums text-[#d6b87a]">{settings.fov}°</span>
               </div>
               <input
                 type="range"
@@ -500,175 +506,319 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 step={1}
                 value={settings.fov}
                 onChange={(e) => onUpdateSettings({ fov: Number(e.target.value) })}
-                className="w-full accent-[#d9c38c] cursor-pointer"
+                className="w-full accent-[#d6b87a]"
               />
             </div>
 
-            {/* Mouse Look Sensitivity */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-white/85">Mouse Sensitivity</span>
-                <span className="font-vhs text-[#d9c38c] tabular-nums">
-                  {settings.mouseSensitivity.toFixed(2)}×
+            <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+              <span className="font-mono-tech text-[11px]">INVERT VERTICAL LOOK (Y)</span>
+              <input
+                type="checkbox"
+                checked={settings.invertY}
+                onChange={(e) => onUpdateSettings({ invertY: e.target.checked })}
+                className="accent-[#d6b87a]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+              <span className="font-mono-tech text-[11px]">HANDHELD HEAD-BOB</span>
+              <input
+                type="checkbox"
+                checked={settings.headBob}
+                onChange={(e) => onUpdateSettings({ headBob: e.target.checked })}
+                className="accent-[#d6b87a]"
+              />
+            </label>
+          </div>
+
+          <div className="border border-[#22262f] bg-[#07080a] p-4">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+                KEY BINDINGS {listeningKey ? '— PRESS ANY KEY (ESC CANCEL)' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ keybinds: { ...DEFAULT_KEYBINDS } })}
+                className="font-mono-tech text-[10px] uppercase text-[#d6b87a] hover:underline cursor-pointer"
+              >
+                RESTORE DEFAULTS
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
+              {KEYBIND_LABELS.map((item) => {
+                const isListening = listeningKey === item.key;
+                return (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between border border-[#1a1e26] px-2.5 py-1.5"
+                  >
+                    <span className="text-xs text-[#989b9f]">{item.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => setListeningKey(isListening ? null : item.key)}
+                      className={`px-2.5 py-0.5 border font-mono-tech text-[10px] uppercase min-w-[74px] cursor-pointer ${
+                        isListening
+                          ? 'border-[#d6b87a] bg-[#1a160c] text-[#d6b87a]'
+                          : 'border-[#22262f] bg-[#0d0f13] text-[#e5e2d9] hover:border-[#d6b87a]'
+                      }`}
+                    >
+                      {isListening ? 'PRESS KEY' : formatKeyCode(keybinds[item.key])}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ACCESSIBILITY TAB */}
+      {tab === 'accessibility' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border border-[#22262f] bg-[#07080a] p-4">
+            <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+              <span className="font-mono-tech text-[11px]">DIEGETIC SUBTITLES</span>
+              <input
+                type="checkbox"
+                checked={acc.subtitlesEnabled}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    accessibility: { ...acc, subtitlesEnabled: e.target.checked },
+                  })
+                }
+                className="accent-[#d6b87a]"
+              />
+            </label>
+
+            <div className="flex items-center justify-between border border-[#22262f] px-3 py-1.5">
+              <span className="font-mono-tech text-[11px]">SUBTITLE SIZE</span>
+              <div className="flex gap-1">
+                {(
+                  [
+                    { id: 'standard', label: 'STD' },
+                    { id: 'large', label: 'LG' },
+                    { id: 'extra_large', label: 'XL' },
+                  ] as const
+                ).map((sz) => (
+                  <button
+                    key={sz.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ accessibility: { ...acc, subtitleSize: sz.id } })
+                    }
+                    className={`px-2 py-0.5 border font-mono-tech text-[10px] uppercase cursor-pointer ${
+                      acc.subtitleSize === sz.id
+                        ? 'border-[#d6b87a] text-[#d6b87a]'
+                        : 'border-[#22262f] text-[#989b9f]'
+                    }`}
+                  >
+                    {sz.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+              <span className="font-mono-tech text-[11px]">HIGH CONTRAST MODE</span>
+              <input
+                type="checkbox"
+                checked={acc.highContrast}
+                onChange={(e) =>
+                  onUpdateSettings({ accessibility: { ...acc, highContrast: e.target.checked } })
+                }
+                className="accent-[#d6b87a]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+              <span className="font-mono-tech text-[11px]">COLORBLIND TEXT TAGS</span>
+              <input
+                type="checkbox"
+                checked={acc.colorblindIndicators}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    accessibility: { ...acc, colorblindIndicators: e.target.checked },
+                  })
+                }
+                className="accent-[#d6b87a]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+              <span className="font-mono-tech text-[11px]">CAMERA SHAKE EFFECTS</span>
+              <input
+                type="checkbox"
+                checked={acc.cameraShake}
+                onChange={(e) =>
+                  onUpdateSettings({ accessibility: { ...acc, cameraShake: e.target.checked } })
+                }
+                className="accent-[#d6b87a]"
+              />
+            </label>
+
+            <div className="space-y-1 border border-[#22262f] px-3 py-2">
+              <div className="flex justify-between font-mono-tech text-[10px]">
+                <span className="text-[#989b9f]">TEXT SCALE</span>
+                <span className="tabular-nums text-[#d6b87a]">
+                  {Math.round(acc.textScale * 100)}%
                 </span>
               </div>
               <input
                 type="range"
-                min={0.4}
-                max={2.2}
+                min={0.85}
+                max={1.3}
                 step={0.05}
-                value={settings.mouseSensitivity}
-                onChange={(e) => onUpdateSettings({ mouseSensitivity: Number(e.target.value) })}
-                className="w-full accent-[#d9c38c] cursor-pointer"
+                value={acc.textScale}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    accessibility: { ...acc, textScale: Number(e.target.value) },
+                  })
+                }
+                className="w-full accent-[#d6b87a]"
               />
             </div>
+          </div>
+        </div>
+      )}
 
-            {/* Invert Y + Head Bob */}
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ invertY: !settings.invertY })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                  settings.invertY
-                    ? 'border-[#d9c38c]/45 bg-[#d9c38c]/14 text-[#f5e7be]'
-                    : 'border-white/10 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span>Invert Y-Axis</span>
-                <span className="font-vhs text-[11px]">{settings.invertY ? 'ON' : 'OFF'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ headBob: !settings.headBob })}
-                className={`flex items-center justify-between rounded border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                  settings.headBob
-                    ? 'border-[#d9c38c]/45 bg-[#d9c38c]/14 text-[#f5e7be]'
-                    : 'border-white/10 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span>Walking Head Bob</span>
-                <span className="font-vhs text-[11px]">{settings.headBob ? 'ON' : 'OFF'}</span>
-              </button>
+      {/* SAVE & SYSTEM TAB */}
+      {tab === 'system' && (
+        <div className="space-y-4">
+          <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-3">
+            <div className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+              PREDATOR AI INTELLIGENCE &amp; PRIVACY
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['forgiving', 'adaptive', 'relentless', 'nightmare'] as AiDifficulty[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => onUpdateSettings({ aiDifficulty: d })}
+                  className={`py-1.5 border font-mono-tech text-[10px] uppercase cursor-pointer ${
+                    settings.aiDifficulty === d
+                      ? 'border-[#d6b87a] bg-[#12151b] text-[#d6b87a]'
+                      : 'border-[#22262f] text-[#989b9f]'
+                  }`}
+                >
+                  {d}
+                </button>
+              ))}
             </div>
 
-            <p className="font-vhs text-[11px] text-white/45 leading-relaxed pt-1">
-              WASD Move · Shift Sprint · Space Interact / Push / Shatter · F Flashlight · G New AI
-              Level · X AI Director · V AI Console · Esc Pause
-            </p>
-          </>
-        )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+                <span className="font-mono-tech text-[11px]">PERSISTENT PREDATOR MEMORY</span>
+                <input
+                  type="checkbox"
+                  checked={settings.allowPersistentMemory}
+                  onChange={(e) => onUpdateSettings({ allowPersistentMemory: e.target.checked })}
+                  className="accent-[#d6b87a]"
+                />
+              </label>
+              <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
+                <span className="font-mono-tech text-[11px]">ENVIRONMENT RECON TELEMETRY</span>
+                <input
+                  type="checkbox"
+                  checked={settings.allowTelemetry}
+                  onChange={(e) => onUpdateSettings({ allowTelemetry: e.target.checked })}
+                  className="accent-[#d6b87a]"
+                />
+              </label>
+            </div>
+          </div>
 
-        {activeTab === 'privacy' && (
-          <div className="space-y-3">
-            <p className="text-xs text-white/65 leading-relaxed">
-              THRESHOLD runs local behavioral learning in your browser. You can disable live network
-              telemetry or cross-session AI memory at any time.
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ allowTelemetry: !settings.allowTelemetry })}
-                className={`flex items-center justify-between rounded border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
-                  settings.allowTelemetry
-                    ? 'border-amber-400/50 bg-amber-500/14 text-amber-100'
-                    : 'border-emerald-400/50 bg-emerald-500/14 text-emerald-100'
-                }`}
-              >
-                <span>Live Network Recon</span>
-                <span className="font-vhs text-[11px]">
-                  {settings.allowTelemetry ? 'LIVE' : 'MASKED'}
+          <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
+                VERSIONED SAVE ARCHIVE (SCHEMA V{saveData?.version ?? 3})
+              </span>
+              {saveData && (
+                <span className="font-mono-tech text-[10px] text-[#646972] tabular-nums">
+                  {saveData.progression.completedMissionCount} MISSIONS ·{' '}
+                  {saveData.progression.discoveredLoreIds.length} LORE
                 </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({ allowPersistentMemory: !settings.allowPersistentMemory })
-                }
-                className={`flex items-center justify-between rounded border px-3 py-2.5 text-xs transition-colors cursor-pointer ${
-                  settings.allowPersistentMemory
-                    ? 'border-[#d9c38c]/50 bg-[#d9c38c]/14 text-[#f5e7be]'
-                    : 'border-white/12 bg-white/[0.03] text-white/60'
-                }`}
-              >
-                <span>Persistent AI Memory</span>
-                <span className="font-vhs text-[11px]">
-                  {settings.allowPersistentMemory ? 'SAVED' : 'SESSION ONLY'}
-                </span>
-              </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap gap-2 pt-1 border-t border-white/10">
+            <div className="flex flex-wrap gap-2">
+              {onOpenReconDossier && (
+                <button
+                  type="button"
+                  onClick={onOpenReconDossier}
+                  className="px-3 py-1.5 border border-[#22262f] hover:border-[#d6b87a] font-mono-tech text-[10px] uppercase text-[#e5e2d9] cursor-pointer"
+                >
+                  SUBJECT RECON DOSSIER
+                </button>
+              )}
+              {onExportSaveJson && (
+                <button
+                  type="button"
+                  onClick={onExportSaveJson}
+                  className="px-3 py-1.5 border border-[#22262f] hover:border-[#d6b87a] font-mono-tech text-[10px] uppercase text-[#e5e2d9] cursor-pointer"
+                >
+                  EXPORT SAVE JSON
+                </button>
+              )}
               {onExportAiMemory && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onExportAiMemory();
-                    setMemoryNotice('Exported AI memory profile as JSON.');
-                  }}
-                  className="flex items-center gap-1.5 rounded border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-100 hover:bg-sky-500/25 cursor-pointer"
+                  onClick={onExportAiMemory}
+                  className="px-3 py-1.5 border border-[#22262f] hover:border-[#d6b87a] font-mono-tech text-[10px] uppercase text-[#e5e2d9] cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Export AI Memory</span>
+                  EXPORT AI WEIGHTS
                 </button>
               )}
-
               {onResetAiMemory && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onResetAiMemory();
-                    setMemoryNotice('Predator AI memory and behavioral weights reset.');
-                  }}
-                  className="flex items-center gap-1.5 rounded border border-red-400/45 bg-red-500/15 px-3 py-1.5 text-xs text-red-200 hover:bg-red-500/28 cursor-pointer"
+                  onClick={onResetAiMemory}
+                  className="px-3 py-1.5 border border-[#22262f] hover:border-[#b93838] font-mono-tech text-[10px] uppercase text-[#989b9f] hover:text-[#e5e2d9] cursor-pointer"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Reset AI Memory</span>
+                  WIPE AI MEMORY
                 </button>
               )}
-
-              {onClearMemoryVault && (
+              <button
+                type="button"
+                onClick={onResetSettings}
+                className="px-3 py-1.5 border border-[#22262f] hover:border-[#d6b87a] font-mono-tech text-[10px] uppercase text-[#989b9f] hover:text-[#e5e2d9] cursor-pointer"
+              >
+                RESET SETTINGS
+              </button>
+              {onResetSaveData && (
                 <button
                   type="button"
                   onClick={() => {
-                    onClearMemoryVault();
-                    setMemoryNotice('Local Memory Artifact Vault unlinked and cleared.');
+                    if (!confirmResetSave) {
+                      setConfirmResetSave(true);
+                      return;
+                    }
+                    onResetSaveData();
+                    setConfirmResetSave(false);
                   }}
-                  className="flex items-center gap-1.5 rounded border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs text-white/80 hover:bg-white/[0.12] cursor-pointer"
+                  className="px-3 py-1.5 border border-[#3d2323] hover:border-[#b93838] font-mono-tech text-[10px] uppercase text-[#d98a8a] cursor-pointer"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Clear Memory Vault</span>
+                  {confirmResetSave ? 'CONFIRM WIPE SAVE' : 'RESET SAVE FILE'}
                 </button>
               )}
             </div>
 
-            {memoryNotice && (
-              <p className="font-vhs text-[11px] text-emerald-300">{memoryNotice}</p>
+            {desktopZipReady && (
+              <div className="pt-2 border-t border-[#1a1e26] flex items-center justify-between">
+                <span className="font-mono-tech text-[11px] text-[#989b9f]">
+                  WINDOWS x64 DESKTOP BUILD {desktopZipSizeMb ? `(${desktopZipSizeMb} MB)` : ''}
+                </span>
+                <a
+                  href={desktopZipUrl}
+                  download
+                  className="px-3 py-1.5 bg-[#d6b87a] text-[#07080a] font-mono-tech text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-[#e5ca92]"
+                >
+                  DOWNLOAD .EXE ZIP
+                </a>
+              </div>
             )}
           </div>
-        )}
-      </div>
-
-      {/* Footer: Reset Defaults + Direct Windows .EXE .ZIP Download */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-        <button
-          type="button"
-          onClick={onResetSettings}
-          className="flex items-center gap-1.5 rounded border border-white/12 bg-white/[0.03] px-2.5 py-1.5 text-xs text-white/65 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Reset Defaults</span>
-        </button>
-
-        {!isDesktopRuntime && desktopZip && (
-          <WindowsExeDownloadButton
-            desktopZip={desktopZip}
-            className="flex items-center gap-2 rounded border border-sky-400/55 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30 transition-colors"
-          />
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

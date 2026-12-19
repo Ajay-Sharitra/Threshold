@@ -288,6 +288,66 @@ const BIOME_LIGHTING: Record<BiomeType, BiomeLightingProfile> = {
     spotScale: 1.4,
     hazeOpacity: 0.045,
   },
+  research: {
+    fogColor: 0x070d12,
+    fogDensity: 0.031,
+    hemiSky: 0x99d6e6,
+    hemiGround: 0x121d24,
+    hemiInt: 0.17,
+    keyColor: 0x8ef0ff,
+    keyInt: 0.0,
+    envInt: 0.9,
+    spotScale: 1.35,
+    hazeOpacity: 0.036,
+  },
+  parking: {
+    fogColor: 0x090a0c,
+    fogDensity: 0.037,
+    hemiSky: 0xb8ad92,
+    hemiGround: 0x141517,
+    hemiInt: 0.13,
+    keyColor: 0xf0c778,
+    keyInt: 0.0,
+    envInt: 0.72,
+    spotScale: 1.34,
+    hazeOpacity: 0.042,
+  },
+  water_treatment: {
+    fogColor: 0x061013,
+    fogDensity: 0.039,
+    hemiSky: 0x7cb9c2,
+    hemiGround: 0x0e1c20,
+    hemiInt: 0.14,
+    keyColor: 0x6ce3db,
+    keyInt: 0.0,
+    envInt: 0.84,
+    spotScale: 1.32,
+    hazeOpacity: 0.052,
+  },
+  warehouse: {
+    fogColor: 0x0b0907,
+    fogDensity: 0.034,
+    hemiSky: 0xc9a374,
+    hemiGround: 0x1a1510,
+    hemiInt: 0.14,
+    keyColor: 0xffb85c,
+    keyInt: 0.0,
+    envInt: 0.78,
+    spotScale: 1.36,
+    hazeOpacity: 0.04,
+  },
+  theme_park: {
+    fogColor: 0x0e0812,
+    fogDensity: 0.036,
+    hemiSky: 0xd98ab8,
+    hemiGround: 0x1b1021,
+    hemiInt: 0.15,
+    keyColor: 0xff70a6,
+    keyInt: 0.0,
+    envInt: 0.82,
+    spotScale: 1.32,
+    hazeOpacity: 0.044,
+  },
 };
 
 /**
@@ -427,6 +487,17 @@ export class AtmosphericLightingRig {
   private readonly emergencyLightColor = new THREE.Color(0xff1e16);
 
   private flashlightPower = 1;
+  private qualityVolumetricEnabled = true;
+  private localizedBlackoutUntil = 0;
+
+  public setQualityTier(tier: 'low' | 'medium' | 'high' | 'ultra'): void {
+    this.qualityVolumetricEnabled = tier !== 'low';
+    this.dustPoints.visible = tier !== 'low';
+  }
+
+  public triggerLocalizedBlackout(elapsed: number, durationSec: number): void {
+    this.localizedBlackoutUntil = Math.max(this.localizedBlackoutUntil, elapsed + durationSec);
+  }
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, isSoftwareGl: boolean) {
     this.scene = scene;
@@ -599,6 +670,7 @@ export class AtmosphericLightingRig {
     erosionTintHex = 0x1a0e0c,
     neuralSpec: SynthesizedLevelBlueprint | null = null,
   ): { nearestFlickeringPos: THREE.Vector3 | null; nearestLightPos: THREE.Vector3 | null } {
+    const effectiveBlackout = blackoutActive || elapsed < this.localizedBlackoutUntil;
     const baseCfg = BIOME_LIGHTING[biome];
     const useNeural = biome === 'neural' && neuralSpec !== null;
     const cfgFogColor = useNeural ? neuralSpec.fogColorHex : baseCfg.fogColor;
@@ -632,7 +704,7 @@ export class AtmosphericLightingRig {
     this.keyLight.color.lerp(_tmpColor, colorAlpha);
     const erosionDim = 1 - e * 0.45;
     const targetKeyInt =
-      blackoutActive || cfgKeyInt <= 0.001
+      effectiveBlackout || cfgKeyInt <= 0.001
         ? 0.0
         : isAlarm
           ? 0.08
@@ -643,13 +715,13 @@ export class AtmosphericLightingRig {
     // 2. HDR Environment Reflection Intensity
     this.scene.environmentIntensity = THREE.MathUtils.damp(
       this.scene.environmentIntensity,
-      blackoutActive ? 0.05 : cfgEnvInt * (1 - e * 0.3),
+      effectiveBlackout ? 0.05 : cfgEnvInt * (1 - e * 0.3),
       3.5,
       dt,
     );
 
     // 3. Horizon-Matched Atmospheric Fog & Low-Key Indirect Bounce
-    if (blackoutActive) {
+    if (effectiveBlackout) {
       this.targetFogColor.setHex(0x010203);
     } else if (isAlarm) {
       this.targetFogColor.setHex(0x180303);
@@ -668,14 +740,14 @@ export class AtmosphericLightingRig {
       this.scene.background.copy(this.fog.color);
     }
 
-    const targetDensity = blackoutActive
+    const targetDensity = effectiveBlackout
       ? 0.095
       : isAlarm
         ? 0.052
         : cfgFogDensity + e * 0.018 + (isHostileZone ? 0.005 : 0);
     this.fog.density = THREE.MathUtils.damp(this.fog.density, targetDensity, 3.2, dt);
 
-    const targetHemi = blackoutActive
+    const targetHemi = effectiveBlackout
       ? 0.015
       : isAlarm
         ? 0.06
@@ -919,7 +991,7 @@ export class AtmosphericLightingRig {
     for (let i = 0; i < this.volumetricCones.length; i++) {
       const vc = this.volumetricCones[i];
       const entry = volCandidates[i];
-      if (!entry || blackoutActive || this.isSoftwareGl) {
+      if (!entry || effectiveBlackout || this.isSoftwareGl || !this.qualityVolumetricEnabled) {
         vc.mesh.visible = false;
         continue;
       }

@@ -399,6 +399,56 @@ const BIOME_TRAUMA_SCRIPTS: Record<BiomeType, Omit<TraumaScript, 'avoidedBiome'>
     whisperTaunts: ['The ceiling is closer than the floor.', 'Rotating monoliths are sealing your path.'],
     erosionTintHex: 0x170c24,
   },
+  research: {
+    phobia: 'scopophobia',
+    comfortBiome: 'research',
+    label: 'Site R-12 · Cleanroom Breach',
+    bleedBiome: 'hospital',
+    comfortLines: ['Lab Terminal: "Containment glass integrity nominal across Observation Wing."'],
+    traumaLines: ['Lab Terminal: "THE SPECIMEN IS STANDING BEHIND THE TWO-WAY MIRROR."'],
+    whisperTaunts: ['Look up at the observation gallery.', 'Every experiment here ended with locked doors.'],
+    erosionTintHex: 0x0a1c24,
+  },
+  parking: {
+    phobia: 'agoraphobia',
+    comfortBiome: 'parking',
+    label: 'Deck P-04 · Sublevel Concrete',
+    bleedBiome: 'metro',
+    comfortLines: ['Garage Intercom: "Exit ramp B is open. Please retain your ticket."'],
+    traumaLines: ['Garage Intercom: "ALL EXIT BARRIERS LOWERED. ENGINE IDLE DETECTED BEHIND YOU."'],
+    whisperTaunts: ['Every pillar hides a silhouette.', 'The ramp spirals downward forever.'],
+    erosionTintHex: 0x151410,
+  },
+  water_treatment: {
+    phobia: 'thalassophobia',
+    comfortBiome: 'water_treatment',
+    label: 'Plant W-08 · Flooded Intake',
+    bleedBiome: 'poolrooms',
+    comfortLines: ['Hydrology Console: "Pump turbines standing by on auxiliary pressure."'],
+    traumaLines: ['Hydrology Console: "OVERFLOW GATES OPENED. DO NOT START THE PUMPS—IT HEARS THEM."'],
+    whisperTaunts: ['The water is rising while you hesitate.', 'Something just slipped under the catwalk.'],
+    erosionTintHex: 0x081a1f,
+  },
+  warehouse: {
+    phobia: 'claustrophobia',
+    comfortBiome: 'warehouse',
+    label: 'Depot C-19 · High-Bay Cargo',
+    bleedBiome: 'industrial',
+    comfortLines: ['Manifest Printer: "Aisle 4 pallet inventory verified."'],
+    traumaLines: ['Manifest Printer: "SHIPPING CRATE 09 OPENED FROM THE INSIDE."'],
+    whisperTaunts: ['The crane rail moved above your aisle.', 'Boxes make loud cover when you push them.'],
+    erosionTintHex: 0x1c140c,
+  },
+  theme_park: {
+    phobia: 'monophobia',
+    comfortBiome: 'theme_park',
+    label: 'Midway T-05 · Closed Pavilion',
+    bleedBiome: 'playrooms',
+    comfortLines: ['PA Speaker: "Thank you for visiting Starlight Pavilion. Closing in five minutes."'],
+    traumaLines: ['PA Speaker: "THE CAROUSEL IS STILL RUNNING. NOBODY ELSE BOUGHT A TICKET."'],
+    whisperTaunts: ['The painted eyes follow you past the booths.', 'The ride gate just latched behind you.'],
+    erosionTintHex: 0x1c0d1f,
+  },
 };
 
 interface PersistedMemory {
@@ -436,6 +486,11 @@ function createZeroBiomeMap(): Record<BiomeType, number> {
     cavern: 0,
     apartments: 0,
     fracture: 0,
+    research: 0,
+    parking: 0,
+    water_treatment: 0,
+    warehouse: 0,
+    theme_park: 0,
   };
 }
 

@@ -6,12 +6,15 @@ import {
   BiomeType,
   InteractableItem,
   LightAnchor,
+  MissionGraph,
+  MissionNode,
   RampZone,
   SynthesizedLevelBlueprint,
   UpperFloorZone,
   VisualizerCellSnapshot,
   WallCollider,
 } from './types';
+import { edgeKey, SectorBlueprint, SectorRoomSpec } from './sectorBlueprint';
 import { createSessionEntropy, hashCellUnique, SeededRandom } from './prng';
 import { MaterialLibrary, SynthesizedMaterialPack } from './textures';
 import {
@@ -23,6 +26,25 @@ import {
   isNewArchitecturalBiome,
   NEW_BIOME_LABELS,
 } from './architectureModules';
+import {
+  buildSwingingSignAssembly,
+  EnvironmentalAnimator,
+} from './environmentalAnimator';
+import {
+  PhysicsMaterialPreset,
+  RigidBodyState,
+  UnifiedPhysicsWorld,
+} from './physicsWorld';
+import {
+  buildSemanticFurnitureGroup,
+  RoomSpatialQualityScore,
+  SemanticRoomPlanner,
+  STORYTELLING_PROP_CATALOG,
+} from './semanticPlacement';
+import {
+  buildArticulatedShoppingCart,
+  ShoppingCartController,
+} from './shoppingCartSystem';
 import {
   buildArcadeStarAlcove,
   buildArchitecturalArchwayWall,
@@ -139,6 +161,11 @@ export const ALL_BIOMES: BiomeType[] = [
   'cavern',
   'apartments',
   'fracture',
+  'research',
+  'parking',
+  'water_treatment',
+  'warehouse',
+  'theme_park',
 ];
 
 type HouseRoomType = 'hallway' | 'bedroom' | 'kitchen' | 'dining' | 'living' | 'stairs';
@@ -175,6 +202,8 @@ export interface CellRecord {
   mannequins: THREE.Group[];
   disposableMaterials: THREE.Material[];
   shiftAnimProgress: number;
+  debugGroup?: THREE.Group;
+  qualityScore?: RoomSpatialQualityScore;
 }
 
 function createVolumetricShaftMaterial(colorHex: number, opacity: number): THREE.ShaderMaterial {
@@ -234,6 +263,17 @@ export class InfiniteLiminalWorld {
   public readonly rotatingParts: Array<{ obj: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }> = [];
   public readonly gravityZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   public readonly submergedZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; cold: boolean }> = [];
+  // THRESHOLD APOCALYPSE — PART 1 OF 3 (THE WORLD REBORN)
+  public readonly physics = new UnifiedPhysicsWorld();
+  public readonly envAnimator = new EnvironmentalAnimator();
+  public readonly carts = new Map<string, ShoppingCartController>();
+  public readonly cartRoot = new THREE.Group();
+  public readonly dynamicPropsRoot = new THREE.Group();
+  private readonly cartCellOwner = new Map<string, string>();
+  private readonly dynamicPropCellOwner = new Map<string, string>();
+  public readonly dynamicPropInteractables = new Map<string, InteractableItem>();
+  public placementDebugVisible = false;
+  public cartTestArenaActive = false;
 
   private readonly mallShaftMat: THREE.ShaderMaterial;
   private readonly mallShaftGeo: THREE.CylinderGeometry;
@@ -293,6 +333,20 @@ export class InfiniteLiminalWorld {
   private exitGateMesh: THREE.Group | null = null;
   private exitGateInteractable: InteractableItem | null = null;
 
+  // THRESHOLD APOCALYPSE PART 1: Procedural Architectural Blueprint & Mission Graph State
+  public activeBlueprint: SectorBlueprint | null = null;
+  public activeMission: MissionGraph | null = null;
+  private readonly missionNodeMeshes = new Map<string, THREE.Group>();
+  private readonly dynamicFloodPlanes: Array<{
+    mesh: THREE.Mesh;
+    cellKey: string;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  }> = [];
+  public currentWaterLevelM = 0;
+
   private lastCenterX = Number.NaN;
   private lastCenterZ = Number.NaN;
   private lastVisitedKey = '';
@@ -320,6 +374,11 @@ export class InfiniteLiminalWorld {
    */
   public loadChapter(chapterIndex: number): { dest: THREE.Vector3; chapter: ChapterDefinition } {
     const safeIdx = Math.max(0, Math.min(CAMPAIGN_CHAPTERS.length - 1, chapterIndex));
+    this.activeBlueprint = null;
+    this.activeMission = null;
+    this.missionNodeMeshes.clear();
+    this.dynamicFloodPlanes.length = 0;
+    this.currentWaterLevelM = 0;
     this.campaignMode = true;
     this.activeChapterIndex = safeIdx;
     this.biomePreference = 'seamless';
@@ -437,12 +496,134 @@ export class InfiniteLiminalWorld {
     return true;
   }
 
+  /**
+   * Starts a Part 1 Procedural Expedition Sector backed by a validated SectorBlueprint
+   * and an interconnected MissionGraph (16 objective families, 20+ architectural worlds).
+   */
+  public startProceduralMission(
+    mission: MissionGraph,
+    blueprint: SectorBlueprint,
+    initialWaterLevelM = 0,
+  ): { dest: THREE.Vector3 } {
+    this.campaignMode = false;
+    this.activeMission = mission;
+    this.activeBlueprint = blueprint;
+    this.biomePreference = 'seamless';
+    this.activeLevelBiome = mission.biome;
+    this.setWorldSeed(mission.seed);
+    this.currentWaterLevelM = initialWaterLevelM;
+
+    this.completedObjectives.clear();
+    this.collectedSupplies.clear();
+    this.exitUnlocked = false;
+    this.objectiveMeshes.clear();
+    this.supplyMeshes.clear();
+    this.missionNodeMeshes.clear();
+    this.dynamicFloodPlanes.length = 0;
+    this.exitGateMesh = null;
+    this.exitGateInteractable = null;
+    this.visitCounts.clear();
+    this.recentCellMutations.clear();
+
+    if (mission.biome === 'neural') {
+      this.ensureNeuralBlueprint();
+    }
+
+    for (const [key, cell] of this.cells.entries()) {
+      this.disposeCell(cell);
+      this.cells.delete(key);
+    }
+    this.edgeOpen.clear();
+
+    this.originCellX = 0;
+    this.originCellZ = 0;
+    this.forcedReturnDoorCellKey = null;
+
+    const dest = new THREE.Vector3(0, 1.66, 1.8);
+    this.lastCenterX = Number.NaN;
+    this.lastCenterZ = Number.NaN;
+    this.updateAround(dest, true);
+    return { dest };
+  }
+
+  public clearProceduralMission(): void {
+    this.activeBlueprint = null;
+    this.activeMission = null;
+    this.missionNodeMeshes.clear();
+    this.dynamicFloodPlanes.length = 0;
+    this.currentWaterLevelM = 0;
+  }
+
+  public getRoomSpecAtWorld(worldX: number, worldZ: number): SectorRoomSpec | undefined {
+    if (!this.activeBlueprint) return undefined;
+    const dx = Math.round(worldX / CELL_SIZE) - this.originCellX;
+    const dz = Math.round(worldZ / CELL_SIZE) - this.originCellZ;
+    return this.activeBlueprint.rooms.get(`${dx},${dz}`);
+  }
+
+  public markMissionNodeCompleted(nodeId: string): void {
+    const mesh = this.missionNodeMeshes.get(nodeId);
+    if (mesh) {
+      const beaconMat = mesh.userData.beaconMat as THREE.MeshStandardMaterial | undefined;
+      if (beaconMat) {
+        beaconMat.color.setHex(0x10b981);
+        beaconMat.emissive.setHex(0x10b981);
+        beaconMat.emissiveIntensity = 3.8;
+      }
+      const lever = mesh.userData.leverPivot as THREE.Group | undefined;
+      if (lever) lever.rotation.x = -0.58;
+    }
+    for (const cell of this.cells.values()) {
+      for (const item of cell.interactables) {
+        if (item.missionNodeId === nodeId) {
+          item.triggered = true;
+        }
+      }
+    }
+  }
+
+  public updateDynamicWaterLevel(waterLevelM: number): void {
+    this.currentWaterLevelM = Math.max(0, waterLevelM);
+    for (let i = 0; i < this.dynamicFloodPlanes.length; i++) {
+      const entry = this.dynamicFloodPlanes[i];
+      entry.mesh.visible = this.currentWaterLevelM > 0.03;
+      entry.mesh.position.y = Math.max(0.02, this.currentWaterLevelM);
+    }
+  }
+
+  public getMissionCompassTarget(playerPos: THREE.Vector3): {
+    worldX: number;
+    worldZ: number;
+    distM: number;
+    label: string;
+  } | null {
+    if (!this.activeMission) return null;
+    const candidates = this.activeMission.nodes.filter((n) => n.active && !n.completed);
+    if (candidates.length === 0) return null;
+    // Prefer primary active nodes before optional discoveries
+    const primary = candidates.filter((n) => !n.optional);
+    const pool = primary.length > 0 ? primary : candidates;
+    let best: { worldX: number; worldZ: number; distM: number; label: string } | null = null;
+    for (const node of pool) {
+      const wx = (this.originCellX + node.dx) * CELL_SIZE;
+      const wz = (this.originCellZ + node.dz) * CELL_SIZE;
+      const distM = Math.hypot(wx - playerPos.x, wz - playerPos.z);
+      if (!best || distM < best.distM) {
+        best = { worldX: wx, worldZ: wz, distM, label: node.title };
+      }
+    }
+    return best;
+  }
+
   public getNearestActiveObjectiveTarget(playerPos: THREE.Vector3): {
     worldX: number;
     worldZ: number;
     distM: number;
     label: string;
   } | null {
+    if (this.activeMission) {
+      return this.getMissionCompassTarget(playerPos);
+    }
     if (!this.campaignMode) return null;
     const chapter = this.getCurrentChapter();
 
@@ -564,6 +745,8 @@ export class InfiniteLiminalWorld {
       this.poolReflector = null;
     }
 
+    this.root.add(this.cartRoot);
+    this.root.add(this.dynamicPropsRoot);
     this.setupTransitionTunnelForRegion(0, 0, this.activeLevelBiome);
   }
 
@@ -596,6 +779,14 @@ export class InfiniteLiminalWorld {
   }
 
   public getHazardAt(wx: number, wz: number): { submerged: boolean; cold: boolean } {
+    if (this.currentWaterLevelM > 0.28) {
+      for (let i = 0; i < this.dynamicFloodPlanes.length; i++) {
+        const z = this.dynamicFloodPlanes[i];
+        if (wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ) {
+          return { submerged: true, cold: this.activeLevelBiome === 'water_treatment' || this.activeLevelBiome === 'cavern' };
+        }
+      }
+    }
     for (let i = 0; i < this.submergedZones.length; i++) {
       const z = this.submergedZones[i];
       if (wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ) {
@@ -618,14 +809,244 @@ export class InfiniteLiminalWorld {
     return { submerged: false, cold: false };
   }
 
+  public spawnShoppingCart(
+    id: string,
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    yaw: number,
+    cellKey = 'arena',
+  ): ShoppingCartController {
+    const existing = this.carts.get(id);
+    if (existing) return existing;
+
+    const rig = buildArticulatedShoppingCart(this.mats.aoContactShadow);
+    rig.root.position.set(worldX, worldY, worldZ);
+    rig.root.rotation.y = yaw;
+    this.cartRoot.add(rig.root);
+
+    const body = this.physics.addDynamicBody({
+      id: `phys_${id}`,
+      label: 'Shopping Cart',
+      category: 'articulated_object',
+      preset: 'metal_cart',
+      x: worldX,
+      y: worldY,
+      z: worldZ,
+      yaw,
+      mesh: rig.root,
+    });
+
+    const controller = new ShoppingCartController(id, rig, body);
+    this.carts.set(id, controller);
+    this.cartCellOwner.set(id, cellKey);
+    return controller;
+  }
+
+  public spawnDynamicProp(
+    id: string,
+    label: string,
+    preset: 'plastic_bottle' | 'loose_box' | 'chair' | 'crate',
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    yaw: number,
+    cellKey = 'arena',
+  ): RigidBodyState {
+    const existing = this.physics.bodies.get(id);
+    if (existing) return existing;
+
+    const meshGroup = new THREE.Group();
+    meshGroup.name = `dyn_${id}`;
+
+    if (preset === 'plastic_bottle') {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x9bd7e8,
+        roughness: 0.18,
+        metalness: 0.08,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const capMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.48, metalness: 0.04 });
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.058, 0.22, 10), mat);
+      cyl.position.y = 0.11;
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.05, 0.045, 10), mat);
+      neck.position.y = 0.24;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.025, 8), capMat);
+      cap.position.y = 0.27;
+      meshGroup.add(cyl, neck, cap);
+    } else if (preset === 'loose_box') {
+      const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.3, 0.36), this.archMats.crateIndustrial);
+      boxMesh.position.y = 0.15;
+      const tape = new THREE.Mesh(
+        new THREE.BoxGeometry(0.37, 0.025, 0.07),
+        new THREE.MeshStandardMaterial({ color: 0xd9c29c, roughness: 0.65 }),
+      );
+      tape.position.y = 0.295;
+      meshGroup.add(boxMesh, tape);
+    } else if (preset === 'chair') {
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.06, 0.46), this.mats.houseWoodFloor);
+      seat.position.y = 0.46;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.46, 0.05), this.mats.houseWoodFloor);
+      back.position.set(0, 0.72, -0.21);
+      meshGroup.add(seat, back);
+      for (const lx of [-0.2, 0.2]) {
+        for (const lz of [-0.19, 0.19]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.45, 0.045), this.archMats.pipeMetal);
+          leg.position.set(lx, 0.225, lz);
+          meshGroup.add(leg);
+        }
+      }
+    } else {
+      const crateMesh = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.92, 0.92), this.archMats.crateIndustrial);
+      crateMesh.position.y = 0.46;
+      meshGroup.add(crateMesh);
+    }
+
+    meshGroup.position.set(worldX, worldY, worldZ);
+    meshGroup.rotation.y = yaw;
+    this.dynamicPropsRoot.add(meshGroup);
+
+    const body = this.physics.addDynamicBody({
+      id,
+      label,
+      category: preset === 'crate' || preset === 'chair' ? 'interactive_object' : 'dynamic_prop',
+      preset: preset as PhysicsMaterialPreset,
+      x: worldX,
+      y: worldY,
+      z: worldZ,
+      yaw,
+      mesh: meshGroup,
+    });
+
+    const canPickUp = preset === 'plastic_bottle' || preset === 'loose_box';
+    const item: InteractableItem = {
+      id: `dyn_int_${id}`,
+      position: new THREE.Vector3(worldX, worldY + (canPickUp ? 0.25 : 0.65), worldZ),
+      kind: canPickUp ? 'pickup_prop' : 'pushable_crate',
+      prompt: canPickUp ? `[E] Pick up ${label}` : `[E] Shove ${label} (Physics)`,
+      inspectText: canPickUp
+        ? `Picked up ${label}. Press [E] near a shopping cart to load cargo, [E] to drop, or [G] to throw.`
+        : `You shove the ${label.toLowerCase()} with physical weight.`,
+      mesh: meshGroup,
+      physicsBodyId: id,
+      propPreset: preset,
+    };
+
+    this.dynamicPropInteractables.set(id, item);
+    this.dynamicPropCellOwner.set(id, cellKey);
+    return body;
+  }
+
+  public clearAllDynamicPhysics(): void {
+    for (const cart of this.carts.values()) {
+      this.cartRoot.remove(cart.rig.root);
+      cart.rig.dispose();
+    }
+    this.carts.clear();
+    this.cartCellOwner.clear();
+
+    for (const item of this.dynamicPropInteractables.values()) {
+      if (item.mesh) this.dynamicPropsRoot.remove(item.mesh);
+    }
+    this.dynamicPropInteractables.clear();
+    this.dynamicPropCellOwner.clear();
+    this.physics.clearAll();
+    this.envAnimator.clearAll();
+  }
+
+  public setPlacementDebugVisible(visible: boolean): void {
+    this.placementDebugVisible = visible;
+    for (const cell of this.cells.values()) {
+      if (cell.debugGroup) {
+        cell.debugGroup.visible = visible;
+      }
+    }
+  }
+
+  public getRoomQualityAt(worldX: number, worldZ: number): number | null {
+    const cell = this.getCellAtWorld(worldX, worldZ);
+    return cell?.qualityScore?.overall ?? null;
+  }
+
+  public getActiveStaticColliders(): WallCollider[] {
+    const out: WallCollider[] = [];
+    for (const cell of this.cells.values()) {
+      for (let i = 0; i < cell.colliders.length; i++) {
+        out.push(cell.colliders[i]);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Dedicated Shopping Cart Physics & Animation Test Arena:
+   * Spawns a clean, brightly lit 3x3 Supermarket floor with 2 articulated shopping carts right ahead,
+   * shelving aisles, checkout counter, dynamic chairs, and pickupable cartons & water bottles to load into carts!
+   */
+  public loadCartTestArena(): { dest: THREE.Vector3 } {
+    this.clearAllDynamicPhysics();
+    this.cartTestArenaActive = true;
+    this.activeBlueprint = null;
+    this.activeMission = null;
+    this.campaignMode = false;
+    this.biomePreference = 'supermarket';
+    this.activeLevelBiome = 'supermarket';
+    this.originCellX = 0;
+    this.originCellZ = 0;
+
+    for (const [key, cell] of this.cells.entries()) {
+      this.disposeCell(cell);
+      this.cells.delete(key);
+    }
+    this.edgeOpen.clear();
+
+    // Open a clean 3x3 supermarket hall around (0, 0) for wide turning, reversing, and collision tests
+    for (let cx = -1; cx <= 1; cx++) {
+      for (let cz = -1; cz <= 1; cz++) {
+        if (cx < 1) this.edgeOpen.set(edgeKey(cx, cz, cx + 1, cz), true);
+        if (cz < 1) this.edgeOpen.set(edgeKey(cx, cz, cx, cz + 1), true);
+      }
+    }
+
+    const dest = new THREE.Vector3(0, 0, 1.2);
+    this.updateAround(dest, true);
+
+    // Spawn 2 articulated shopping carts cleanly aligned right in front of the player
+    this.spawnShoppingCart('arena_cart_primary', 0, 0, -2.4, Math.PI, 'arena');
+    this.spawnShoppingCart('arena_cart_secondary', 2.2, 0, -2.6, Math.PI * 0.85, 'arena');
+
+    // Spawn dynamic loose cargo boxes, plastic bottles, and chairs to test pickup, throwing, cart-loading & impacts
+    this.spawnDynamicProp('arena_box_1', 'Supply Carton', 'loose_box', -1.45, 0, -2.0, 0.2, 'arena');
+    this.spawnDynamicProp('arena_box_2', 'Canned Goods Box', 'loose_box', -1.85, 0, -2.45, -0.35, 'arena');
+    this.spawnDynamicProp('arena_bottle_1', 'Water Bottle', 'plastic_bottle', -1.2, 0, -2.65, 0, 'arena');
+    this.spawnDynamicProp('arena_bottle_2', 'Soda Bottle', 'plastic_bottle', -1.55, 0, -2.85, 0.5, 'arena');
+    this.spawnDynamicProp('arena_chair_1', 'Breakroom Chair', 'chair', 2.4, 0, -5.2, 0.4, 'arena');
+    this.spawnDynamicProp('arena_crate_1', 'Heavy Freight Crate', 'crate', -2.4, 0, -5.8, 0, 'arena');
+
+    return { dest: new THREE.Vector3(0, 0, 1.2) };
+  }
+
   public pushPhysicalObject(item: InteractableItem, dirX: number, dirZ: number): boolean {
-    if (!item.mesh) return false;
     const len = Math.hypot(dirX, dirZ) || 1;
-    const stepX = (dirX / len) * 0.95;
-    const stepZ = (dirZ / len) * 0.95;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+
+    // Unified Physics path: apply realistic weighted impulse instead of teleporting!
+    if (item.physicsBodyId) {
+      const body = this.physics.bodies.get(item.physicsBodyId);
+      if (body) {
+        const impulseMag = body.massKg * 2.45;
+        this.physics.applyImpulse(body, nx * impulseMag, 0, nz * impulseMag);
+        return true;
+      }
+    }
+
+    if (!item.mesh) return false;
+    const stepX = nx * 0.42;
+    const stepZ = nz * 0.42;
     const nextWorldX = item.position.x + stepX;
     const nextWorldZ = item.position.z + stepZ;
-    // Basic wall collision check so pushed objects never clip through walls
     for (const cell of this.cells.values()) {
       for (const c of cell.colliders) {
         if (
@@ -1327,6 +1748,19 @@ export class InfiniteLiminalWorld {
       return this.edgeOpen.get(key)!;
     }
 
+    // PART 1 PROCEDURAL SECTOR BLUEPRINT ROUTING:
+    // Strictly honors the BFS-verified, multi-loop architectural floorplan graph so every
+    // mission room, stairwell, pump room, security room, and extraction hall is 100% reachable.
+    if (this.activeBlueprint) {
+      const dx1 = cx1 - this.originCellX;
+      const dz1 = cz1 - this.originCellZ;
+      const dx2 = cx2 - this.originCellX;
+      const dz2 = cz2 - this.originCellZ;
+      const open = this.activeBlueprint.edges.has(edgeKey(dx1, dz1, dx2, dz2));
+      this.edgeOpen.set(key, open);
+      return open;
+    }
+
     // ORGANISED CAMPAIGN FLOORPLAN RULE:
     // Each chapter is a crisp, navigable multi-wing architectural complex with solid outer
     // perimeter walls, a straight Central Spine (dx=0, dz=0..-4), and guaranteed cross-hallways
@@ -1894,6 +2328,51 @@ export class InfiniteLiminalWorld {
         }
       }
     }
+    // Also evaluate live articulated shopping carts (even after they roll across cell boundaries!)
+    for (const cart of this.carts.values()) {
+      const rx = cart.body.position.x - playerPos.x;
+      const ry = cart.body.position.y + 0.72 - playerPos.y;
+      const rz = cart.body.position.z - playerPos.z;
+      const dist = Math.hypot(rx, ry * 0.6, rz);
+      if (dist > Math.min(maxDist, 2.9)) continue;
+      const dot = (rx * cameraForward.x + rz * cameraForward.z) / Math.max(0.01, Math.hypot(rx, rz));
+      if (dot < 0.35 && dist > 1.55) continue;
+      const score = dist - dot * 0.85;
+      if (score < bestScore) {
+        bestScore = score;
+        best = {
+          id: `cart_int_${cart.id}`,
+          position: new THREE.Vector3(cart.body.position.x, cart.body.position.y + 0.85, cart.body.position.z),
+          kind: 'shopping_cart',
+          prompt: cart.playerAttached
+            ? '[E] Release Shopping Cart'
+            : `[E] Push Shopping Cart (${cart.cargo.length}/6 cargo · ${(cart.body.massKg + cart.body.extraCargoMassKg).toFixed(1)}kg)`,
+          inspectText: 'You grip the cold red tubular steel handle bar. The swivel casters click against the floor.',
+          mesh: cart.rig.root,
+          cartId: cart.id,
+        };
+      }
+    }
+
+    // Also evaluate live dynamic pickupable/pushable physics props
+    for (const [bodyId, item] of this.dynamicPropInteractables.entries()) {
+      const body = this.physics.bodies.get(bodyId);
+      if (!body || body.heldByPlayer || body.carriedInCartId) continue;
+      item.position.set(body.position.x, body.position.y + 0.35, body.position.z);
+      const rx = item.position.x - playerPos.x;
+      const ry = item.position.y - playerPos.y;
+      const rz = item.position.z - playerPos.z;
+      const dist = Math.hypot(rx, ry * 0.6, rz);
+      if (dist > Math.min(maxDist, 2.7)) continue;
+      const dot = (rx * cameraForward.x + rz * cameraForward.z) / Math.max(0.01, Math.hypot(rx, rz));
+      if (dot < 0.35 && dist > 1.35) continue;
+      const score = dist - dot * 0.8;
+      if (score < bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+
     return best;
   }
 
@@ -1911,15 +2390,59 @@ export class InfiniteLiminalWorld {
     return list;
   }
 
-  public getOpenNeighbors(cx: number, cz: number): Array<{ cx: number; cz: number; dx: number; dz: number }> {
+  public getOpenNeighbors(
+    cx: number,
+    cz: number,
+  ): Array<{ cx: number; cz: number; dx: number; dz: number; floor: number }> {
     const dirs: Array<[number, number]> = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-    const open: Array<{ cx: number; cz: number; dx: number; dz: number }> = [];
+    const open: Array<{ cx: number; cz: number; dx: number; dz: number; floor: number }> = [];
     for (const [dx, dz] of dirs) {
-      if (this.isEdgeOpen(cx, cz, cx + dx, cz + dz)) {
-        open.push({ cx: cx + dx, cz: cz + dz, dx, dz });
+      const nx = cx + dx;
+      const nz = cz + dz;
+      if (this.isEdgeOpen(cx, cz, nx, nz)) {
+        const nCell = this.cells.get(this.cellKey(nx, nz));
+        const floor = nCell && (nCell.upperFloors.length > 0 || nCell.ramps.length > 0) ? 1 : 0;
+        open.push({ cx: nx, cz: nz, dx, dz, floor });
       }
     }
     return open;
+  }
+
+  /**
+   * Counts architectural wall crossings between two world XZ points using grid-cell boundary
+   * stepping. Feeds real wall occlusion to both Predator hearing and Web Audio low-pass filtering.
+   */
+  public countWallsBetween(ax: number, az: number, bx: number, bz: number): number {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.2) return 0;
+
+    let walls = 0;
+    const steps = Math.max(2, Math.min(24, Math.ceil(dist / 2.2)));
+    let prevCx = Math.round(ax / CELL_SIZE);
+    let prevCz = Math.round(az / CELL_SIZE);
+
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const cx = Math.round((ax + dx * t) / CELL_SIZE);
+      const cz = Math.round((az + dz * t) / CELL_SIZE);
+      if (cx === prevCx && cz === prevCz) continue;
+
+      const stepDx = cx - prevCx;
+      const stepDz = cz - prevCz;
+      if (Math.abs(stepDx) + Math.abs(stepDz) === 1) {
+        if (!this.isEdgeOpen(prevCx, prevCz, cx, cz)) walls++;
+      } else {
+        // Diagonal boundary transition: check both orthogonal corner edges
+        const edgeA = this.isEdgeOpen(prevCx, prevCz, cx, prevCz) && this.isEdgeOpen(cx, prevCz, cx, cz);
+        const edgeB = this.isEdgeOpen(prevCx, prevCz, prevCx, cz) && this.isEdgeOpen(prevCx, cz, cx, cz);
+        if (!edgeA && !edgeB) walls++;
+      }
+      prevCx = cx;
+      prevCz = cz;
+    }
+    return walls;
   }
 
   /**
@@ -2054,6 +2577,9 @@ export class InfiniteLiminalWorld {
       const openE = this.isEdgeOpen(cx, cz, cx + 1, cz);
       const openW = this.isEdgeOpen(cx, cz, cx - 1, cz);
 
+      let evaluatedQuality: RoomSpatialQualityScore | undefined;
+      let evaluatedDebugGroup: THREE.Group | undefined;
+
       buildNewArchitecturalCell(biome, {
         cx,
         cz,
@@ -2078,6 +2604,18 @@ export class InfiniteLiminalWorld {
         gravityZones: this.gravityZones,
         submergedZones: this.submergedZones,
         descentMode: this.descentMode,
+        envAnimator: this.envAnimator,
+        placementDebugVisible: this.placementDebugVisible,
+        spawnCart: (id, x, y, z, yaw, ownerKey) => {
+          this.spawnShoppingCart(id, x, y, z, yaw, ownerKey);
+        },
+        spawnDynamicProp: (id, label, preset, x, y, z, yaw, ownerKey) => {
+          this.spawnDynamicProp(id, label, preset, x, y, z, yaw, ownerKey);
+        },
+        onCellQualityEvaluated: (score, dbg) => {
+          evaluatedQuality = score;
+          evaluatedDebugGroup = dbg;
+        },
       });
 
       // Add a seamless threshold door on dead-end walls occasionally so player can bridge between all 21 worlds!
@@ -2129,6 +2667,28 @@ export class InfiniteLiminalWorld {
         });
       }
 
+      if (this.activeBlueprint) {
+        this.attachBlueprintCellFeatures(
+          cx,
+          cz,
+          wx,
+          wz,
+          height,
+          openN,
+          openS,
+          openE,
+          openW,
+          rng,
+          group,
+          colliders,
+          interactables,
+          lights,
+          ramps,
+          upperFloors,
+          disposableMaterials,
+        );
+      }
+
       return {
         key,
         cx,
@@ -2148,6 +2708,8 @@ export class InfiniteLiminalWorld {
         mannequins,
         disposableMaterials,
         shiftAnimProgress: animateRise ? 0 : 1,
+        debugGroup: evaluatedDebugGroup,
+        qualityScore: evaluatedQuality,
       };
     }
 
@@ -3236,14 +3798,36 @@ export class InfiniteLiminalWorld {
         }
       }
     } else if (isSupermarket) {
-      // Vast abandoned supermarket: lone dangling ceiling power cord + distant empty counter + twin shelving aisles!
+      // Semantic Supermarket Architecture: checkout counter zone, cart collection bays, shelving aisles, swinging aisle signs!
       const isCordCell = cx === this.originCellX && cz === this.originCellZ - 2;
       const isCounterCell = cx === this.originCellX && cz === this.originCellZ - 4;
+      const smPlanner = new SemanticRoomPlanner({
+        cellKey: key,
+        cx,
+        cz,
+        worldX: wx,
+        worldZ: wz,
+        biome: 'supermarket',
+        roomType: isCounterCell ? 'checkout_hall' : 'grocery_aisle',
+        width: CELL_SIZE,
+        depth: CELL_SIZE,
+        floorElevation: 0,
+        ceilingHeight: height,
+        wallThickness: WALL_THICKNESS,
+        openN,
+        openS,
+        openE,
+        openW,
+        hasStairs: false,
+        centerSetpieceAllowed: false,
+      });
+
       if (isCordCell || isCounterCell) {
         const smProps = buildSupermarketProps(this.mats, this.geo, height, isCordCell, isCounterCell);
         group.add(smProps);
         if (isCounterCell) {
           addColliderLocal(0, -2.6, 4.8, 0.9);
+          smPlanner.registerExistingObstacle('sm_counter', 'Service Counter', 0, -2.6, 4.8, 1.1, 0.9, false);
           const intercom = buildComfortVoiceProp(this.mats, this.geo, 'intercom', erosion01);
           intercom.position.set(1.6, 0, -1.9);
           trackDisposable(intercom);
@@ -3269,7 +3853,72 @@ export class InfiniteLiminalWorld {
           shelf.position.set(sx, 0, 0);
           group.add(shelf);
           addColliderLocal(sx, 0, 1.15, 5.25);
+          smPlanner.registerExistingObstacle(`shelf_${sx}`, 'Grocery Shelving', sx, 0, 1.15, 2.2, 5.25, false);
         }
+      } else if (cx === this.originCellX && cz === this.originCellZ - 1 && !this.cartTestArenaActive) {
+        // Checkout lane composition + articulated shopping cart ready in the cart return lane!
+        const checkout = buildSemanticFurnitureGroup('supermarket_checkout', {
+          wood: this.mats.houseWoodFloor,
+          metal: this.archMats.ductGalvanized,
+          accent: this.archMats.keypadPanel,
+          fabric: this.mats.hallwayCarpet,
+          dark: this.archMats.pipeMetal,
+          glass: this.mats.skylightGlass,
+        });
+        checkout.group.position.set(-2.35, 0, -1.8);
+        checkout.group.rotation.y = Math.PI * 0.5;
+        group.add(checkout.group);
+        addColliderLocal(-2.35, -1.8, 0.95, 2.25);
+        smPlanner.registerExistingObstacle('sm_checkout', 'Checkout Lane', -2.35, -1.8, 0.95, 2.2, 2.25, false);
+      }
+
+      // Spawn articulated shopping carts strictly in validated corner/cart_collection zones (never center-of-room!)
+      if (!this.cartTestArenaActive && ((cx === this.originCellX && cz === this.originCellZ - 1) || rng.chance(0.32))) {
+        const cartPlace = smPlanner.tryPlaceProp(
+          {
+            id: `sm_cart_${key}`,
+            label: 'Shopping Cart',
+            category: 'interactive_equipment',
+            preferredZones: ['cart_collection', 'corner_zone', 'wall_zone'],
+            width: 0.72,
+            height: 1.02,
+            depth: 1.12,
+            clearancePad: 0.28,
+            blocksNavigation: false,
+          },
+          rng,
+        );
+        if (cartPlace.accepted && cartPlace.record) {
+          this.spawnShoppingCart(
+            `sm_cart_${key}`,
+            wx + cartPlace.record.localX,
+            0,
+            wz + cartPlace.record.localZ,
+            cartPlace.record.yaw,
+            key,
+          );
+        }
+      }
+
+      // Swinging overhead supermarket aisle sign
+      if (!isOriginCell && rng.chance(0.55)) {
+        const sign = buildSwingingSignAssembly(this.archMats.pipeMetal, this.mats.schoolLabSign, 1.65, 0.38);
+        sign.root.position.set(0, height, 0);
+        group.add(sign.root);
+        this.envAnimator.register({
+          cellKey: key,
+          kind: 'swinging_sign',
+          obj: sign.swingPivot,
+          baseX: 0,
+          baseY: height,
+          baseZ: 0,
+          speed: rng.range(0.85, 1.45),
+          amplitude: rng.range(0.04, 0.085),
+          phase: rng.range(0, Math.PI * 2),
+          floorY: 0,
+          ceilingY: height,
+          requiresPower: false,
+        });
       }
     } else if (isSchool) {
       if (schoolRoomType === 'corridor' && Math.abs(cz) % 2 === 1) {
@@ -3457,15 +4106,68 @@ export class InfiniteLiminalWorld {
         group.add(lamp);
       }
     } else if (isBackrooms && !isOriginCell && !isNarrowBackroomsNS && !isNarrowBackroomsEW && !this.isStairwellCell(cx, cz, biome) && rng.chance(0.18)) {
+      const brPlanner = new SemanticRoomPlanner({
+        cellKey: key,
+        cx,
+        cz,
+        worldX: wx,
+        worldZ: wz,
+        biome: 'backrooms',
+        roomType: 'open_hall',
+        width: CELL_SIZE,
+        depth: CELL_SIZE,
+        floorElevation: 0,
+        ceilingHeight: height,
+        wallThickness: WALL_THICKNESS,
+        openN,
+        openS,
+        openE,
+        openW,
+        hasStairs: false,
+        centerSetpieceAllowed: false,
+      });
       if (rng.chance(0.45)) {
-        const vend = buildVendingMachine(this.mats, this.geo);
-        vend.position.set(2.4, 0, -2.4);
-        group.add(vend);
-        addColliderLocal(2.4, -2.4, 1.1, 0.8);
+        const res = brPlanner.tryPlaceProp(
+          {
+            id: `vend_${key}`,
+            label: 'Vending Machine',
+            category: 'floor_mounted',
+            preferredZones: ['wall_zone', 'corner_zone'],
+            width: 1.1,
+            height: 2.0,
+            depth: 0.85,
+            clearancePad: 0.22,
+            blocksNavigation: true,
+          },
+          rng,
+        );
+        if (res.accepted && res.record) {
+          const vend = buildVendingMachine(this.mats, this.geo);
+          vend.position.set(res.record.localX, 0, res.record.localZ);
+          vend.rotation.y = res.record.yaw;
+          group.add(vend);
+          colliders.push(brPlanner.toWorldCollider(res.record));
+        }
       } else {
-        const cone = buildCautionCone(this.mats, this.geo);
-        cone.position.set(rng.range(-1.4, 1.4), 0, rng.range(-1.4, 1.4));
-        group.add(cone);
+        const res = brPlanner.tryPlaceProp(
+          {
+            id: `cone_${key}`,
+            label: 'Caution Cone',
+            category: 'corner_mounted',
+            preferredZones: ['corner_zone', 'wall_zone'],
+            width: 0.45,
+            height: 0.72,
+            depth: 0.45,
+            clearancePad: 0.14,
+            blocksNavigation: false,
+          },
+          rng,
+        );
+        if (res.accepted && res.record) {
+          const cone = buildCautionCone(this.mats, this.geo);
+          cone.position.set(res.record.localX, 0, res.record.localZ);
+          group.add(cone);
+        }
       }
     } else if (isNeural && nSpec && nMats && !isOriginCell) {
       if (rng.chance(0.56)) {
@@ -3501,6 +4203,76 @@ export class InfiniteLiminalWorld {
           undefined,
           'neural',
         );
+      }
+    }
+
+    // =========================================================================
+    // 5A-PART3. SEMANTIC STORYTELLING PROP PASS (strictly wall/corner anchored, zero center clutter)
+    // =========================================================================
+    if (!isOriginCell && !this.isStairwellCell(cx, cz, biome) && !isPool && !isNeural && rng.chance(0.46)) {
+      const candidates = STORYTELLING_PROP_CATALOG.filter((d) => d.biomes.includes(biome));
+      if (candidates.length > 0) {
+        const storyPlanner = new SemanticRoomPlanner({
+          cellKey: `${key}_story`,
+          cx,
+          cz,
+          worldX: wx,
+          worldZ: wz,
+          biome,
+          roomType: 'storytelling',
+          width: CELL_SIZE,
+          depth: CELL_SIZE,
+          floorElevation: 0,
+          ceilingHeight: height,
+          wallThickness: WALL_THICKNESS,
+          openN,
+          openS,
+          openE,
+          openW,
+          hasStairs: false,
+          centerSetpieceAllowed: false,
+        });
+        for (const c of colliders) {
+          const lx = (c.minX + c.maxX) * 0.5 - wx;
+          const lz = (c.minZ + c.maxZ) * 0.5 - wz;
+          const cw = Math.max(0.2, c.maxX - c.minX);
+          const cd = Math.max(0.2, c.maxZ - c.minZ);
+          if (Math.abs(lx) < CELL_SIZE * 0.48 && Math.abs(lz) < CELL_SIZE * 0.48) {
+            storyPlanner.registerExistingObstacle(`ex_${Math.round(lx * 10)}_${Math.round(lz * 10)}`, 'Existing', lx, lz, cw, 2.0, cd, true);
+          }
+        }
+        const chosen = candidates[Math.floor(rng.next() * candidates.length)];
+        const placement = storyPlanner.tryPlaceProp(
+          {
+            id: `story_${chosen.kind}_${key}`,
+            label: chosen.label,
+            category: chosen.category,
+            preferredZones: chosen.preferredZones,
+            width: chosen.width,
+            height: chosen.height,
+            depth: chosen.depth,
+            clearancePad: 0.24,
+            blocksNavigation: chosen.category !== 'wall_mounted',
+          },
+          rng,
+        );
+        if (placement.accepted && placement.record) {
+          const built = buildSemanticFurnitureGroup(chosen.kind, {
+            wood: this.mats.houseWoodFloor,
+            metal: this.archMats.ductGalvanized,
+            accent: this.archMats.keypadPanel,
+            fabric: this.mats.hallwayCarpet,
+            dark: this.archMats.pipeMetal,
+            glass: this.mats.skylightGlass,
+          });
+          built.group.position.set(placement.record.localX, placement.record.localY, placement.record.localZ);
+          built.group.rotation.y = placement.record.yaw;
+          trackDisposable(built.group);
+          group.add(built.group);
+          if (placement.record.blocksNavigation) {
+            colliders.push(storyPlanner.toWorldCollider(placement.record));
+          }
+        }
       }
     }
 
@@ -4001,6 +4773,32 @@ export class InfiniteLiminalWorld {
       });
     }
 
+    if (this.activeBlueprint && !isTransitionTunnel) {
+      const openN = this.isEdgeOpen(cx, cz, cx, cz - 1);
+      const openS = this.isEdgeOpen(cx, cz, cx, cz + 1);
+      const openE = this.isEdgeOpen(cx, cz, cx + 1, cz);
+      const openW = this.isEdgeOpen(cx, cz, cx - 1, cz);
+      this.attachBlueprintCellFeatures(
+        cx,
+        cz,
+        wx,
+        wz,
+        height,
+        openN,
+        openS,
+        openE,
+        openW,
+        rng,
+        group,
+        colliders,
+        interactables,
+        lights,
+        ramps,
+        upperFloors,
+        disposableMaterials,
+      );
+    }
+
     return {
       key,
       cx,
@@ -4025,12 +4823,496 @@ export class InfiniteLiminalWorld {
     };
   }
 
+  /**
+   * Populates Procedural Mission stations, stealth hiding lockers, searchable supply cabinets,
+   * doorway barricades, dynamic flood water planes, multi-floor access, and architectural style details
+   * inside every room of an active Part 1 SectorBlueprint.
+   */
+  private attachBlueprintCellFeatures(
+    cx: number,
+    cz: number,
+    wx: number,
+    wz: number,
+    height: number,
+    openN: boolean,
+    openS: boolean,
+    openE: boolean,
+    openW: boolean,
+    rng: SeededRandom,
+    group: THREE.Group,
+    colliders: WallCollider[],
+    interactables: InteractableItem[],
+    lights: LightAnchor[],
+    ramps: RampZone[],
+    upperFloors: UpperFloorZone[],
+    disposableMaterials: THREE.Material[],
+  ): void {
+    if (!this.activeBlueprint) return;
+    const dx = cx - this.originCellX;
+    const dz = cz - this.originCellZ;
+    const room = this.activeBlueprint.rooms.get(`${dx},${dz}`);
+    if (!room) return;
+    const cKey = this.cellKey(cx, cz);
+
+    // 1. Dynamic Flood Water Plane (drains physically when Water Pumps are activated!)
+    if (room.isFlooded) {
+      const waterMat = new THREE.MeshStandardMaterial({
+        color: this.activeBlueprint.style === 'subterranean' ? 0x16383a : 0x1f4954,
+        roughness: 0.14,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.72,
+      });
+      disposableMaterials.push(waterMat);
+      const waterPlane = new THREE.Mesh(this.geo.box, waterMat);
+      waterPlane.scale.set(CELL_SIZE - 0.3, 0.04, CELL_SIZE - 0.3);
+      waterPlane.position.set(0, Math.max(0.02, this.currentWaterLevelM), 0);
+      waterPlane.visible = this.currentWaterLevelM > 0.03;
+      group.add(waterPlane);
+      this.dynamicFloodPlanes.push({
+        mesh: waterPlane,
+        cellKey: cKey,
+        minX: wx - CELL_SIZE * 0.45,
+        maxX: wx + CELL_SIZE * 0.45,
+        minZ: wz - CELL_SIZE * 0.45,
+        maxZ: wz + CELL_SIZE * 0.45,
+      });
+    }
+
+    // 2. Mission Objective Nodes inside this room
+    if (this.activeMission) {
+      const nodesHere = this.activeMission.nodes.filter((n) => n.dx === dx && n.dz === dz);
+      nodesHere.forEach((node, idx) => {
+        const offsetX = nodesHere.length > 1 ? (idx === 0 ? -1.45 : 1.45) : 0;
+        const offsetZ = room.role === 'extraction_hall' ? -2.35 : -1.55;
+        const propGroup = this.buildMissionNodeProp(node, disposableMaterials);
+        propGroup.position.set(offsetX, 0, offsetZ);
+        group.add(propGroup);
+        this.missionNodeMeshes.set(node.id, propGroup);
+
+        colliders.push({
+          minX: wx + offsetX - 0.58,
+          maxX: wx + offsetX + 0.58,
+          minZ: wz + offsetZ - 0.48,
+          maxZ: wz + offsetZ + 0.48,
+        });
+
+        const statusSuffix = node.completed
+          ? ' (COMPLETE)'
+          : !node.active
+            ? ' (LOCKED — CHECK OBJECTIVES)'
+            : '';
+        interactables.push({
+          id: `${cKey}:mission:${node.id}`,
+          position: new THREE.Vector3(wx + offsetX, 1.35, wz + offsetZ + 0.65),
+          kind: 'mission_node',
+          prompt: `[E / SPACE] ${node.title}${statusSuffix}`,
+          inspectText: node.description,
+          missionNodeId: node.id,
+          triggered: node.completed,
+          mesh: propGroup,
+        });
+
+        const beaconColor = node.completed
+          ? 0x10b981
+          : node.interactionKind === 'extraction_gate'
+            ? 0x38bdf8
+            : node.interactionKind === 'moral_decision'
+              ? 0xc084fc
+              : node.optional
+                ? 0x67e8f9
+                : 0xf59e0b;
+        lights.push({
+          position: new THREE.Vector3(wx + offsetX, 2.05, wz + offsetZ + 0.4),
+          baseColor: new THREE.Color(beaconColor),
+          baseIntensity: node.completed ? 9 : 14,
+          distance: 10,
+          flickerSeed: rng.range(0, 100),
+          flickerRate: node.interactionKind === 'survival_holdout' ? 12 : 2.2,
+          isBroken: false,
+          biome: this.activeLevelBiome,
+        });
+      });
+    }
+
+    // 3. Stealth Hiding Locker (mounted cleanly against a solid wall)
+    const solidWalls: Array<'N' | 'S' | 'E' | 'W'> = [];
+    if (!openN) solidWalls.push('N');
+    if (!openS) solidWalls.push('S');
+    if (!openE) solidWalls.push('E');
+    if (!openW) solidWalls.push('W');
+
+    if (room.hasHideSpot && solidWalls.length > 0) {
+      const wall = solidWalls[0];
+      const locker = new THREE.Group();
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x374151,
+        roughness: 0.58,
+        metalness: 0.55,
+      });
+      const slatMat = new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        roughness: 0.7,
+        metalness: 0.3,
+      });
+      const handleMat = new THREE.MeshStandardMaterial({
+        color: 0xd4d4d8,
+        roughness: 0.28,
+        metalness: 0.85,
+      });
+      disposableMaterials.push(bodyMat, slatMat, handleMat);
+
+      const shell = new THREE.Mesh(this.geo.box, bodyMat);
+      shell.scale.set(0.92, 2.08, 0.72);
+      shell.position.set(0, 1.04, 0);
+      locker.add(shell);
+
+      for (let s = 0; s < 3; s++) {
+        const louver = new THREE.Mesh(this.geo.box, slatMat);
+        louver.scale.set(0.68, 0.06, 0.04);
+        louver.position.set(0, 1.56 + s * 0.14, 0.37);
+        locker.add(louver);
+      }
+
+      const handle = new THREE.Mesh(this.geo.box, handleMat);
+      handle.scale.set(0.05, 0.22, 0.06);
+      handle.position.set(0.32, 1.05, 0.38);
+      locker.add(handle);
+
+      const dist = CELL_SIZE * 0.5 - 0.58;
+      let lx = 0;
+      let lz = 0;
+      let ix = 0;
+      let iz = 0;
+      if (wall === 'N') {
+        lx = 1.9;
+        lz = -dist;
+        locker.rotation.y = 0;
+        ix = lx;
+        iz = lz + 0.65;
+      } else if (wall === 'S') {
+        lx = -1.9;
+        lz = dist;
+        locker.rotation.y = Math.PI;
+        ix = lx;
+        iz = lz - 0.65;
+      } else if (wall === 'E') {
+        lx = dist;
+        lz = 1.8;
+        locker.rotation.y = -Math.PI * 0.5;
+        ix = lx - 0.65;
+        iz = lz;
+      } else {
+        lx = -dist;
+        lz = -1.8;
+        locker.rotation.y = Math.PI * 0.5;
+        ix = lx + 0.65;
+        iz = lz;
+      }
+      locker.position.set(lx, 0, lz);
+      group.add(locker);
+
+      colliders.push({
+        minX: wx + lx - 0.45,
+        maxX: wx + lx + 0.45,
+        minZ: wz + lz - 0.45,
+        maxZ: wz + lz + 0.45,
+      });
+
+      interactables.push({
+        id: `${cKey}:hide_locker`,
+        position: new THREE.Vector3(wx + ix, 1.25, wz + iz),
+        kind: 'hide_cabinet',
+        prompt: '[E / SPACE] Hide Inside Utility Locker',
+        inspectText: 'Stepped inside the utility locker. Hold still while the Predator passes.',
+        mesh: locker,
+      });
+    }
+
+    // 4. Searchable Tactical Supply Cabinet (Flares, Noise Decoys, Med/Oxygen Kits)
+    if (room.hasSearchableCabinet && solidWalls.length > 0) {
+      const wall = solidWalls[solidWalls.length - 1];
+      const cab = new THREE.Group();
+      const cabMat = new THREE.MeshStandardMaterial({
+        color: 0x4b5563,
+        roughness: 0.62,
+        metalness: 0.4,
+      });
+      const drawerMat = new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        emissive: 0x92400e,
+        emissiveIntensity: 0.35,
+        roughness: 0.45,
+      });
+      disposableMaterials.push(cabMat, drawerMat);
+
+      const base = new THREE.Mesh(this.geo.box, cabMat);
+      base.scale.set(0.86, 1.18, 0.58);
+      base.position.set(0, 0.59, 0);
+      cab.add(base);
+
+      const stripe = new THREE.Mesh(this.geo.box, drawerMat);
+      stripe.scale.set(0.76, 0.14, 0.6);
+      stripe.position.set(0, 1.02, 0);
+      cab.add(stripe);
+
+      const dist = CELL_SIZE * 0.5 - 0.56;
+      let cxOff = 0;
+      let czOff = 0;
+      if (wall === 'N') {
+        cxOff = -2.1;
+        czOff = -dist;
+      } else if (wall === 'S') {
+        cxOff = 2.1;
+        czOff = dist;
+        cab.rotation.y = Math.PI;
+      } else if (wall === 'E') {
+        cxOff = dist;
+        czOff = -2.1;
+        cab.rotation.y = -Math.PI * 0.5;
+      } else {
+        cxOff = -dist;
+        czOff = 2.1;
+        cab.rotation.y = Math.PI * 0.5;
+      }
+      cab.position.set(cxOff, 0, czOff);
+      group.add(cab);
+
+      const lootPool: Array<'chem_flare' | 'noise_decoy' | 'med_oxygen_kit'> = [
+        'chem_flare',
+        'noise_decoy',
+        'med_oxygen_kit',
+      ];
+      const loot = lootPool[Math.abs(dx * 7 + dz * 13 + this.sessionSalt) % lootPool.length];
+      interactables.push({
+        id: `${cKey}:search_cab`,
+        position: new THREE.Vector3(wx + cxOff, 1.05, wz + czOff),
+        kind: 'search_cabinet',
+        prompt: '[E / SPACE] Search Emergency Supply Cabinet',
+        inspectText: 'Searched the emergency supply locker for tactical equipment.',
+        lootItem: loot,
+        mesh: cab,
+      });
+    }
+
+    // 5. Barricade Brace on corridor chokepoints (lets player slow the Predator!)
+    if (
+      (room.role === 'security_room' || room.role === 'power_station' || room.role === 'observation_lab') &&
+      solidWalls.length > 0
+    ) {
+      const brace = new THREE.Group();
+      const steelMat = new THREE.MeshStandardMaterial({
+        color: 0x78350f,
+        roughness: 0.72,
+        metalness: 0.35,
+      });
+      disposableMaterials.push(steelMat);
+      const beam = new THREE.Mesh(this.geo.box, steelMat);
+      beam.scale.set(1.1, 0.16, 0.18);
+      beam.position.set(0, 0.95, 0);
+      brace.add(beam);
+      brace.position.set(2.35, 0, 2.35);
+      group.add(brace);
+
+      interactables.push({
+        id: `${cKey}:barricade`,
+        position: new THREE.Vector3(wx + 2.35, 1.05, wz + 2.35),
+        kind: 'barricade_door',
+        prompt: '[E / SPACE] Deploy Security Barricade Brace',
+        inspectText: 'Braced the access frame — delays Predator entry through this wing.',
+        mesh: brace,
+      });
+    }
+
+    // 6. Architectural Environmental Storytelling Detail (Fire Extinguisher)
+    if (solidWalls.length > 0 && rng.chance(0.55)) {
+      const extMat = new THREE.MeshStandardMaterial({
+        color: 0xb91c1c,
+        roughness: 0.35,
+        metalness: 0.45,
+      });
+      disposableMaterials.push(extMat);
+      const ext = new THREE.Mesh(this.geo.cyl8, extMat);
+      ext.scale.set(0.11, 0.56, 0.11);
+      ext.position.set(-2.95, 0.58, -2.95);
+      group.add(ext);
+    }
+
+    // 7. Guaranteed Multi-Floor Stairwell Ramp when room.role === 'stairwell' and no ramp exists yet
+    if (room.role === 'stairwell' && ramps.length === 0 && height >= 4.2) {
+      const upperY = Math.min(3.0, height * 0.48);
+      const stairMat = new THREE.MeshStandardMaterial({
+        color: 0x52525b,
+        roughness: 0.78,
+        metalness: 0.25,
+      });
+      disposableMaterials.push(stairMat);
+      const steps = 10;
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const step = new THREE.Mesh(this.geo.box, stairMat);
+        step.scale.set(1.85, upperY / steps, 4.4 / steps);
+        step.position.set(2.25, t * upperY, 2.2 - t * 4.4);
+        group.add(step);
+      }
+      const landing = new THREE.Mesh(this.geo.box, stairMat);
+      landing.scale.set(2.4, 0.18, 2.1);
+      landing.position.set(2.1, upperY - 0.09, -2.75);
+      group.add(landing);
+
+      ramps.push({
+        minX: wx + 1.25,
+        maxX: wx + 3.25,
+        minZ: wz - 2.2,
+        maxZ: wz + 2.2,
+        ascendAxis: '-z',
+        topY: upperY,
+      });
+      upperFloors.push({
+        minX: wx + 0.9,
+        maxX: wx + 3.3,
+        minZ: wz - 3.8,
+        maxZ: wz - 1.7,
+        y: upperY,
+      });
+    }
+  }
+
+  /**
+   * Builds a composite 3D interactive mission prop visually tailored to each MissionNode type
+   * (Power Generator, Water Pump, Security Terminal, Ventilation Damper, Extraction Bulkhead, etc.).
+   */
+  private buildMissionNodeProp(
+    node: MissionNode,
+    disposableMaterials: THREE.Material[],
+  ): THREE.Group {
+    const g = new THREE.Group();
+    const isComplete = node.completed;
+
+    const chassisHex =
+      node.interactionKind === 'power_generator'
+        ? 0x713f12
+        : node.interactionKind === 'water_pump'
+          ? 0x164e63
+          : node.interactionKind === 'ventilation_control'
+            ? 0x14532d
+            : node.interactionKind === 'extraction_gate'
+              ? 0x1e293b
+              : node.interactionKind === 'moral_decision'
+                ? 0x3b0764
+                : 0x334155;
+
+    const beaconHex = isComplete
+      ? 0x10b981
+      : node.interactionKind === 'extraction_gate'
+        ? 0x38bdf8
+        : node.interactionKind === 'moral_decision'
+          ? 0xc084fc
+          : node.optional
+            ? 0x22d3ee
+            : 0xf59e0b;
+
+    const chassisMat = new THREE.MeshStandardMaterial({
+      color: chassisHex,
+      roughness: 0.56,
+      metalness: 0.52,
+    });
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: beaconHex,
+      emissive: beaconHex,
+      emissiveIntensity: isComplete ? 3.8 : 2.9,
+      roughness: 0.25,
+    });
+    const leverArmMat = new THREE.MeshStandardMaterial({
+      color: 0xd4d4d8,
+      roughness: 0.3,
+      metalness: 0.8,
+    });
+    disposableMaterials.push(chassisMat, beaconMat, leverArmMat);
+
+    // Pedestal / Machine Body
+    const body = new THREE.Mesh(this.geo.box, chassisMat);
+    if (node.interactionKind === 'extraction_gate') {
+      body.scale.set(2.1, 2.55, 0.45);
+      body.position.set(0, 1.28, 0);
+    } else if (node.interactionKind === 'power_generator' || node.interactionKind === 'water_pump') {
+      body.scale.set(1.22, 1.38, 0.78);
+      body.position.set(0, 0.69, 0);
+    } else {
+      body.scale.set(0.92, 1.48, 0.56);
+      body.position.set(0, 0.74, 0);
+    }
+    g.add(body);
+
+    // Status Beacon Bar / Terminal Screen
+    const screen = new THREE.Mesh(this.geo.box, beaconMat);
+    if (node.interactionKind === 'extraction_gate') {
+      screen.scale.set(1.75, 0.24, 0.5);
+      screen.position.set(0, 2.38, 0.04);
+    } else {
+      screen.scale.set(0.68, 0.34, 0.08);
+      screen.position.set(0, 1.18, 0.32);
+    }
+    g.add(screen);
+
+    // Mechanical Switch Lever Pivot (flips smoothly on activation!)
+    const leverPivot = new THREE.Group();
+    leverPivot.position.set(0.38, 0.96, 0.32);
+    leverPivot.rotation.x = isComplete ? -0.58 : 0.45;
+    const arm = new THREE.Mesh(this.geo.box, leverArmMat);
+    arm.scale.set(0.06, 0.38, 0.06);
+    arm.position.set(0, 0.18, 0.08);
+    leverPivot.add(arm);
+    const knob = new THREE.Mesh(this.geo.box, beaconMat);
+    knob.scale.set(0.14, 0.09, 0.12);
+    knob.position.set(0, 0.37, 0.08);
+    leverPivot.add(knob);
+    g.add(leverPivot);
+
+    g.userData.beaconMat = beaconMat;
+    g.userData.leverPivot = leverPivot;
+    return g;
+  }
+
   private disposeCell(cell: CellRecord): void {
     this.root.remove(cell.group);
     cell.disposableMaterials.forEach((m) => m.dispose());
+    this.envAnimator.removeForCell(cell.key);
+    for (let i = this.dynamicFloodPlanes.length - 1; i >= 0; i--) {
+      if (this.dynamicFloodPlanes[i].cellKey === cell.key) {
+        this.dynamicFloodPlanes.splice(i, 1);
+      }
+    }
+    // Dispose cell-owned carts that are NOT actively being pushed by the player
+    for (const [cartId, ownerKey] of this.cartCellOwner.entries()) {
+      if (ownerKey === cell.key) {
+        const cart = this.carts.get(cartId);
+        if (cart && !cart.playerAttached) {
+          this.cartRoot.remove(cart.rig.root);
+          cart.rig.dispose();
+          this.physics.removeBody(cart.body.id);
+          this.carts.delete(cartId);
+          this.cartCellOwner.delete(cartId);
+        }
+      }
+    }
+    // Dispose cell-owned dynamic props that are NOT held by player or loaded in a cart
+    for (const [propId, ownerKey] of this.dynamicPropCellOwner.entries()) {
+      if (ownerKey === cell.key) {
+        const body = this.physics.bodies.get(propId);
+        if (body && !body.heldByPlayer && !body.carriedInCartId) {
+          const item = this.dynamicPropInteractables.get(propId);
+          if (item?.mesh) this.dynamicPropsRoot.remove(item.mesh);
+          this.dynamicPropInteractables.delete(propId);
+          this.physics.removeBody(propId);
+          this.dynamicPropCellOwner.delete(propId);
+        }
+      }
+    }
   }
 
   public dispose(): void {
+    this.clearAllDynamicPhysics();
     for (const cell of this.cells.values()) this.disposeCell(cell);
     this.cells.clear();
     this.neuralMats?.dispose();

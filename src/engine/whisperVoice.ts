@@ -219,6 +219,31 @@ const BIOME_NEGATIVE_WHISPERS: Record<BiomeType, string[]> = {
     'The architecture is folding around your footsteps.',
     'Even when gravity flips, I still know where you land.',
   ],
+  research: [
+    'The observation glass is one-way. Guess which side I am on.',
+    'Check the containment logs. Your name is already on the clipboard.',
+    'Every cleanroom seal clicks shut the moment you hesitate.',
+  ],
+  parking: [
+    'Concrete pillars echo footsteps twice. Only one pair is yours.',
+    'Every exit ramp spirals back down to Sublevel Four.',
+    'Stay out of the sodium floodlights if you want to keep hiding.',
+  ],
+  water_treatment: [
+    'Start the drainage pumps and I will hear you from three basins away.',
+    'The dark water under the catwalk is deeper than it looks.',
+    'Listen to the valve pipes knocking right behind your shoulder.',
+  ],
+  warehouse: [
+    'Twenty-foot cargo racks make a fine maze when the lamps cut out.',
+    'I heard that steel crate scrape across the loading bay.',
+    'Something is walking across the overhead crane gantry.',
+  ],
+  theme_park: [
+    'The park closed twenty years ago. Why is the carousel music still on.',
+    'Step past the ticket booth and look at the prize mirrors.',
+    'The hall of mirrors only reflects what is standing behind you.',
+  ],
 };
 
 /**

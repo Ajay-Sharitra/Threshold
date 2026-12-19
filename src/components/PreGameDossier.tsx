@@ -586,21 +586,21 @@ export const PreGameDossier: React.FC<PreGameDossierProps> = ({
 
       {/* Pre-Entry Settings & Resolution Modal */}
       {settingsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040508]/85 p-4">
-          <div className="w-full max-w-xl rounded-lg border border-white/15 bg-[#0c0e13]/98 p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080a]/92 p-4">
+          <div className="w-full max-w-2xl border border-[#22262f] bg-[#0d0f13] p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#22262f] pb-3">
               <div>
-                <p className="font-vhs text-[11px] uppercase tracking-[0.2em] text-[#d9c38c]">
-                  THRESHOLD · Configuration
+                <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#d6b87a]">
+                  THRESHOLD · CONFIGURATION
                 </p>
-                <h2 className="font-vhs text-xl font-semibold text-[#f3efe2]">
-                  Display, Resolution &amp; Controls
+                <h2 className="font-display text-lg font-semibold uppercase text-[#e5e2d9]">
+                  Display, Graphics &amp; 8-Bus Audio
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(false)}
-                className="rounded border border-white/15 bg-white/[0.05] p-1.5 text-white/70 hover:bg-white/[0.12] hover:text-white cursor-pointer"
+                className="border border-[#22262f] hover:border-[#d6b87a] p-1.5 text-[#989b9f] hover:text-[#e5e2d9] cursor-pointer"
                 aria-label="Close settings"
               >
                 <X className="h-4 w-4" />
@@ -608,12 +608,13 @@ export const PreGameDossier: React.FC<PreGameDossierProps> = ({
             </div>
             <SettingsPanel
               settings={settings}
-              desktopZip={desktopZip}
+              desktopZipReady={desktopZip.ready}
+              desktopZipSizeMb={desktopZip.sizeMb}
+              desktopZipUrl={desktopZip.downloadUrl}
               onUpdateSettings={onUpdateSettings}
               onResetSettings={onResetSettings}
               onResetAiMemory={onResetAiMemory}
               onExportAiMemory={onExportAiMemory}
-              onClearMemoryVault={onClearMemoryVault}
             />
           </div>
         </div>

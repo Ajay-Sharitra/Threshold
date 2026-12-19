@@ -1,8 +1,14 @@
 import {
   AiDirectorActionType,
   AiDirectorDecision,
+  AiPersonalityId,
+  BiomeType,
+  EnvironmentSystemSnapshot,
   MemoryArtifact,
+  MissionGraph,
   PlayerActionWeights,
+  PredatorEvolutionProfile,
+  PredatorFsmState,
   SubjectEnvironmentRecon,
 } from './types';
 
@@ -258,4 +264,139 @@ Write a chilling 1-sentence horror whisper (<=15 words) and disturbing wallGraff
       thoughtDetail: `RNN accuracy ${ctx.rnnAccuracyPct}%; reshaping corridor geometry against ${ctx.dominantTurnHabit} drift.`,
     };
   }
+
+  /**
+   * Part 2 Offline Contextual Narrative Engine (strictly validated against live mission & environment state).
+   * Never hallucinates objectives or systems absent from the current run; operates 100% offline.
+   */
+  public generateContextualMissionBriefing(
+    mission: MissionGraph,
+    env: EnvironmentSystemSnapshot,
+  ): string {
+    const activeNodes = mission.nodes.filter((n) => !n.completed && !n.optional);
+    const nextNode = activeNodes[0];
+    const powerClause = env.powerOnline
+      ? 'Main bus is energized, illuminating corridor sightlines.'
+      : 'Auxiliary blackout active — rely on tactical flashlight or restore sector power.';
+    const waterClause = env.waterFlooded
+      ? 'Submerged lower basins detected; wading creates audible splashes.'
+      : 'Lower passages are dry.';
+    const airClause = !env.ventilationOnline
+      ? `Ventilation degraded (${Math.round(env.airQualityPct)}% O2).`
+      : 'Air circulation nominal.';
+    const taskClause = nextNode
+      ? `Immediate priority: ${nextNode.title} (${nextNode.roomLabel}).`
+      : 'All primary objectives cleared — proceed to extraction.';
+    return `[${mission.sectorCode}] ${mission.title}. ${powerClause} ${waterClause} ${airClause} ${taskClause}`;
+  }
+
+  public generateIncidentReport(
+    biome: BiomeType,
+    mission: MissionGraph | null,
+    env: EnvironmentSystemSnapshot,
+    personality: AiPersonalityId,
+  ): { title: string; body: string; code: string } {
+    const sector = mission ? mission.sectorCode : `SEC-${biome.slice(0, 3).toUpperCase()}`;
+    const code = `${sector}-${String((this.decisionSeq * 37 + 109) % 900 + 100)}`;
+    const activeHazard = !env.powerOnline
+      ? 'total grid dropout'
+      : env.waterFlooded
+        ? 'hydrostatic basin overflow'
+        : !env.ventilationOnline
+          ? 'ventilation contaminant surge'
+          : 'unscheduled bulkhead lockdown';
+
+    const behaviorNote: Record<AiPersonalityId, string> = {
+      watcher: 'Entity remained motionless at corridor intersections, logging patrol cadence before vanishing.',
+      hunter: 'Subject reported rapid, sustained pursuit immediately after heavy footfalls in service wing.',
+      manipulator: 'Power relays and adjacent doors cycled remotely to funnel maintenance crew away from exit.',
+      trapper: 'Entity bypassed direct pursuit and posted silently along the main junction chokepoint.',
+      mimic: 'Distorted footsteps and hollow door knocks echoed from rooms confirmed empty two minutes prior.',
+      architect: 'Corridor topology shifted outside visual range whenever crew repeated the same escape loop.',
+      opportunist: 'No contact while personnel held lights steady; attack occurred the moment batteries dimmed.',
+      patient: 'Long silent intervals lulled shift staff into sprinting before coordinated flank interception.',
+      territorial: 'Entity defended the central utility wing aggressively, driving maintenance crews back toward the entry stairwell.',
+      stalker: 'Personnel reported steady distant footsteps matching their pace three rooms back for twenty minutes.',
+      adaptive: 'Standard diversion flares worked once; on the second attempt the entity bypassed the decoy and swept the lockers.',
+      predator_prime: 'Coordinated blackout, door lock, and flank interception executed simultaneously across two floor levels.',
+    };
+
+    const missionLine = mission
+      ? `Linked protocol: ${mission.title} (${mission.category.replace(/_/g, ' ')}).`
+      : `Sector wing: ${biome.toUpperCase()}.`;
+
+    return {
+      code,
+      title: `INCIDENT LOG ${code} · ${sector}`,
+      body: `${missionLine} Preceded by ${activeHazard}. ${behaviorNote[personality]}`,
+    };
+  }
+
+  public generateCrypticAnnouncement(
+    biome: BiomeType,
+    mission: MissionGraph | null,
+    env: EnvironmentSystemSnapshot,
+  ): string {
+    this.decisionSeq++;
+    const sector = mission ? mission.sectorCode : biome.toUpperCase();
+    const lines: string[] = [];
+
+    if (!env.powerOnline) {
+      lines.push(`Attention ${sector}: emergency ballast offline. Do not use the service stairs unescorted.`);
+    } else {
+      lines.push(`Sector ${sector} grid load nominal. Please keep corridor bulkheads clear.`);
+    }
+    if (env.waterFlooded) {
+      lines.push(`Hydrology notice in ${sector}: drainage pumps require manual engagement.`);
+    }
+    if (!env.ventilationOnline) {
+      lines.push(`Air quality alert for ${sector}: purge dampers awaiting operator reset.`);
+    }
+    if (env.barricadesActive > 0) {
+      lines.push(`Maintenance notice: ${env.barricadesActive} doorway brace(s) detected on patrol route.`);
+    }
+    const nextPrimary = mission?.nodes.find((n) => n.active && !n.completed && !n.optional);
+    if (nextPrimary) {
+      lines.push(`Unresolved work order logged in ${nextPrimary.roomLabel}.`);
+    } else {
+      lines.push(`All personnel in ${sector} — extraction protocol remains unconfirmed.`);
+    }
+
+    return lines[this.decisionSeq % lines.length];
+  }
+
+  public generatePredatorMessage(
+    personality: AiPersonalityId,
+    fsmState: PredatorFsmState,
+    evolution: PredatorEvolutionProfile,
+    mission: MissionGraph | null,
+  ): string {
+    const sector = mission ? mission.sectorCode : 'this wing';
+    if (evolution.lockerSearchBias > 0.45 && (fsmState === 'SEARCHING' || fsmState === 'INVESTIGATING')) {
+      return `I check the lockers first in ${sector} now.`;
+    }
+    if (evolution.decoySkepticism > 0.45 && fsmState === 'MISDIRECTING') {
+      return `That noise was staged. I am not walking into an empty hall.`;
+    }
+    if (evolution.corridorGuardBias > 0.45 && fsmState === 'GUARDING') {
+      return `You keep running down the same hallway. I will wait there.`;
+    }
+
+    const byPersonality: Record<AiPersonalityId, string> = {
+      watcher: `Still watching from the far end of ${sector}.`,
+      hunter: `Keep running. Your footsteps carry farther than you think.`,
+      manipulator: `Try the breaker again. See which doors stay open.`,
+      trapper: `I already know which junction you need to cross.`,
+      mimic: `Did you hear someone knocking behind the other door?`,
+      architect: `Walk that corridor one more time and see if it still connects.`,
+      opportunist: `Your battery is dropping. I can wait until it fails.`,
+      patient: `Silence does not mean I left ${sector}.`,
+      territorial: `Leave this wing of ${sector}. This corridor belongs to me.`,
+      stalker: `Every turn you take through ${sector}, I am two rooms behind.`,
+      adaptive: `That trick worked last time. It will not work again.`,
+      predator_prime: `Power, exits, sightlines — every route in ${sector} is already accounted for.`,
+    };
+    return byPersonality[personality];
+  }
 }
+

@@ -165,6 +165,11 @@ export function buildThresholdPortalDoor(
     cavern: mats.darkInterior,
     apartments: mats.houseBedroomWall,
     fracture: mats.emeraldDarkWall,
+    research: mats.poolTileWhite,
+    parking: mats.parkingConcreteWall,
+    water_treatment: mats.poolBrickCream,
+    warehouse: mats.parkingConcreteWall,
+    theme_park: mats.arcadeTwoToneWall,
   };
   const destTintMap: Record<BiomeType, number> = {
     poolrooms: 0x5ab8b8,
@@ -188,6 +193,11 @@ export function buildThresholdPortalDoor(
     cavern: 0x5dc9d9,
     apartments: 0xdcb46b,
     fracture: 0xc27aff,
+    research: 0x6ef0ff,
+    parking: 0xe8b861,
+    water_treatment: 0x5ce0d8,
+    warehouse: 0xf29f4b,
+    theme_park: 0xff6ea8,
   };
 
   // Recessed interior reveal plane (actual texture of the other dimension + dim atmospheric light strip)
@@ -848,21 +858,28 @@ export function buildPursuerEntity(mats: MaterialLibrary, geo: PropGeometryCache
   // Ground contact shadow
   addContactShadow(group, mats, geo, 1.15, 1.15);
 
-  // 1. Heavy Containment Boots & Padded Suit Legs (grounded at y = 0)
-  for (const lx of [-0.19, 0.19]) {
+  // 1. Articulated Heavy Containment Boots & Padded Suit Legs (pivoted at hip y = 1.04)
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(-0.19, 1.04, 0);
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(0.19, 1.04, 0);
+
+  for (const legPivot of [leftLegPivot, rightLegPivot]) {
     const boot = new THREE.Mesh(geo.box, mats.darkSteel);
     boot.scale.set(0.2, 0.14, 0.34);
-    boot.position.set(lx, 0.07, 0.04);
+    boot.position.set(0, -0.97, 0.04);
     boot.castShadow = true;
     boot.receiveShadow = true;
-    group.add(boot);
+    legPivot.add(boot);
 
     const leg = new THREE.Mesh(geo.cyl12, mats.monsterSuit);
     leg.scale.set(0.21, 0.96, 0.22);
-    leg.position.set(lx, 0.58, 0);
+    leg.position.set(0, -0.46, 0);
     leg.castShadow = true;
     leg.receiveShadow = true;
-    group.add(leg);
+    legPivot.add(leg);
+
+    group.add(legPivot);
   }
 
   // Lower oxidized steel hip/pelvis restraint band
@@ -884,33 +901,43 @@ export function buildPursuerEntity(mats: MaterialLibrary, geo: PropGeometryCache
   chest.receiveShadow = true;
   torsoPivot.add(chest);
 
-  // Rounded broad padded shoulders & thick straightjacketed arms pressed at sides
-  for (const side of [-1, 1]) {
+  // Articulated broad padded shoulders & thick straightjacketed arms pivoted at shoulder y = 0.74
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.38, 0.74, -0.02);
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.38, 0.74, -0.02);
+
+  for (const [side, armPivot] of [
+    [-1, leftArmPivot],
+    [1, rightArmPivot],
+  ] as const) {
     const shoulder = new THREE.Mesh(geo.sphere, mats.monsterSuit);
     shoulder.scale.set(0.32, 0.32, 0.34);
-    shoulder.position.set(side * 0.38, 0.74, -0.02);
+    shoulder.position.set(0, 0, 0);
     shoulder.castShadow = true;
-    torsoPivot.add(shoulder);
+    armPivot.add(shoulder);
 
     const upperArm = new THREE.Mesh(geo.cyl12, mats.monsterSuit);
     upperArm.scale.set(0.21, 0.56, 0.21);
-    upperArm.position.set(side * 0.42, 0.44, 0.02);
+    upperArm.position.set(side * 0.04, -0.3, 0.04);
     upperArm.rotation.z = side * 0.08;
     upperArm.castShadow = true;
-    torsoPivot.add(upperArm);
+    armPivot.add(upperArm);
 
     const forearm = new THREE.Mesh(geo.cyl12, mats.monsterSuit);
     forearm.scale.set(0.18, 0.52, 0.19);
-    forearm.position.set(side * 0.41, 0.02, 0.12);
+    forearm.position.set(side * 0.03, -0.72, 0.14);
     forearm.rotation.x = -0.32;
     forearm.castShadow = true;
-    torsoPivot.add(forearm);
+    armPivot.add(forearm);
 
     // Metallic arm cuff restraint band
     const armRing = new THREE.Mesh(geo.cyl12, mats.monsterChromeBuckle);
     armRing.scale.set(0.21, 0.06, 0.21);
-    armRing.position.set(side * 0.42, 0.18, 0.06);
-    torsoPivot.add(armRing);
+    armRing.position.set(side * 0.04, -0.56, 0.08);
+    armPivot.add(armRing);
+
+    torsoPivot.add(armPivot);
   }
 
   // 3. Iconic Wide Oxidized Rusted Steel Chest Restraint Band wrapping across chest & arms!
@@ -1052,6 +1079,10 @@ export function buildPursuerEntity(mats: MaterialLibrary, geo: PropGeometryCache
 
   group.userData.headPivot = headPivot;
   group.userData.torsoPivot = torsoPivot;
+  group.userData.leftLegPivot = leftLegPivot;
+  group.userData.rightLegPivot = rightLegPivot;
+  group.userData.leftArmPivot = leftArmPivot;
+  group.userData.rightArmPivot = rightArmPivot;
   group.userData.disposableGeos = disposableGeos;
 
   return group;

@@ -22,7 +22,296 @@ export type BiomeType =
   | 'office'
   | 'cavern'
   | 'apartments'
-  | 'fracture';
+  | 'fracture'
+  // THRESHOLD APOCALYPSE — PART 1 Complete 20+ Architectural Environment Library
+  | 'research'
+  | 'parking'
+  | 'water_treatment'
+  | 'warehouse'
+  | 'theme_park';
+
+export type ArchitecturalStyleId =
+  | 'brutalist'
+  | 'institutional'
+  | 'industrial'
+  | 'modernist'
+  | 'soviet'
+  | 'art_deco'
+  | 'retro_commercial'
+  | 'decaying_residential'
+  | 'subterranean'
+  | 'surreal_impossible';
+
+export type ObjectiveFamily =
+  | 'investigation'
+  | 'exploration'
+  | 'recovery'
+  | 'repair'
+  | 'stealth'
+  | 'survival'
+  | 'escape'
+  | 'puzzle'
+  | 'deduction'
+  | 'environmental_manipulation'
+  | 'resource_collection'
+  | 'equipment_recovery'
+  | 'reconnaissance'
+  | 'containment'
+  | 'rescue'
+  | 'sabotage'
+  | 'navigation'
+  | 'reconstruction'
+  | 'confrontation'
+  | 'moral_decisions'
+  // Legacy Part 1 family aliases preserved for full backwards compatibility
+  | 'narrative_moral'
+  | 'signal_triangulation'
+  | 'containment_protocol'
+  | 'data_extraction'
+  | 'sabotage_disruption'
+  | 'structural_stabilization'
+  | 'evacuation_routing';
+
+export type ObjectiveStatus =
+  | 'locked'
+  | 'available'
+  | 'active'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'abandoned'
+  | 'optional'
+  | 'replaced';
+
+export type MissionModifierId =
+  | 'unreliable_electricity'
+  | 'flooded_corridors'
+  | 'missing_equipment'
+  | 'restricted_access'
+  | 'false_navigation'
+  | 'unexpected_lockdown'
+  | 'changing_architecture'
+  | 'limited_supplies'
+  | 'increased_noise'
+  | 'unusual_predator_activity'
+  | 'broken_elevators'
+  | 'damaged_communication'
+  | 'unstable_lighting'
+  | 'blocked_passages'
+  | 'alternative_extraction';
+
+export interface MissionModifierSpec {
+  id: MissionModifierId;
+  label: string;
+  effectSummary: string;
+  severity: 'low' | 'moderate' | 'high' | 'extreme';
+}
+
+export type InventoryItemId =
+  | 'keycard_security'
+  | 'keycard_master'
+  | 'repair_toolkit'
+  | 'wiring_kit'
+  | 'fuse_cartridge'
+  | 'comms_transceiver'
+  | 'classified_drive'
+  | 'data_drive'
+  | 'access_note'
+  | 'noise_decoy'
+  | 'chem_flare'
+  | 'med_oxygen_kit'
+  | 'flash_lure'
+  | 'bypass_charge';
+
+export interface InventorySlotItem {
+  id: InventoryItemId;
+  itemId?: InventoryItemId | 'flashlight_unit' | 'microcassette_deck';
+  name: string;
+  category: 'tactical' | 'equipment' | 'consumable' | 'key' | 'key_item' | 'tool' | 'crafted';
+  quantity: number;
+  conditionPct: number; // 0..100
+  description: string;
+  equipped?: boolean;
+  usable: boolean;
+  droppable: boolean;
+  combinableWith?: InventoryItemId[];
+}
+
+export interface InventoryState {
+  keyItems: InventoryItemId[];
+  noiseDecoys: number;
+  chemFlares: number;
+  medKits: number;
+  decodedCodes: string[];
+  flashLures?: number;
+  bypassCharges?: number;
+  equippedTool?:
+    | 'flashlight'
+    | 'noise_decoy'
+    | 'chem_flare'
+    | 'med_oxygen_kit'
+    | 'decoy'
+    | 'flare'
+    | 'medkit'
+    | 'flash_lure'
+    | 'bypass_charge';
+  items?: InventorySlotItem[];
+}
+
+export interface MoralChoiceOption {
+  id: string;
+  label: string;
+  summary: string;
+  consequenceTag: string;
+  dreadDelta: number;
+  grantsEvidence: boolean;
+  altersExtraction: 'standard' | 'accelerated' | 'lockdown_rush';
+}
+
+export interface MissionNode {
+  id: string;
+  family: ObjectiveFamily;
+  title: string;
+  description: string;
+  dx: number;
+  dz: number;
+  floor: number;
+  roomLabel: string;
+  interactionKind:
+    | 'terminal_decode'
+    | 'recover_item'
+    | 'repair_machinery'
+    | 'power_generator'
+    | 'water_pump'
+    | 'ventilation_control'
+    | 'security_override'
+    | 'investigate_clue'
+    | 'stealth_checkpoint'
+    | 'survival_holdout'
+    | 'moral_decision'
+    | 'signal_beacon'
+    | 'machinery_distraction'
+    | 'extraction_gate';
+  requires: string[];
+  optional: boolean;
+  alternativeGroup?: string;
+  requiresItem?: InventoryItemId;
+  grantsItem?: InventoryItemId;
+  requiresSystem?: {
+    powerOnline?: boolean;
+    waterDrained?: boolean;
+    ventilationOnline?: boolean;
+    securityDisabled?: boolean;
+  };
+  affectsSystem?: 'power' | 'water' | 'ventilation' | 'security' | 'machinery';
+  puzzleCode?: string;
+  puzzleHint?: string;
+  timedDurationSec?: number;
+  timedRemainingSec?: number;
+  moralChoices?: [MoralChoiceOption, MoralChoiceOption];
+  selectedMoralChoiceId?: string;
+  completed: boolean;
+  active: boolean;
+  failed?: boolean;
+  /** Part 2 of 3: Explicit 9-state modular objective lifecycle */
+  status?: ObjectiveStatus;
+  /** Alternative completion hint (e.g., stealth bypass, deduction, physical manipulation) */
+  alternativeMethodHint?: string;
+  /** Replaced-by node ID when a mission complication dynamically swaps an objective */
+  replacedByNodeId?: string;
+  loreNote?: string;
+}
+
+export interface MissionValidationReport {
+  valid: boolean;
+  attempts: number;
+  checks: Array<{
+    name: string;
+    passed: boolean;
+    detail: string;
+  }>;
+  reachableCellCount: number;
+  totalCellCount: number;
+  mandatoryNodeCount: number;
+  optionalNodeCount: number;
+  alternativeBranchCount: number;
+  hasExtractionPath: boolean;
+}
+
+export interface MissionGraph {
+  id: string;
+  seed: number;
+  templateId: string;
+  title: string;
+  category: string;
+  biome: BiomeType;
+  architecturalStyle: ArchitecturalStyleId;
+  regionName: string;
+  sectorCode: string;
+  narrativeContext: string;
+  primaryObjectiveSummary: string;
+  predatorInvolvement: string;
+  extractionMethod: string;
+  failureCondition: string;
+  estimatedMinutes: number;
+  environmentalComplications: string[];
+  initialSystems: {
+    powerOnline: boolean;
+    waterFlooded: boolean;
+    ventilationOnline: boolean;
+    securityActive: boolean;
+    elevatorPowered: boolean;
+  };
+  nodes: MissionNode[];
+  validation: MissionValidationReport;
+  consequencesApplied: string[];
+  /** Part 2 of 3: Procedural mission modifiers, required gear & possible outcomes */
+  modifiers?: MissionModifierSpec[];
+  requiredEquipment?: InventoryItemId[];
+  possibleOutcomes?: string[];
+  sideMissionAvailable?: boolean;
+}
+
+export interface EnvironmentSystemSnapshot {
+  powerOnline: boolean;
+  emergencyLighting: boolean;
+  waterFlooded: boolean;
+  waterLevelM: number; // 0.0 = drained, 0.95 = deep flooded
+  pumpsRunning: boolean;
+  ventilationOnline: boolean;
+  airQualityPct: number; // 0..100
+  securityActive: boolean;
+  camerasAlerted: boolean;
+  elevatorPowered: boolean;
+  machineryDistractionSec: number;
+  barricadesActive: number;
+}
+
+export interface ExpeditionSectorOption {
+  id: string;
+  seed: number;
+  biome: BiomeType;
+  architecturalStyle: ArchitecturalStyleId;
+  missionTitle: string;
+  category: string;
+  primaryFamily: ObjectiveFamily;
+  threatRating: 'MODERATE' | 'HIGH' | 'SEVERE' | 'EXTREME';
+  complications: string[];
+  rewardTag: string;
+}
+
+export interface ExpeditionProgress {
+  active: boolean;
+  regionIndex: number;
+  sectorNumber: number;
+  missionsCompleted: number;
+  totalEvidenceRecovered: number;
+  activeConsequences: string[];
+  discoveredBiomes: BiomeType[];
+  recentTemplateIds: string[];
+  recentBiomes: BiomeType[];
+  nextSectorOptions: ExpeditionSectorOption[];
+}
 
 export type BiomePreference = 'seamless' | BiomeType;
 export type VhsPreset = 'cinematic' | '1996' | 'degraded';
@@ -36,19 +325,48 @@ export type GameModeId =
   | 'sandbox'
   | 'nightmare_survival'
   | 'expedition'
+  | 'investigation'
   | 'containment'
   | 'infinite_descent'
+  | 'nightmare_contracts'
   | 'observer'
+  | 'daily_nightmare'
   | 'custom_nightmare';
+
+export type MenuBackdropId =
+  | 'security_room'
+  | 'empty_mall'
+  | 'research_corridor'
+  | 'hotel_reception'
+  | 'institutional_hallway';
+
+export interface LoadingStageItem {
+  id: string;
+  label: string;
+  status: 'pending' | 'active' | 'done';
+  detail?: string;
+}
+
+export interface LoadingStageSnapshot {
+  active: boolean;
+  title: string;
+  subtitle?: string;
+  biomeLabel?: string;
+  seed?: number;
+  progressPct: number;
+  stages: LoadingStageItem[];
+}
 
 export type PredatorFsmState =
   | 'DORMANT'
   | 'OBSERVING'
   | 'INVESTIGATING'
-  | 'STALKING'
+  | 'PATROLLING'
   | 'SHADOWING'
+  | 'STALKING'
   | 'MISDIRECTING'
-  | 'TESTING'
+  | 'SEARCHING'
+  | 'GUARDING'
   | 'HUNTING'
   | 'AMBUSHING'
   | 'RETREATING'
@@ -57,13 +375,45 @@ export type PredatorFsmState =
   | 'RECOVERING';
 
 export type AiPersonalityId =
-  | 'silent_observer'
-  | 'patient_hunter'
+  | 'watcher'
+  | 'hunter'
   | 'manipulator'
-  | 'territorial'
-  | 'opportunist'
+  | 'trapper'
+  | 'mimic'
   | 'architect'
-  | 'mimic';
+  | 'opportunist'
+  | 'patient'
+  | 'territorial'
+  | 'stalker'
+  | 'adaptive'
+  | 'predator_prime';
+
+export type PredatorAnimationState =
+  | 'dormant'
+  | 'idle'
+  | 'observing'
+  | 'turning'
+  | 'listening'
+  | 'walking'
+  | 'running'
+  | 'stalking'
+  | 'searching'
+  | 'inspecting'
+  | 'opening_door'
+  | 'investigating'
+  | 'hunting'
+  | 'attacking'
+  | 'retreating'
+  | 'recovering'
+  | 'interacting';
+
+export type UncertaintyClassification =
+  | 'CONFIRMED_SIGHTING'
+  | 'SUSPECTED_PRESENCE'
+  | 'OLD_LOCATION'
+  | 'UNVERIFIED_SOUND'
+  | 'FALSE_DISTRACTION'
+  | 'ENVIRONMENTAL_NOISE';
 
 export type PlayerArchetype =
   | 'ANALYZING'
@@ -79,21 +429,197 @@ export interface AcousticEvent {
   id: number;
   kind:
     | 'footstep_walk'
+    | 'footstep_crouch'
     | 'footstep_sprint'
+    | 'water_splash'
     | 'door_open'
+    | 'door_close'
+    | 'locker_door'
+    | 'locker_open'
+    | 'locker_close'
     | 'glass_shatter'
     | 'crate_scrape'
     | 'switch_clunk'
     | 'flashlight_click'
     | 'keypad_beep'
-    | 'alarm';
+    | 'pump_turbine'
+    | 'pump_hum'
+    | 'generator_start'
+    | 'power_surge'
+    | 'vent_fan'
+    | 'machinery_clatter'
+    | 'decoy_chime'
+    | 'flare_ignite'
+    | 'barricade_brace'
+    | 'alarm'
+    | 'cart_roll'
+    | 'cart_impact'
+    | 'prop_throw';
   position: { x: number; y: number; z: number };
   cellX: number;
   cellZ: number;
-  loudness: number; // 0..1
+  floor: number;
+  loudness: number; // 0..1 raw source loudness
+  perceivedLoudness: number; // 0..1 after wall occlusion, doors, background masking
+  occludingWalls: number;
   radiusM: number;
   timeSec: number;
   investigated: boolean;
+  suspiciousDecoy?: boolean;
+}
+
+export interface EnvironmentalDisturbance {
+  id: number;
+  kind:
+    | 'door_opened'
+    | 'door_closed'
+    | 'door_barricaded'
+    | 'power_changed'
+    | 'pump_activated'
+    | 'vent_restored'
+    | 'security_tripped'
+    | 'machinery_triggered'
+    | 'light_broken'
+    | 'locker_used'
+    | 'corridor_revisited'
+    | 'object_disturbed'
+    | 'cart_moved';
+  cellX: number;
+  cellZ: number;
+  floor: number;
+  timeSec: number;
+  label: string;
+  inspected: boolean;
+}
+
+export interface PredatorPerceptionSnapshot {
+  visionRangeM: number;
+  visionFovDeg: number;
+  hearingRangeM: number;
+  ambientMasking01: number;
+  hasConfirmedSighting: boolean;
+  visualExposureScore: number; // 0..1 computed from lighting, crouch, hiding, motion, distance, LOS
+  beliefState: 'NONE' | 'UNCERTAIN_SOUND' | 'UNCERTAIN_CLUE' | 'SUSPECTED_ROUTE' | 'CONFIRMED_VISUAL';
+  beliefConfidencePct: number; // 0..100
+  lastConfirmedPos: { x: number; z: number; cellX: number; cellZ: number; floor: number; ageSec: number } | null;
+  strategicTarget: { x: number; z: number; cellX: number; cellZ: number; floor: number; label: string } | null;
+  recentDisturbances: EnvironmentalDisturbance[];
+  /** Part 2 of 3: Explicit 6-category uncertainty classification + light/occlusion telemetry */
+  uncertaintyClass?: UncertaintyClassification;
+  lightExposure01?: number;
+  falseDistractionsIdentified?: number;
+  environmentalNoisesFiltered?: number;
+}
+
+export interface PlayerBehaviorModelSnapshot {
+  walkingFreq: number;
+  sprintFreq: number;
+  crouchFreq: number;
+  hideFreq: number;
+  flashlightReliance: number;
+  riskTolerance: number;
+  investigationRate: number;
+  anomalyReaction: 'FREEZE' | 'FLEE' | 'INVESTIGATE' | 'EVADE';
+  cartDisturbancesObserved: number;
+  falsePredictions: number;
+  successfulInvestigations: number;
+  failedHunts: number;
+  preferredRoutes: string[];
+  tacticQValues: Array<{ tactic: string; qValue: number; tries: number; wins: number }>;
+}
+
+export interface GoapPlanSnapshot {
+  goalName: string;
+  totalCost: number;
+  estimatedRisk01: number;
+  activeBtNode: string;
+  steps: Array<{
+    action: string;
+    cost: number;
+    status: 'pending' | 'active' | 'done';
+  }>;
+}
+
+export interface NavMeshTelemetrySnapshot {
+  nodeCount: number;
+  edgeCount: number;
+  offMeshLinks: number;
+  dynamicObstacles: number;
+  blockedEdges: number;
+  visitedRoomCount: number;
+  changedPathCount: number;
+  alternatePath: Array<{ cx: number; cz: number; x: number; z: number; floor: number }>;
+  roomLinks: Array<{ fromCx: number; fromCz: number; toCx: number; toCz: number; kind: 'door' | 'stair' | 'elevator' | 'blocked' }>;
+}
+
+export interface EncounterRecord {
+  id: number;
+  timeSec: number;
+  biome: BiomeType;
+  personality: AiPersonalityId;
+  fsmState: PredatorFsmState;
+  summary: string;
+  outcome: 'observed' | 'evaded' | 'ambushed' | 'distracted' | 'escaped';
+}
+
+export interface RecorderTapeEntry {
+  id: string;
+  timeSec: number;
+  title: string;
+  source: 'mission' | 'predator' | 'environment' | 'evidence';
+  transcript: string;
+  decodedHint?: string;
+}
+
+export interface PortableMapRoom {
+  cx: number;
+  cz: number;
+  biome: BiomeType;
+  floor: number;
+  openN: boolean;
+  openS: boolean;
+  openE: boolean;
+  openW: boolean;
+  hasHidingSpot: boolean;
+  hasObjective: boolean;
+  objectiveLabel?: string;
+  pinned?: boolean;
+}
+
+export interface PredatorEvolutionProfile {
+  adaptationLevel: number; // 0..100 overall measured adaptation
+  lockerSearchBias: number; // 0..1 learned from player hiding in lockers
+  routeInterceptBias: number; // 0..1 learned from frequent sprinting
+  powerMonitorBias: number; // 0..1 learned from electrical infrastructure use
+  corridorGuardBias: number; // 0..1 learned from repeated escape routes
+  decoySkepticism: number; // 0..1 learned from repeated sound decoys
+  topEscapeCorridor: string | null;
+  lockerHidesObserved: number;
+  decoysObserved: number;
+  powerTogglesObserved: number;
+  activeAdaptations: string[];
+}
+
+export interface PredatorDecisionRecord {
+  id: number;
+  timeSec: number;
+  fromState: PredatorFsmState;
+  toState: PredatorFsmState;
+  goal: string;
+  utilityScore: number;
+  confidencePct: number;
+  reason: string;
+}
+
+export interface HorrorEventRecord {
+  id: number;
+  timeSec: number;
+  category: 'visual' | 'audio' | 'architectural' | 'entity';
+  kind: string;
+  summary: string;
+  tensionPct: number;
+  cellX: number;
+  cellZ: number;
 }
 
 export interface LoreDocument {
@@ -340,7 +866,48 @@ export interface ActiveAnomaly {
 
 export type ResolutionPreset = 'native' | '1280x720' | '1600x900' | '1920x1080' | '2560x1440';
 export type DisplayMode = 'windowed' | 'borderless' | 'fullscreen';
-export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'cinematic' | 'ultra' | 'custom';
+
+export interface AudioBusVolumes {
+  master: number; // 0..1
+  ambience: number;
+  music: number;
+  environment: number;
+  player: number;
+  predator: number;
+  ui: number;
+  voice: number;
+}
+
+export interface KeybindMap {
+  moveForward: string;
+  moveBack: string;
+  moveLeft: string;
+  moveRight: string;
+  sprint: string;
+  crouch: string;
+  interact: string;
+  flashlight: string;
+  inventory: string;
+  map: string;
+  recorder: string;
+  decoy: string;
+  flare: string;
+  medkit: string;
+  mission: string;
+  aiConsole: string;
+}
+
+export interface AccessibilitySettings {
+  subtitlesEnabled: boolean;
+  subtitleSize: 'standard' | 'large' | 'extra_large';
+  textScale: number; // 0.9 .. 1.25
+  highContrast: boolean;
+  colorblindIndicators: boolean;
+  cameraShake: boolean;
+  interactionSensitivity: number; // 0.6 .. 1.5
+  uiScale: number; // 0.9 .. 1.2
+}
 
 export interface EngineSettings {
   biomePreference: BiomePreference;
@@ -366,6 +933,11 @@ export interface EngineSettings {
   aiDifficulty: AiDifficulty;
   allowTelemetry: boolean;
   allowPersistentMemory: boolean;
+  // PART 3 OF 3: 8-Bus Audio, Full Key Remapping, Accessibility & Cinematic Menu Backdrop
+  audioBuses?: AudioBusVolumes;
+  keybinds?: KeybindMap;
+  accessibility?: AccessibilitySettings;
+  menuBackdrop?: MenuBackdropId | 'auto';
 }
 
 export type PhobiaProfile =
@@ -426,7 +998,18 @@ export interface InteractableItem {
     | 'audio_log'
     | 'keypad_door'
     | 'vent_switch'
-    | 'descent_elevator';
+    | 'descent_elevator'
+    | 'mission_node'
+    | 'hide_cabinet'
+    | 'search_cabinet'
+    | 'barricade_door'
+    | 'power_panel'
+    | 'pump_station'
+    | 'security_terminal'
+    | 'machinery_console'
+    | 'elevator_lift'
+    | 'shopping_cart'
+    | 'pickup_prop';
   prompt: string;
   inspectText: string;
   targetBiome?: BiomeType;
@@ -436,6 +1019,7 @@ export interface InteractableItem {
   portalLookPos?: THREE.Vector3;
   doorKey?: string;
   objectiveId?: string;
+  missionNodeId?: string;
   supplyId?: string;
   /** Optional biome association for comfort props whose dialogue dynamically shifts 4:1 into trauma */
   propBiome?: BiomeType;
@@ -445,6 +1029,14 @@ export interface InteractableItem {
   lightAnchorRef?: LightAnchor;
   /** Optional keypad code for locked doors */
   keypadCode?: string;
+  /** Optional loot item inside searchable cabinet */
+  lootItem?: InventoryItemId;
+  /** Optional articulated shopping cart controller ID */
+  cartId?: string;
+  /** Optional unified physics rigid-body ID */
+  physicsBodyId?: string;
+  /** Optional physical preset for dynamic interactable props */
+  propPreset?: 'plastic_bottle' | 'loose_box' | 'chair' | 'crate';
 }
 
 export interface RampZone {
@@ -536,6 +1128,49 @@ export interface HudSnapshot {
   worldSeed: number;
   gravityInverted: boolean;
   activeLoreDoc: LoreDocument | null;
+  // THRESHOLD APOCALYPSE PART 1 — Procedural Mission, Environmental Simulation, Stealth & Inventory
+  activeMission: MissionGraph | null;
+  envSystems: EnvironmentSystemSnapshot;
+  inventory: InventoryState;
+  isCrouching: boolean;
+  isHiding: boolean;
+  noiseLevelPct: number; // 0..100 acoustic signature
+  visibilityPct: number; // 0..100 predator visibility exposure
+  architecturalStyle: ArchitecturalStyleId;
+  activePuzzleNode: MissionNode | null;
+  activeMoralNode: MissionNode | null;
+  expedition: ExpeditionProgress;
+  // THRESHOLD APOCALYPSE PART 1 OF 3 — WORLD REBORN (Physics, Articulated Shopping Cart, Semantic Debug)
+  activeCartTelemetry?: {
+    id: string;
+    state: string;
+    speedMps: number;
+    cargoCount: number;
+    totalMassKg: number;
+    floorMaterial: string;
+    playerAttached: boolean;
+  } | null;
+  heldPropLabel?: string | null;
+  placementDebugEnabled?: boolean;
+  roomQualityScore?: number | null;
+  cartTestArenaActive?: boolean;
+  // THRESHOLD APOCALYPSE PART 2 OF 3 — Field Tools (Portable Map, Handheld Recorder, Encounter Log)
+  exploredRooms?: PortableMapRoom[];
+  recorderEntries?: RecorderTapeEntry[];
+  encounterRecords?: EncounterRecord[];
+  activeModifiers?: MissionModifierSpec[];
+  predatorGoalLabel?: string;
+  predatorUncertaintyLabel?: UncertaintyClassification;
+  // THRESHOLD APOCALYPSE PART 3 OF 3 — Contextual HUD Feedback & Live Loading State
+  predatorAlertLevel01?: number; // 0..1 proximity / detection tension for subtle HUD feedback
+  hudFeedbackPulse?: {
+    id?: number;
+    kind: 'damage' | 'stamina' | 'flashlight' | 'objective' | 'discovery' | 'hazard' | 'detection';
+    label: string;
+    detail?: string;
+    intensity01?: number;
+    atSec?: number;
+  } | null;
 }
 
 export interface WallCollider {
@@ -650,12 +1285,14 @@ export interface AiMindTelemetry {
   thoughtLog: AiThoughtEvent[];
   // Ultimate Evolution Multi-Layer AI & Director Telemetry
   fsmState: PredatorFsmState;
+  animationState: PredatorAnimationState;
+  currentGoal: string;
   personalityId: AiPersonalityId;
   personalityLabel: string;
   playerArchetype: PlayerArchetype;
   bayesianConfidencePct: number;
   bayesianAccuracyPct: number;
-  navPath: Array<{ cx: number; cz: number; x: number; z: number }>;
+  navPath: Array<{ cx: number; cz: number; x: number; z: number; floor?: number }>;
   soundEvents: AcousticEvent[];
   mutationHistory: WorldMutationRecord[];
   directorPaused: boolean;
@@ -669,6 +1306,23 @@ export interface AiMindTelemetry {
   perceptionHearingRangeM: number;
   perceptionVisionRangeM: number;
   lastHeardLabel: string | null;
+  // PART 2 — Deep Runtime Perception, Evolution, Decisions, Influence & Horror Director
+  enemyFloor: number;
+  enemyYaw: number;
+  enemySpeedMps: number;
+  influenceEnergyPct: number;
+  perception: PredatorPerceptionSnapshot;
+  evolution: PredatorEvolutionProfile;
+  decisionHistory: PredatorDecisionRecord[];
+  horrorEventHistory: HorrorEventRecord[];
+  directorSilenceSec: number;
+  guardedCell: { cx: number; cz: number } | null;
+  // PART 2 OF 3 — GOAP, Behavior Tree, Multi-Floor NavMesh, Player Behavior Model & Active Mission
+  goapPlan?: GoapPlanSnapshot;
+  navMesh?: NavMeshTelemetrySnapshot;
+  behaviorModel?: PlayerBehaviorModelSnapshot;
+  activeAnomaliesList?: Array<{ type: string; label: string; intensity: number }>;
+  offlineModeActive?: boolean;
 }
 
 export type AiPovCameraMode = 'entity_eyes' | 'ambush_cam' | 'overwatch';
@@ -708,4 +1362,5 @@ export type AiOverrideCommand =
   | { type: 'set_personality'; personality: AiPersonalityId }
   | { type: 'reset_ai_memory' }
   | { type: 'toggle_persistent_memory'; enabled: boolean }
-  | { type: 'toggle_diagnostics'; enabled: boolean };
+  | { type: 'toggle_diagnostics'; enabled: boolean }
+  | { type: 'trigger_test_event'; category: 'visual' | 'audio' | 'architectural' | 'entity' };

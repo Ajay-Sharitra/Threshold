@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BiomeType } from './types';
+import { AudioBusVolumes, BiomeType } from './types';
+import { DEFAULT_AUDIO_BUSES } from './saveManager';
 
 /**
  * Zero-Lag, High-Impact Cinematic Psychological Horror 3D Audio Engine.
@@ -10,6 +11,7 @@ import { BiomeType } from './types';
  *   haunted slapback echo bus — ZERO per-event WaveShapers or leaked Delay feedback loops!
  * - Uses lightweight `equalpower` 3D panners + auto-disconnect cleanup on every one-shot sound.
  * - Throttles 3D listener updates cleanly to ~20Hz.
+ * - Full 8-bus professional mix architecture: Master, Ambience, Music, Environment, Player, Predator, UI, Voice.
  *
  * Horror Sound Design (A24 / P.T. / Silent Hill philosophy):
  * - Massive dynamic range: suffocating quiet dark-room pressure so sudden cues hit like a shockwave.
@@ -21,6 +23,15 @@ export class LiminalSpatialAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private masterMixBus: GainNode | null = null;
+  private ambienceBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private environmentBus: GainNode | null = null;
+  private playerBus: GainNode | null = null;
+  private predatorBus: GainNode | null = null;
+  private uiBus: GainNode | null = null;
+  private voiceBus: GainNode | null = null;
+  private busVolumes: AudioBusVolumes = { ...DEFAULT_AUDIO_BUSES };
+  private predatorProximity01 = 0;
   private gritSend: GainNode | null = null;
   private echoSend: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
@@ -50,6 +61,12 @@ export class LiminalSpatialAudio {
   private klaxonGain: GainNode | null = null;
   private klaxonActive = false;
 
+  // Continuous zero-GC shopping cart caster rolling & wobble squeak nodes
+  private cartRollGain: GainNode | null = null;
+  private cartRollFilter: BiquadFilterNode | null = null;
+  private cartSqueakOsc: OscillatorNode | null = null;
+  private cartSqueakGain: GainNode | null = null;
+
   private initialized = false;
   private enabled = true;
   private volume = 0.72;
@@ -61,6 +78,7 @@ export class LiminalSpatialAudio {
   private scareEventAccum = 4.5;
   private chordTimer = 0;
   private chordIndex = 0;
+  private silenceDuckActive = false;
 
   // Haunting minor / augmented decaying chords for distant abandoned mall/arcade
   private readonly ghostChords = [
@@ -84,7 +102,34 @@ export class LiminalSpatialAudio {
 
   public setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
+    this.busVolumes.master = this.volume;
     this.applyMasterVolume();
+  }
+
+  public setBusVolumes(buses: AudioBusVolumes): void {
+    this.busVolumes = {
+      master: Math.max(0, Math.min(1, buses.master)),
+      ambience: Math.max(0, Math.min(1, buses.ambience)),
+      music: Math.max(0, Math.min(1, buses.music)),
+      environment: Math.max(0, Math.min(1, buses.environment)),
+      player: Math.max(0, Math.min(1, buses.player)),
+      predator: Math.max(0, Math.min(1, buses.predator)),
+      ui: Math.max(0, Math.min(1, buses.ui)),
+      voice: Math.max(0, Math.min(1, buses.voice)),
+    };
+    this.volume = this.busVolumes.master;
+    this.applyMasterVolume();
+    this.applyBusVolumes();
+  }
+
+  public getBusVolumes(): AudioBusVolumes {
+    return { ...this.busVolumes };
+  }
+
+  /** Predator-proximity adaptive ducking: quietens music & background clutter as the threat closes in */
+  public setPredatorProximity(proximity01: number): void {
+    this.predatorProximity01 = Math.max(0, Math.min(1, proximity01));
+    this.applyBusVolumes();
   }
 
   public setKlaxonActive(active: boolean): void {
@@ -95,10 +140,151 @@ export class LiminalSpatialAudio {
     }
   }
 
+  public setSilenceDucking(active: boolean): void {
+    this.silenceDuckActive = active;
+    this.applyBusVolumes();
+  }
+
   private applyMasterVolume(): void {
     if (!this.ctx || !this.masterGain) return;
-    const target = this.enabled ? this.volume * 0.88 : 0;
+    const target = this.enabled ? this.busVolumes.master * 0.88 : 0;
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+  }
+
+  private applyBusVolumes(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const proximityDuck = 1 - this.predatorProximity01 * 0.42;
+    const silenceDuck = this.silenceDuckActive ? 0.35 : 1.0;
+    if (this.ambienceBus) {
+      this.ambienceBus.gain.setTargetAtTime(
+        this.busVolumes.ambience * (0.72 + 0.28 * proximityDuck) * silenceDuck,
+        t,
+        0.18,
+      );
+    }
+    if (this.musicBus) {
+      this.musicBus.gain.setTargetAtTime(
+        this.busVolumes.music * proximityDuck * silenceDuck,
+        t,
+        0.22,
+      );
+    }
+    if (this.environmentBus) {
+      this.environmentBus.gain.setTargetAtTime(this.busVolumes.environment, t, 0.08);
+    }
+    if (this.playerBus) {
+      this.playerBus.gain.setTargetAtTime(this.busVolumes.player, t, 0.08);
+    }
+    if (this.predatorBus) {
+      this.predatorBus.gain.setTargetAtTime(
+        this.busVolumes.predator * (1 + this.predatorProximity01 * 0.14),
+        t,
+        0.08,
+      );
+    }
+    if (this.uiBus) {
+      this.uiBus.gain.setTargetAtTime(this.busVolumes.ui, t, 0.05);
+    }
+    if (this.voiceBus) {
+      this.voiceBus.gain.setTargetAtTime(this.busVolumes.voice, t, 0.08);
+    }
+  }
+
+  /** Tactile industrial relay & surveillance terminal UI cues routed through the dedicated UI bus */
+  public playUiCue(kind: 'hover' | 'click' | 'confirm' | 'alert' | 'error'): void {
+    if (!this.enabled) return;
+    this.unlock();
+    if (!this.ctx || !this.uiBus || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+
+    if (kind === 'hover') {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(640, t);
+      osc.frequency.exponentialRampToValueAtTime(480, t + 0.025);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.035, t);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.03);
+      osc.connect(g);
+      g.connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + 0.035);
+      return;
+    }
+
+    if (kind === 'click') {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1180, t);
+      osc.frequency.exponentialRampToValueAtTime(340, t + 0.032);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1800;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.075, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.042);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + 0.048);
+      return;
+    }
+
+    if (kind === 'confirm') {
+      const notes = [440, 660];
+      notes.forEach((f, idx) => {
+        const off = idx * 0.055;
+        const osc = this.ctx!.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, t + off);
+        const g = this.ctx!.createGain();
+        g.gain.setValueAtTime(0.07, t + off);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + off + 0.09);
+        osc.connect(g);
+        g.connect(this.uiBus!);
+        osc.start(t + off);
+        osc.stop(t + off + 0.1);
+      });
+      return;
+    }
+
+    if (kind === 'alert') {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(520, t);
+      osc.frequency.exponentialRampToValueAtTime(310, t + 0.14);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1200;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.085, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.16);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + 0.17);
+      return;
+    }
+
+    // error
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(195, t);
+    osc.frequency.linearRampToValueAtTime(145, t + 0.12);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 620;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.09, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.14);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.uiBus);
+    osc.start(t);
+    osc.stop(t + 0.15);
   }
 
   /** Fast 512-sample warm analog tape saturation curve (zero CPU overhead with oversample='none') */
@@ -173,6 +359,21 @@ export class LiminalSpatialAudio {
     this.masterMixBus = masterIn;
     this.masterGain = masterOut;
 
+    // 8-Bus Modular Gain Matrix feeding the Master Bus
+    const makeBus = (initialGain: number): GainNode => {
+      const g = ctx.createGain();
+      g.gain.value = initialGain;
+      g.connect(masterIn);
+      return g;
+    };
+    this.ambienceBus = makeBus(this.busVolumes.ambience);
+    this.musicBus = makeBus(this.busVolumes.music);
+    this.environmentBus = makeBus(this.busVolumes.environment);
+    this.playerBus = makeBus(this.busVolumes.player);
+    this.predatorBus = makeBus(this.busVolumes.predator);
+    this.uiBus = makeBus(this.busVolumes.ui);
+    this.voiceBus = makeBus(this.busVolumes.voice);
+
     // Shared Tape-Grit Bus (ONLY sounds explicitly sent here get eerie analog overdrive — zero lag!)
     const gritSend = ctx.createGain();
     gritSend.gain.value = 0.95;
@@ -246,7 +447,7 @@ export class LiminalSpatialAudio {
     droneA.connect(droneLp);
     droneB.connect(droneLp);
     droneLp.connect(droneGain);
-    droneGain.connect(masterIn);
+    droneGain.connect(this.ambienceBus);
     droneA.start();
     droneB.start();
     this.dreadDroneOscA = droneA;
@@ -273,7 +474,7 @@ export class LiminalSpatialAudio {
     }
     humFilter.connect(humGain);
     humGain.connect(humPanner);
-    humPanner.connect(masterIn);
+    humPanner.connect(this.ambienceBus);
     this.humPanner = humPanner;
     this.humGain = humGain;
 
@@ -288,11 +489,11 @@ export class LiminalSpatialAudio {
     hvacGain.gain.value = 0.12;
     hvac.connect(hvacFilter);
     hvacFilter.connect(hvacGain);
-    hvacGain.connect(masterIn);
+    hvacGain.connect(this.ambienceBus);
     hvac.start();
     this.hvacGain = hvacGain;
 
-    // 5. Distant Haunting Out-of-Tune Ghost Hall Pad (very faint, ghostly, never cheesy)
+    // 5. Distant Haunting Out-of-Tune Ghost Hall Pad (routed through Music Bus)
     const muzakPanner = this.createPanner(4, 40, 1.1);
     const muzakFilter = ctx.createBiquadFilter();
     muzakFilter.type = 'lowpass';
@@ -310,11 +511,11 @@ export class LiminalSpatialAudio {
     }
     muzakFilter.connect(muzakGain);
     muzakGain.connect(muzakPanner);
-    muzakPanner.connect(reverb);
+    muzakPanner.connect(this.musicBus);
     this.muzakPanner = muzakPanner;
     this.muzakGain = muzakGain;
 
-    // 6. Echoing Facility Lockdown Klaxon Alarm
+    // 6. Echoing Facility Lockdown Klaxon Alarm (Environment Bus)
     const klaxonFilter = ctx.createBiquadFilter();
     klaxonFilter.type = 'bandpass';
     klaxonFilter.frequency.value = 640;
@@ -330,7 +531,7 @@ export class LiminalSpatialAudio {
     kOscA.connect(klaxonFilter);
     kOscB.connect(klaxonFilter);
     klaxonFilter.connect(klaxonGain);
-    klaxonGain.connect(gritSend);
+    klaxonGain.connect(this.environmentBus);
     klaxonGain.connect(reverb);
     kOscA.start();
     kOscB.start();
@@ -338,7 +539,37 @@ export class LiminalSpatialAudio {
     this.klaxonOscB = kOscB;
     this.klaxonGain = klaxonGain;
 
+    // 7. Continuous Shopping Cart Caster Rolling & Worn-Wheel Wobble Squeak (Environment Bus)
+    const cartNoise = ctx.createBufferSource();
+    cartNoise.buffer = this.whiteNoiseBuf;
+    cartNoise.loop = true;
+    const cartBp = ctx.createBiquadFilter();
+    cartBp.type = 'bandpass';
+    cartBp.frequency.value = 420;
+    cartBp.Q.value = 2.4;
+    const cartGain = ctx.createGain();
+    cartGain.gain.value = 0;
+    cartNoise.connect(cartBp);
+    cartBp.connect(cartGain);
+    cartGain.connect(this.environmentBus);
+    cartGain.connect(send);
+    cartNoise.start();
+    this.cartRollFilter = cartBp;
+    this.cartRollGain = cartGain;
+
+    const squeakOsc = ctx.createOscillator();
+    squeakOsc.type = 'triangle';
+    squeakOsc.frequency.value = 1880;
+    const squeakGain = ctx.createGain();
+    squeakGain.gain.value = 0;
+    squeakOsc.connect(squeakGain);
+    squeakGain.connect(this.environmentBus);
+    squeakOsc.start();
+    this.cartSqueakOsc = squeakOsc;
+    this.cartSqueakGain = squeakGain;
+
     this.initialized = true;
+    this.applyBusVolumes();
   }
 
   /** Ultra-fast equalpower 3D panner (zero expensive HRTF convolution CPU spikes!) */
@@ -460,10 +691,11 @@ export class LiminalSpatialAudio {
         this.setPannerPos(this.muzakPanner, camera.position.x + 12, 6.0, camera.position.z - 10);
       }
 
-      // Clean chest-pressure sub-bass bed stays near-silent during Phase 0, then deepens with AI awakening & dread!
+      // Clean chest-pressure sub-bass bed stays near-silent during Phase 0 or deliberate silence windows!
       if (this.dreadDroneGain && this.dreadDroneOscA && this.dreadDroneOscB) {
         const intelScale = isDormantOpening ? 0.18 : 0.45 + aiIntelligence01 * 0.65;
-        const targetDrone = (0.065 + dread01 * 0.15) * intelScale + (beingChased ? 0.12 : 0);
+        const silenceMul = this.silenceDuckActive && !beingChased ? 0.16 : 1.0;
+        const targetDrone = ((0.065 + dread01 * 0.15) * intelScale + (beingChased ? 0.12 : 0)) * silenceMul;
         this.dreadDroneGain.gain.setTargetAtTime(targetDrone, t, 0.35);
         const slowDrift = Math.sin(elapsed * 0.35) * 1.1;
         this.dreadDroneOscA.frequency.setTargetAtTime(32.5 + slowDrift - dread01 * 3.5, t, 0.25);
@@ -801,7 +1033,7 @@ export class LiminalSpatialAudio {
       osc.stop(t + 4.0);
     }
 
-    panner.connect(this.masterMixBus);
+    panner.connect(this.predatorBus ?? this.masterMixBus);
     panner.connect(this.reverbNode);
     this.scheduleDisconnect(panner, 4300);
 
@@ -866,7 +1098,7 @@ export class LiminalSpatialAudio {
       g.gain.linearRampToValueAtTime(amp * gainMul, t + offset + 0.018);
       g.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.16);
       osc.connect(g);
-      g.connect(this.masterMixBus);
+      g.connect(this.playerBus ?? this.masterMixBus);
       osc.start(t + offset);
       osc.stop(t + offset + 0.18);
     }
@@ -894,16 +1126,22 @@ export class LiminalSpatialAudio {
     this.scheduleDisconnect(panner, 300);
   }
 
-  /** Zero-allocation biome-aware footsteps using pre-baked noise buffers */
-  public playFootstep(biome: BiomeType, sprinting: boolean): void {
+  /** Zero-allocation biome/surface-aware footsteps with stealth crouch & flooded water support */
+  public playFootstep(
+    biome: BiomeType,
+    sprinting: boolean,
+    crouching = false,
+    inWater = false,
+  ): void {
     if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbSend || !this.whiteNoiseBuf || !this.enabled) return;
     if (this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
-    if (now - this.lastStepTime < (sprinting ? 0.27 : 0.41)) return;
+    const minInterval = sprinting ? 0.27 : crouching ? 0.56 : 0.41;
+    if (now - this.lastStepTime < minInterval) return;
     this.lastStepTime = now;
 
-    const isWater = biome === 'poolrooms' || biome === 'cavern';
+    const isWater = inWater || biome === 'poolrooms' || biome === 'cavern' || biome === 'water_treatment';
     const isHard =
       biome === 'mall' ||
       biome === 'school' ||
@@ -914,9 +1152,12 @@ export class LiminalSpatialAudio {
       biome === 'airport' ||
       biome === 'industrial' ||
       biome === 'bunker' ||
-      biome === 'fracture';
-    const isWood = biome === 'house' || biome === 'apartments';
-    const dur = isWater ? 0.16 : isWood ? 0.1 : 0.075;
+      biome === 'fracture' ||
+      biome === 'research' ||
+      biome === 'parking' ||
+      biome === 'warehouse';
+    const isWood = biome === 'house' || biome === 'apartments' || biome === 'hotel';
+    const dur = isWater ? 0.17 : isWood ? 0.1 : 0.075;
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuf;
@@ -933,14 +1174,15 @@ export class LiminalSpatialAudio {
     filter.Q.value = isWater ? 1.2 : isHard ? 2.0 : 1.0;
 
     const gain = this.ctx.createGain();
-    const peak = (isWater ? 0.18 : 0.14) * (sprinting ? 1.3 : 1.0);
+    const crouchMul = crouching ? 0.42 : 1.0;
+    const peak = (isWater ? 0.18 : 0.14) * (sprinting ? 1.32 : 1.0) * crouchMul;
     gain.gain.setValueAtTime(peak, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterMixBus);
-    if (isWater || isHard) gain.connect(this.reverbSend);
+    gain.connect(this.playerBus ?? this.masterMixBus);
+    if ((isWater || isHard) && !crouching) gain.connect(this.reverbSend);
     src.start(now, Math.random() * 1.4, dur + 0.02);
   }
 
@@ -967,7 +1209,7 @@ export class LiminalSpatialAudio {
 
     osc.connect(g);
     g.connect(panner);
-    panner.connect(this.masterMixBus);
+    panner.connect(this.predatorBus ?? this.masterMixBus);
     panner.connect(this.reverbNode);
     osc.start(now);
     osc.stop(now + 0.18);
@@ -1627,6 +1869,252 @@ export class LiminalSpatialAudio {
     bp.connect(g);
     g.connect(this.masterMixBus);
     src.start(t, 0, 0.45);
+  }
+
+  /**
+   * Wall-occluded 3D spatial cue for Predator manipulation & Autonomous World Director audio events.
+   * Applies realistic low-pass muffling & gain attenuation proportional to the number of walls
+   * separating the player from the sound source.
+   */
+  public playOccludedSpatialCue(
+    worldPos: THREE.Vector3,
+    kind: 'mimic_step' | 'knock' | 'pa_chime' | 'creak' | 'machinery' | 'locker' | 'heavy_door',
+    occludingWalls = 0,
+  ): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.whiteNoiseBuf || !this.enabled) {
+      return;
+    }
+    if (this.ctx.state !== 'running') return;
+
+    const t = this.ctx.currentTime;
+    const walls = Math.max(0, Math.min(6, Math.round(occludingWalls)));
+    const occlusionMul = Math.pow(0.72, walls);
+    const occlusionCutoff = Math.max(260, 4200 * Math.pow(0.54, walls));
+
+    const occFilter = this.ctx.createBiquadFilter();
+    occFilter.type = 'lowpass';
+    occFilter.frequency.setValueAtTime(occlusionCutoff, t);
+
+    const panner = this.createPanner(2.5, 42, 1.0);
+    this.setPannerPos(panner, worldPos.x, worldPos.y + 0.9, worldPos.z);
+    occFilter.connect(panner);
+    panner.connect(this.masterMixBus);
+    panner.connect(this.reverbNode);
+
+    if (kind === 'mimic_step') {
+      const times = [0, 0.44, 0.89];
+      for (const off of times) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(106, t + off);
+        osc.frequency.exponentialRampToValueAtTime(34, t + off + 0.11);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.32 * occlusionMul, t + off);
+        g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.13);
+        osc.connect(g);
+        g.connect(occFilter);
+        osc.start(t + off);
+        osc.stop(t + off + 0.14);
+      }
+      this.scheduleDisconnect(panner, 1400);
+      return;
+    }
+
+    if (kind === 'pa_chime') {
+      const notes = [523.25, 659.25, 466.16];
+      notes.forEach((f, idx) => {
+        const off = idx * 0.26;
+        const osc = this.ctx!.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, t + off);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.96, t + off + 0.42);
+        const g = this.ctx!.createGain();
+        g.gain.setValueAtTime(0.001, t + off);
+        g.gain.linearRampToValueAtTime(0.11 * occlusionMul, t + off + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + off + 0.48);
+        osc.connect(g);
+        g.connect(occFilter);
+        osc.start(t + off);
+        osc.stop(t + off + 0.5);
+      });
+      this.scheduleDisconnect(panner, 1600);
+      return;
+    }
+
+    if (kind === 'machinery') {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.brownNoiseBuf ?? this.whiteNoiseBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(140, t);
+      bp.frequency.linearRampToValueAtTime(290, t + 0.65);
+      bp.frequency.linearRampToValueAtTime(110, t + 1.5);
+      bp.Q.value = 2.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.32 * occlusionMul, t + 0.22);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 1.6);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(occFilter);
+      src.start(t, Math.random() * 0.8, 1.65);
+      this.scheduleDisconnect(panner, 2100);
+      return;
+    }
+
+    if (kind === 'heavy_door' || kind === 'locker') {
+      const slam = this.ctx.createOscillator();
+      slam.type = 'sawtooth';
+      slam.frequency.setValueAtTime(kind === 'heavy_door' ? 145 : 320, t);
+      slam.frequency.exponentialRampToValueAtTime(kind === 'heavy_door' ? 38 : 95, t + 0.22);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime((kind === 'heavy_door' ? 0.36 : 0.24) * occlusionMul, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      slam.connect(sg);
+      sg.connect(occFilter);
+      slam.start(t);
+      slam.stop(t + 0.3);
+      this.scheduleDisconnect(panner, 700);
+      return;
+    }
+
+    if (kind === 'knock') {
+      for (const off of [0, 0.3, 0.64]) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(180, t + off);
+        osc.frequency.exponentialRampToValueAtTime(72, t + off + 0.06);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.3 * occlusionMul, t + off);
+        g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.08);
+        osc.connect(g);
+        g.connect(occFilter);
+        osc.start(t + off);
+        osc.stop(t + off + 0.09);
+      }
+      this.scheduleDisconnect(panner, 1200);
+      return;
+    }
+
+    // creak
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(270, t);
+    osc.frequency.exponentialRampToValueAtTime(118, t + 0.45);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 540;
+    bp.Q.value = 5.0;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.18 * occlusionMul, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(occFilter);
+    osc.start(t);
+    osc.stop(t + 0.5);
+    this.scheduleDisconnect(panner, 800);
+  }
+
+  /**
+   * Modulates the zero-GC continuous shopping cart caster rolling rumble and rhythmic worn-wheel squeak.
+   */
+  public updateCartRollingAudio(
+    active: boolean,
+    volume01: number,
+    pitch: number,
+    wobble01: number,
+    elapsed: number,
+  ): void {
+    if (!this.initialized || !this.ctx || !this.cartRollGain || !this.cartRollFilter || !this.cartSqueakOsc || !this.cartSqueakGain) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    if (!active || !this.enabled || volume01 < 0.02) {
+      this.cartRollGain.gain.setTargetAtTime(0, t, 0.06);
+      this.cartSqueakGain.gain.setTargetAtTime(0, t, 0.05);
+      return;
+    }
+    const clampedVol = Math.min(1, Math.max(0, volume01));
+    this.cartRollGain.gain.setTargetAtTime(clampedVol * 0.2, t, 0.05);
+    this.cartRollFilter.frequency.setTargetAtTime(280 + pitch * 340 + Math.sin(elapsed * 24) * 45, t, 0.04);
+
+    // Rhythmic worn front-right caster squeak proportional to wobble intensity
+    const squeakPulse = wobble01 > 0.12 ? Math.max(0, Math.sin(elapsed * (9 + pitch * 5))) : 0;
+    this.cartSqueakOsc.frequency.setTargetAtTime(1650 + pitch * 360 + wobble01 * 240, t, 0.04);
+    this.cartSqueakGain.gain.setTargetAtTime(squeakPulse * wobble01 * 0.028 * clampedVol, t, 0.03);
+  }
+
+  /** Metallic wire-basket collision clang when a shopping cart strikes a wall or obstacle */
+  public playCartImpact(worldPos: THREE.Vector3, intensity01: number): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.whiteNoiseBuf || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const amp = Math.min(1, Math.max(0.15, intensity01));
+    const panner = this.createPanner(2.0, 32, 1.0);
+    this.setPannerPos(panner, worldPos.x, worldPos.y + 0.6, worldPos.z);
+
+    // Metallic wire harmonics (inharmonic tubular steel ring)
+    for (const [freq, gainMul, dur] of [[390, 0.24, 0.28], [742, 0.16, 0.34], [1285, 0.1, 0.22]] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * (0.96 + Math.random() * 0.08), t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.88, t + dur);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(amp * gainMul, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      osc.connect(g);
+      g.connect(panner);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    // Impact transient rattle
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 950;
+    bp.Q.value = 1.8;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(amp * 0.22, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(panner);
+    src.start(t, Math.random() * 0.8, 0.13);
+
+    panner.connect(this.masterMixBus);
+    panner.connect(this.reverbNode);
+    this.scheduleDisconnect(panner, 550);
+  }
+
+  /** Dynamic prop pickup / drop / throw physical impact foley */
+  public playPropFoley(worldPos: THREE.Vector3, kind: 'pickup' | 'drop' | 'throw' | 'load_cart', heavy = false): void {
+    if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbNode || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const panner = this.createPanner(2.0, 26, 1.0);
+    this.setPannerPos(panner, worldPos.x, worldPos.y + 0.6, worldPos.z);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = kind === 'load_cart' ? 'triangle' : 'sine';
+    const startF = kind === 'pickup' ? 320 : kind === 'throw' ? 420 : kind === 'load_cart' ? 540 : heavy ? 125 : 260;
+    const endF = kind === 'pickup' ? 480 : kind === 'throw' ? 190 : kind === 'load_cart' ? 310 : heavy ? 46 : 98;
+    const dur = kind === 'load_cart' ? 0.16 : 0.12;
+    osc.frequency.setValueAtTime(startF, t);
+    osc.frequency.exponentialRampToValueAtTime(endF, t + dur);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(heavy ? 0.26 : 0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(g);
+    g.connect(panner);
+    panner.connect(this.masterMixBus);
+    panner.connect(this.reverbNode);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+    this.scheduleDisconnect(panner, 350);
   }
 
   public dispose(): void {

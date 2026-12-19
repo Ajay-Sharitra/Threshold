@@ -11,6 +11,7 @@ import {
   BiomeType,
   MemoryArtifact,
   MonsterMode,
+  PredatorAnimationState,
   SynthesizedLevelBlueprint,
 } from './types';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
@@ -31,7 +32,8 @@ import { NegativeWhisperVoice } from './whisperVoice';
 import { PlayerIdentityProfiler } from './playerIdentity';
 import { MemoryArtifactAgent } from './memoryArtifactAgent';
 import { InbuiltHorrorLlm } from './localHorrorLlm';
-import { PredatorIntelligenceCore } from './predatorIntelligence';
+import { PredatorIntelligenceCore, PredatorTickOutput } from './predatorIntelligence';
+import { PredatorBodyLanguageAnimator } from './predatorAnimator';
 import { NonEuclideanController } from './architectureModules';
 
 const ANOMALY_LABELS: Record<AnomalyType, string> = {
@@ -117,6 +119,7 @@ export class AnomalyDirector {
   public readonly voice: NegativeWhisperVoice;
   public readonly identity: PlayerIdentityProfiler;
   public readonly memoryVault: MemoryArtifactAgent;
+  private readonly bodyAnimator = new PredatorBodyLanguageAnimator();
   public readonly localLlm: InbuiltHorrorLlm;
   public lastPrediction: PredictedTrajectory | null = null;
   public lastFps = 60;
@@ -164,6 +167,12 @@ export class AnomalyDirector {
   private nextStalkerSpawnAt = 24.0;
   private nextFeintAt = 48.0;
   private readonly stalkerPos = new THREE.Vector3();
+  private entityYaw = 0;
+  private entityFloor = 0;
+  private entitySpeedMps = 0;
+  private animCyclePhase = 0;
+  private activeAnimationState: PredatorAnimationState = 'idle';
+  private lastStepAudioAt = 0;
 
   // Supercharged Autonomous Executive AI + Visualizer Telemetry & Override Resistance
   public autonomyLevel = 84; // 0..100 — AI actively fights to push this back toward 92+!
@@ -1912,11 +1921,175 @@ export class AnomalyDirector {
    * The Predator AI resists ~68–84% of user attempts, glitches audio, mocks the user directly,
    * and executes counter-retaliations — while still allowing ~18–32% of overrides through!
    */
-  public getEntityWorldPos(): { x: number; z: number } {
+  public getEntityWorldPos(): { x: number; y: number; z: number } {
+    const src = this.entityState !== 'hidden' ? this.stalker.position : this.stalkerPos;
     return {
-      x: this.entityState !== 'hidden' ? this.stalker.position.x : this.stalkerPos.x,
-      z: this.entityState !== 'hidden' ? this.stalker.position.z : this.stalkerPos.z,
+      x: src.x,
+      y: src.y,
+      z: src.z,
     };
+  }
+
+  public getEntityYaw(): number {
+    return this.entityYaw;
+  }
+
+  public getEntityFloor(): number {
+    return this.entityFloor;
+  }
+
+  public getEntitySpeedMps(): number {
+    return this.entitySpeedMps;
+  }
+
+  /**
+   * Part 2 Physically Grounded A* Predator Locomotion & 12-State Articulated Animation Blending:
+   * - Continuously steers the Predator along the A* corridor path computed by PredatorIntelligenceCore
+   *   without wall-clipping or teleportation.
+   * - Tracks multi-floor elevation smoothly using `world.getFloorHeightAt`.
+   * - Drives articulated limb pivots (`leftLegPivot`, `rightLegPivot`, `leftArmPivot`, `rightArmPivot`,
+   *   `torsoPivot`, `headPivot`) smoothly via `THREE.MathUtils.damp`.
+   */
+  public applyIntelligenceLocomotion(
+    dt: number,
+    elapsed: number,
+    tick: PredatorTickOutput,
+    playerPos: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+  ): void {
+    this.activeAnimationState = tick.animationState;
+    if (this.monsterMode === 'off') {
+      this.entitySpeedMps = 0;
+      return;
+    }
+
+    const nav = this.intelligence.navPath;
+    const pos = this.entityState !== 'hidden' ? this.stalker.position : this.stalkerPos;
+    const targetSpeed = tick.moveSpeedMps;
+    this.entitySpeedMps = THREE.MathUtils.damp(this.entitySpeedMps, targetSpeed, 6.5, dt);
+
+    let desiredYaw = this.entityYaw;
+
+    // Follow physical A* corridor waypoints when entity is not mid-flee
+    if (this.entityState !== 'fleeing' && nav.length > 0 && this.entitySpeedMps > 0.08) {
+      const wp = nav[0];
+      const dx = wp.x - pos.x;
+      const dz = wp.z - pos.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist > 0.35) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        desiredYaw = Math.atan2(nx, nz);
+
+        const step = Math.min(dist, this.entitySpeedMps * dt);
+        const nextX = pos.x + nx * step;
+        const nextZ = pos.z + nz * step;
+        const nextY = world.getFloorHeightAt(nextX, nextZ, pos.y);
+        _probe.set(nextX, nextY, nextZ);
+        world.resolveCollision(_probe, nextY, 0.48);
+
+        pos.x = _probe.x;
+        pos.z = _probe.z;
+        pos.y = THREE.MathUtils.damp(pos.y, nextY, 9.0, dt);
+        this.entityFloor = pos.y > 2.0 ? 1 : 0;
+        this.stalkerPos.copy(pos);
+        this.enemyTargetPos.set(nav[nav.length - 1].x, pos.y, nav[nav.length - 1].z);
+
+        // Emit audible occluded Predator footsteps when physically moving near the player
+        if (this.entitySpeedMps > 0.7) {
+          const stepInterval = this.entitySpeedMps > 3.6 ? 0.31 : this.entitySpeedMps > 1.9 ? 0.48 : 0.68;
+          if (elapsed - this.lastStepAudioAt >= stepInterval) {
+            this.lastStepAudioAt = elapsed;
+            const pDist = Math.hypot(pos.x - playerPos.x, pos.z - playerPos.z);
+            if (pDist < 26) {
+              const walls = world.countWallsBetween(pos.x, pos.z, playerPos.x, playerPos.z);
+              if (walls === 0 && this.entitySpeedMps > 3.2) {
+                audio.playPursuerStep(pos);
+              } else {
+                audio.playOccludedSpatialCue(pos, 'mimic_step', walls);
+              }
+            }
+          }
+        }
+      } else if (nav.length > 1) {
+        nav.shift();
+      }
+    } else if (tick.desiredLookAt) {
+      const lx = tick.desiredLookAt.x - pos.x;
+      const lz = tick.desiredLookAt.z - pos.z;
+      if (lx * lx + lz * lz > 0.04) {
+        desiredYaw = Math.atan2(lx, lz);
+      }
+    }
+
+    // Smooth shortest-arc angular turn rate
+    let yawDiff = desiredYaw - this.entityYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.entityYaw += yawDiff * (1 - Math.exp(-7.5 * dt));
+
+    // Reveal entity physically when Predator enters active visibility range or Hunting/Ambush/Observing
+    if (tick.shouldReveal && this.entityState === 'hidden') {
+      const pDist = Math.hypot(pos.x - playerPos.x, pos.z - playerPos.z);
+      if (pDist >= 5.5 && pDist <= 30.0) {
+        this.stalker.position.copy(pos);
+        this.stalker.visible = true;
+        this.entityState = 'observing';
+        this.stalkerSpawnedAt = elapsed;
+        this.stalkerGazeSeconds = 0;
+        this.initialDistOnSpot = pDist;
+      }
+    }
+
+    if (this.entityState !== 'hidden') {
+      this.stalker.position.copy(pos);
+      if (this.entityState !== 'fleeing') {
+        this.stalker.rotation.y = this.entityYaw;
+      }
+
+      // Compute local head look-at yaw/pitch toward desiredLookAt (or player if confirmed sighting)
+      let lookAtLocalYawRad = 0;
+      let lookAtLocalPitchRad = 0;
+      if (tick.desiredLookAt) {
+        const ldx = tick.desiredLookAt.x - pos.x;
+        const ldz = tick.desiredLookAt.z - pos.z;
+        const lDist = Math.hypot(ldx, ldz);
+        if (lDist > 0.25) {
+          let relYaw = Math.atan2(ldx, ldz) - this.entityYaw;
+          while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+          while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+          lookAtLocalYawRad = relYaw;
+          const dy = playerPos.y - (pos.y + 1.65);
+          lookAtLocalPitchRad = Math.atan2(-dy, Math.max(1, lDist)) * 0.5;
+        }
+      }
+
+      const animRes = this.bodyAnimator.update(this.stalker, {
+        dt,
+        elapsed,
+        state: tick.animationState,
+        speedMps: this.entitySpeedMps,
+        yawDiffRad: yawDiff,
+        lookAtLocalYawRad,
+        lookAtLocalPitchRad,
+      });
+
+      // Trigger heel-strike occluded footstep audio synchronized strictly to physical gait phase!
+      if (animRes.footstepTriggered && this.entitySpeedMps > 0.5 && elapsed - this.lastStepAudioAt >= 0.22) {
+        this.lastStepAudioAt = elapsed;
+        const pDist = Math.hypot(pos.x - playerPos.x, pos.z - playerPos.z);
+        if (pDist < 26) {
+          const walls = world.countWallsBetween(pos.x, pos.z, playerPos.x, playerPos.z);
+          if (walls === 0 && this.entitySpeedMps > 3.2) {
+            audio.playPursuerStep(pos);
+          } else {
+            audio.playOccludedSpatialCue(pos, 'mimic_step', walls);
+          }
+        }
+      }
+    }
   }
 
   public handleUserOverride(
@@ -1974,6 +2147,25 @@ export class AnomalyDirector {
         accepted: true,
         message: cmd.enabled ? 'DIAGNOSTIC OVERLAY ENABLED' : 'DIAGNOSTIC OVERLAY DISABLED',
       };
+    }
+    if (cmd.type === 'trigger_test_event') {
+      const pcx = Math.round(playerPos.x / CELL_SIZE);
+      const pcz = Math.round(playerPos.z / CELL_SIZE);
+      const evt = this.intelligence.director.triggerDiagnosticEvent(cmd.category, elapsed, pcx, pcz, biome);
+      if (cmd.category === 'visual') {
+        this.glitchPulse = Math.max(this.glitchPulse, 0.42);
+        audio.playSpatialStinger(playerPos, 'flicker');
+      } else if (cmd.category === 'audio') {
+        const cuePos = new THREE.Vector3(playerPos.x + 7, footY + 1.2, playerPos.z - 6);
+        audio.playOccludedSpatialCue(cuePos, 'knock', world.countWallsBetween(playerPos.x, playerPos.z, cuePos.x, cuePos.z));
+      } else if (cmd.category === 'architectural') {
+        this.nonEuclidean.recordMutation(elapsed, pcx, pcz, biome, 'corridor_elongate', evt.reason);
+        audio.playOccludedSpatialCue(playerPos, 'creak', 1);
+      } else if (cmd.category === 'entity') {
+        this.spawnStalkerSighting(elapsed, playerPos, footY, cameraForward, world, audio, false);
+      }
+      this.pushThought(elapsed, 'autonomous', `DIAGNOSTIC EVENT · ${cmd.category.toUpperCase()}`, evt.reason, pcx, pcz);
+      return { accepted: true, message: `FIRED ${cmd.category.toUpperCase()} EVENT: ${evt.kind}` };
     }
     if (cmd.type === 'gravity_invert') {
       const pcx = Math.round(playerPos.x / CELL_SIZE);
@@ -2587,6 +2779,8 @@ export class AnomalyDirector {
       cells: world.getVisualizerCells(pcx, pcz),
       thoughtLog: this.thoughtLog.slice(0, 28),
       fsmState: this.intelligence.fsmState,
+      animationState: this.activeAnimationState,
+      currentGoal: this.intelligence.currentGoal,
       personalityId: this.intelligence.personality,
       personalityLabel: this.intelligence.getPersonalityLabel(),
       playerArchetype: this.intelligence.playerArchetype,
@@ -2606,6 +2800,23 @@ export class AnomalyDirector {
       perceptionHearingRangeM: Math.round(this.intelligence.hearingRangeM),
       perceptionVisionRangeM: Math.round(this.intelligence.visionRangeM),
       lastHeardLabel: this.intelligence.lastHeardLabel,
+      enemyYaw: this.entityYaw,
+      enemyFloor: this.entityFloor,
+      enemySpeedMps: Math.round(this.entitySpeedMps * 10) / 10,
+      influenceEnergyPct: Math.round(this.intelligence.influenceEnergy),
+      perception: this.intelligence.getPerceptionSnapshot(),
+      evolution: this.intelligence.getEvolutionProfile(),
+      decisionHistory: this.intelligence.decisionHistory.slice(0, 14),
+      horrorEventHistory: this.intelligence.director.eventHistory.slice(0, 14),
+      directorSilenceSec: Math.round(this.intelligence.director.silenceRemainingSec * 10) / 10,
+      guardedCell: this.intelligence.guardedCell ? { ...this.intelligence.guardedCell } : null,
+      goapPlan: this.intelligence.getGoapPlanSnapshot(),
+      navMesh: this.intelligence.getNavMeshSnapshot((cx, cz) => world.getOpenNeighbors(cx, cz)),
+      behaviorModel: this.intelligence.getBehaviorModelSnapshot(),
+      activeAnomaliesList: this.active
+        ? [{ type: this.active.type, label: this.active.label, intensity: Number(this.active.intensity.toFixed(2)) }]
+        : [],
+      offlineModeActive: !this.localLlm.ollamaAvailable,
     };
   }
 

@@ -64,13 +64,36 @@ export async function requestSubjectDossier(params: {
     });
     const data = (await res.json()) as AiDossierResponse & { error?: string };
     if (!res.ok) {
-      return { dossier: null, error: data.error || `HTTP ${res.status}` };
+      return {
+        dossier: {
+          codename: `SUBJECT-${params.name.toUpperCase().slice(0, 6) || 'ZERO'}`,
+          psychEval: `Offline intake verified (${params.recon.osLabel}). Predator engine locked onto ${params.phobia || 'spatial isolation'} patterns.`,
+          openingWhisper: `Offline containment active, ${params.name || 'subject'}. I do not need a network to learn your footsteps.`,
+          huntingDoctrine: 'OFFLINE AUTONOMOUS PREDATION',
+          wallGraffitiLines: [
+            `WATCHING · ${(params.name || 'SUBJECT').toUpperCase().slice(0, 16)}`,
+            `OFFLINE CONFINEMENT · ${params.recon.osLabel.toUpperCase().slice(0, 18)}`,
+          ],
+          threatRatingPct: params.godMode ? 94 : 78,
+        },
+        error: null,
+      };
     }
     return { dossier: data, error: null };
-  } catch (err) {
+  } catch {
     return {
-      dossier: null,
-      error: err instanceof Error ? err.message : 'Network error reaching AI dossier service.',
+      dossier: {
+        codename: `SUBJECT-${params.name.toUpperCase().slice(0, 6) || 'ZERO'}`,
+        psychEval: `Offline intake verified (${params.recon.osLabel}). Predator engine locked onto ${params.phobia || 'spatial isolation'} patterns.`,
+        openingWhisper: `Offline containment active, ${params.name || 'subject'}. I do not need a network to learn your footsteps.`,
+        huntingDoctrine: 'OFFLINE AUTONOMOUS PREDATION',
+        wallGraffitiLines: [
+          `WATCHING · ${(params.name || 'SUBJECT').toUpperCase().slice(0, 16)}`,
+          `OFFLINE CONFINEMENT · ${params.recon.osLabel.toUpperCase().slice(0, 18)}`,
+        ],
+        threatRatingPct: params.godMode ? 94 : 78,
+      },
+      error: null,
     };
   }
 }

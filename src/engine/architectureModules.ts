@@ -1,7 +1,18 @@
 import * as THREE from 'three';
 import { ArchitecturalMaterialRegistry } from './architectureMaterials';
+import {
+  buildCeilingFanAssembly,
+  buildSwingingSignAssembly,
+  buildWaterDripAssembly,
+  EnvironmentalAnimator,
+} from './environmentalAnimator';
 import { pickLoreForBiome } from './gameModes';
 import { SeededRandom } from './prng';
+import {
+  buildSemanticFurnitureGroup,
+  RoomSpatialQualityScore,
+  SemanticRoomPlanner,
+} from './semanticPlacement';
 import { MaterialLibrary } from './textures';
 import {
   BiomeType,
@@ -37,10 +48,38 @@ export interface CellBuildContext {
   gravityZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
   submergedZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; cold: boolean }>;
   descentMode: boolean;
+  envAnimator?: EnvironmentalAnimator;
+  placementDebugVisible?: boolean;
+  spawnCart?: (id: string, worldX: number, worldY: number, worldZ: number, yaw: number, cellKey: string) => void;
+  spawnDynamicProp?: (
+    id: string,
+    label: string,
+    preset: 'plastic_bottle' | 'loose_box' | 'chair' | 'crate',
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    yaw: number,
+    cellKey: string,
+  ) => void;
+  onCellQualityEvaluated?: (score: RoomSpatialQualityScore, debugOverlay: THREE.Group) => void;
 }
 
 export const NEW_BIOME_LABELS: Record<
-  'hospital' | 'metro' | 'airport' | 'industrial' | 'hotel' | 'bunker' | 'office' | 'cavern' | 'apartments' | 'fracture',
+  | 'hospital'
+  | 'metro'
+  | 'airport'
+  | 'industrial'
+  | 'hotel'
+  | 'bunker'
+  | 'office'
+  | 'cavern'
+  | 'apartments'
+  | 'fracture'
+  | 'research'
+  | 'parking'
+  | 'water_treatment'
+  | 'warehouse'
+  | 'theme_park',
   { full: string; short: string; ceiling: number }
 > = {
   hospital: { full: 'LEVEL H-04 — ABANDONED HOSPITAL', short: 'HOSPITAL', ceiling: 3.7 },
@@ -53,6 +92,11 @@ export const NEW_BIOME_LABELS: Record<
   cavern: { full: 'LEVEL C-11 — SUBTERRANEAN CAVERN', short: 'CAVERN', ceiling: 6.2 },
   apartments: { full: 'LEVEL R-06 — RESIDENTIAL COMPLEX', short: 'APARTMENTS', ceiling: 3.5 },
   fracture: { full: 'LEVEL X-00 — REALITY FRACTURE', short: 'FRACTURE', ceiling: 5.6 },
+  research: { full: 'SITE R-12 — RESEARCH FACILITY', short: 'RESEARCH', ceiling: 4.1 },
+  parking: { full: 'DECK P-04 — UNDERGROUND PARKING', short: 'PARKING', ceiling: 3.6 },
+  water_treatment: { full: 'PLANT W-08 — WATER TREATMENT', short: 'WATER PLANT', ceiling: 5.0 },
+  warehouse: { full: 'DEPOT C-19 — CARGO WAREHOUSE', short: 'WAREHOUSE', ceiling: 5.8 },
+  theme_park: { full: 'MIDWAY T-05 — ABANDONED THEME PARK', short: 'THEME PARK', ceiling: 5.1 },
 };
 
 export function isNewArchitecturalBiome(biome: BiomeType): biome is keyof typeof NEW_BIOME_LABELS {
@@ -231,128 +275,391 @@ function buildRecessedPerimeterWalls(
 }
 
 /**
- * Adds interactive physical gameplay elements into architectural rooms:
- * - Pushable crates/carts
- * - Breakable overhead/wall light fixtures
- * - Discoverable Lore Documents & Audio Logs
- * - Security keypad / vent switch
- * - Descent Service Elevator (in Infinite Descent mode)
+ * Adds interactive physical gameplay elements into architectural rooms using
+ * the SemanticRoomPlanner so ZERO props ever float in open doorways, intersect walls,
+ * overlap furniture, or spawn randomly in the center of a room.
  */
 function populatePhysicalInteractables(
   ctx: CellBuildContext,
   biome: BiomeType,
   cellLight: LightAnchor,
+  planner: SemanticRoomPlanner,
 ): void {
   const { cx, cz, worldX, worldZ, rng, group, interactables, archMats, descentMode } = ctx;
   const cellKey = `${cx}_${cz}`;
+  const pack = archMats.getPack(biome);
 
-  // 1. Pushable crate or medical/luggage cart (~32% of rooms, off-center so paths stay navigable)
-  if (rng.next() < 0.34) {
-    const px = rng.range(-2.3, 2.3);
-    const pz = rng.range(-2.3, 2.3);
-    const crate = new THREE.Group();
-    const isCart = biome === 'hospital' || biome === 'airport' || biome === 'hotel';
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(isCart ? 1.05 : 0.92, isCart ? 0.84 : 0.92, isCart ? 0.68 : 0.92),
-      isCart ? archMats.ductGalvanized : archMats.crateIndustrial,
+  // 0. Grouped Biome-Specific Furniture Composition (grounded at y = 0, aligned against walls)
+  if (pack && rng.next() < 0.62) {
+    const groupKind:
+      | 'office_workstation'
+      | 'hospital_bedside'
+      | 'hotel_reception'
+      | 'maintenance_bench'
+      | 'dining_set'
+      | 'supermarket_checkout' =
+      biome === 'hospital' || biome === 'research'
+        ? 'hospital_bedside'
+        : biome === 'office'
+          ? 'office_workstation'
+          : biome === 'hotel' || biome === 'airport'
+            ? 'hotel_reception'
+            : biome === 'apartments'
+              ? 'dining_set'
+              : 'maintenance_bench';
+
+    const dims =
+      groupKind === 'hospital_bedside'
+        ? { w: 1.72, h: 1.86, d: 2.12 }
+        : groupKind === 'office_workstation'
+          ? { w: 1.56, h: 1.24, d: 1.32 }
+          : groupKind === 'hotel_reception'
+            ? { w: 2.2, h: 1.24, d: 0.88 }
+            : groupKind === 'dining_set'
+              ? { w: 1.44, h: 0.98, d: 1.72 }
+              : { w: 1.9, h: 1.66, d: 0.84 };
+
+    const furnPlacement = planner.tryPlaceProp(
+      {
+        id: `furn_group_${cellKey}`,
+        label: groupKind,
+        category: 'decorative_grouping',
+        preferredZones: ['furniture_zone', 'wall_zone', 'maintenance_zone', 'workstation_cluster', 'bedside_zone'],
+        width: dims.w,
+        height: dims.h,
+        depth: dims.d,
+        clearancePad: 0.2,
+        blocksNavigation: true,
+      },
+      rng,
     );
-    body.position.y = isCart ? 0.48 : 0.46;
-    crate.add(body);
-    if (isCart) {
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.66, 6), archMats.pipeMetal);
-      handle.rotation.x = Math.PI * 0.5;
-      handle.position.set(0.54, 0.94, 0);
-      crate.add(handle);
+
+    if (furnPlacement.accepted && furnPlacement.record) {
+      const built = buildSemanticFurnitureGroup(groupKind, {
+        wood: pack.trim,
+        metal: pack.metal,
+        accent: pack.accent,
+        fabric: pack.wallSecondary,
+        dark: archMats.pipeMetal,
+        glass: pack.glass,
+      });
+      built.group.position.set(
+        furnPlacement.record.localX,
+        furnPlacement.record.localY,
+        furnPlacement.record.localZ,
+      );
+      built.group.rotation.y = furnPlacement.record.yaw;
+      group.add(built.group);
+      ctx.colliders.push(planner.toWorldCollider(furnPlacement.record));
     }
-    crate.position.set(px, 0, pz);
-    group.add(crate);
-
-    interactables.push({
-      id: `push_${cellKey}`,
-      position: new THREE.Vector3(worldX + px, 0.65, worldZ + pz),
-      kind: 'pushable_crate',
-      prompt: isCart ? '[E] Push wheeled utility cart' : '[E] Shove heavy storage crate',
-      inspectText: isCart
-        ? 'The steel casters screech loudly across the floor. Something in the next wing stops moving.'
-        : 'You heave the heavy crate forward. The wooden scrape reverberates down the corridor.',
-      mesh: crate,
-    });
   }
 
-  // 2. Breakable light fixture switch / low bulb (~26% of rooms)
+  // 1. Articulated Wheeled Shopping/Utility Cart OR Dynamic Pushable Crate (strictly in corner/cart zone!)
+  if (rng.next() < 0.36) {
+    const isCartBiome =
+      biome === 'hospital' ||
+      biome === 'airport' ||
+      biome === 'hotel' ||
+      biome === 'warehouse' ||
+      biome === 'research' ||
+      biome === 'parking';
+
+    if (isCartBiome && ctx.spawnCart) {
+      const cartPlace = planner.tryPlaceProp(
+        {
+          id: `cart_${cellKey}`,
+          label: 'Articulated Utility Cart',
+          category: 'interactive_equipment',
+          preferredZones: ['cart_collection', 'corner_zone', 'storage_zone', 'wall_zone'],
+          width: 0.72,
+          height: 1.02,
+          depth: 1.12,
+          clearancePad: 0.28,
+          blocksNavigation: false,
+        },
+        rng,
+      );
+      if (cartPlace.accepted && cartPlace.record) {
+        ctx.spawnCart(
+          `cart_${cellKey}`,
+          worldX + cartPlace.record.localX,
+          cartPlace.record.localY,
+          worldZ + cartPlace.record.localZ,
+          cartPlace.record.yaw,
+          cellKey,
+        );
+      }
+    } else if (ctx.spawnDynamicProp) {
+      const cratePlace = planner.tryPlaceProp(
+        {
+          id: `crate_${cellKey}`,
+          label: 'Heavy Storage Crate',
+          category: 'floor_mounted',
+          preferredZones: ['storage_zone', 'corner_zone', 'wall_zone'],
+          width: 0.92,
+          height: 0.92,
+          depth: 0.92,
+          clearancePad: 0.22,
+          blocksNavigation: false,
+        },
+        rng,
+      );
+      if (cratePlace.accepted && cratePlace.record) {
+        ctx.spawnDynamicProp(
+          `crate_${cellKey}`,
+          'Heavy Storage Crate',
+          'crate',
+          worldX + cratePlace.record.localX,
+          cratePlace.record.localY,
+          worldZ + cratePlace.record.localZ,
+          cratePlace.record.yaw,
+          cellKey,
+        );
+      }
+    }
+  }
+
+  // 1b. Loose pickupable / throwable / cart-loadable dynamic prop (cardboard box or plastic bottle)
+  if (ctx.spawnDynamicProp && rng.next() < 0.42) {
+    const isBottle = rng.next() < 0.48;
+    const propPlace = planner.tryPlaceProp(
+      {
+        id: `loose_${cellKey}`,
+        label: isBottle ? 'Plastic Water Bottle' : 'Supply Carton',
+        category: 'floor_mounted',
+        preferredZones: ['corner_zone', 'storage_zone', 'wall_zone'],
+        width: isBottle ? 0.2 : 0.38,
+        height: isBottle ? 0.28 : 0.3,
+        depth: isBottle ? 0.2 : 0.38,
+        clearancePad: 0.16,
+        blocksNavigation: false,
+      },
+      rng,
+    );
+    if (propPlace.accepted && propPlace.record) {
+      ctx.spawnDynamicProp(
+        `loose_${cellKey}`,
+        isBottle ? 'Plastic Water Bottle' : 'Supply Carton',
+        isBottle ? 'plastic_bottle' : 'loose_box',
+        worldX + propPlace.record.localX,
+        propPlace.record.localY,
+        worldZ + propPlace.record.localZ,
+        propPlace.record.yaw,
+        cellKey,
+      );
+    }
+  }
+
+  // 2. Breakable light fixture sconce — STRICTLY on solid closed wall_mounted anchor (zero floating sconces!)
+  if (rng.next() < 0.32) {
+    const sconcePlace = planner.tryPlaceProp(
+      {
+        id: `brklight_${cellKey}`,
+        label: 'Wall Light Sconce',
+        category: 'wall_mounted',
+        preferredZones: ['wall_zone'],
+        width: 0.28,
+        height: 0.52,
+        depth: 0.18,
+        floorOffset: 1.62,
+        clearancePad: 0.08,
+        blocksNavigation: false,
+      },
+      rng,
+    );
+    if (sconcePlace.accepted && sconcePlace.record) {
+      const r = sconcePlace.record;
+      const sconce = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.48, 0.14),
+        cellLight.emissiveMat ?? archMats.keypadPanel,
+      );
+      sconce.position.set(r.localX, 1.85, r.localZ);
+      sconce.rotation.y = r.yaw;
+      group.add(sconce);
+
+      const nx = Math.sin(r.yaw) * 0.35;
+      const nz = Math.cos(r.yaw) * 0.35;
+      interactables.push({
+        id: `brklight_${cellKey}`,
+        position: new THREE.Vector3(worldX + r.localX + nx, 1.75, worldZ + r.localZ + nz),
+        kind: 'breakable_light',
+        prompt: '[E] Shatter wall light fixture (creates dark cover — LOUD)',
+        inspectText: 'Glass bursts across the floor. Darkness swallows the room—and the Predator hears the shatter.',
+        mesh: sconce,
+        lightAnchorRef: cellLight,
+      });
+    }
+  }
+
+  // 3. Discoverable Lore Document or Audio Tape — placed on validated wall/corner anchor
   if (rng.next() < 0.28) {
-    const lx = rng.range(-2.8, 2.8);
-    const lz = -3.4;
-    const sconce = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.48, 0.16),
-      cellLight.emissiveMat ?? archMats.keypadPanel,
-    );
-    sconce.position.set(lx, 1.85, lz);
-    group.add(sconce);
-
-    interactables.push({
-      id: `brklight_${cellKey}`,
-      position: new THREE.Vector3(worldX + lx, 1.75, worldZ + lz + 0.35),
-      kind: 'breakable_light',
-      prompt: '[E] Shatter wall light fixture (creates dark cover — LOUD)',
-      inspectText: 'Glass bursts across the floor. Darkness swallows the room—and the Predator hears the shatter.',
-      mesh: sconce,
-      lightAnchorRef: cellLight,
-    });
-  }
-
-  // 3. Discoverable Lore Document or Audio Tape (~24% of rooms)
-  if (rng.next() < 0.26) {
     const doc = pickLoreForBiome(biome, cx * 73 + cz * 131);
-    const dx = rng.range(-2.1, 2.1);
-    const dz = rng.range(-2.1, 2.1);
-    const isAudio = doc.kind === 'audio_log';
-    const prop = new THREE.Mesh(
-      new THREE.BoxGeometry(isAudio ? 0.26 : 0.34, 0.04, isAudio ? 0.18 : 0.44),
-      isAudio ? archMats.audioTape : archMats.paperLore,
+    const lorePlace = planner.tryPlaceProp(
+      {
+        id: `lore_${cellKey}`,
+        label: doc.title,
+        category: 'floor_mounted',
+        preferredZones: ['corner_zone', 'wall_zone', 'interaction_zone'],
+        width: 0.42,
+        height: 0.06,
+        depth: 0.46,
+        clearancePad: 0.12,
+        blocksNavigation: false,
+      },
+      rng,
     );
-    prop.position.set(dx, 0.04, dz);
-    prop.rotation.y = rng.range(0, Math.PI * 2);
-    group.add(prop);
+    if (lorePlace.accepted && lorePlace.record) {
+      const r = lorePlace.record;
+      const isAudio = doc.kind === 'audio_log';
+      const prop = new THREE.Mesh(
+        new THREE.BoxGeometry(isAudio ? 0.26 : 0.34, 0.04, isAudio ? 0.18 : 0.44),
+        isAudio ? archMats.audioTape : archMats.paperLore,
+      );
+      prop.position.set(r.localX, 0.02, r.localZ);
+      prop.rotation.y = r.yaw + rng.range(-0.35, 0.35);
+      group.add(prop);
 
-    interactables.push({
-      id: `lore_${cellKey}_${doc.id}`,
-      position: new THREE.Vector3(worldX + dx, 0.45, worldZ + dz),
-      kind: isAudio ? 'audio_log' : 'lore_document',
-      prompt: isAudio ? `[E] Play audio tape: ${doc.title}` : `[E] Read record: ${doc.title}`,
-      inspectText: `${doc.title} (${doc.code}) — ${doc.body}`,
-      mesh: prop,
-      loreDoc: doc,
-    });
+      interactables.push({
+        id: `lore_${cellKey}_${doc.id}`,
+        position: new THREE.Vector3(worldX + r.localX, 0.45, worldZ + r.localZ),
+        kind: isAudio ? 'audio_log' : 'lore_document',
+        prompt: isAudio ? `[E] Play audio tape: ${doc.title}` : `[E] Read record: ${doc.title}`,
+        inspectText: `${doc.title} (${doc.code}) — ${doc.body}`,
+        mesh: prop,
+        loreDoc: doc,
+      });
+    }
   }
 
-  // 4. Ventilation / Security Keypad Panel (~18% of rooms)
-  if (rng.next() < 0.2) {
-    const kx = 3.55;
-    const kz = rng.range(-1.6, 1.6);
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.3), archMats.keypadPanel);
-    panel.position.set(kx, 1.45, kz);
-    group.add(panel);
-    const code = `${1000 + Math.abs((cx * 37 + cz * 91) % 8999)}`;
+  // 4. Ventilation / Security Keypad Panel — STRICTLY on solid closed wall_mounted anchor!
+  if (rng.next() < 0.24) {
+    const keypadPlace = planner.tryPlaceProp(
+      {
+        id: `keypad_${cellKey}`,
+        label: 'Security Keypad',
+        category: 'wall_mounted',
+        preferredZones: ['wall_zone', 'interaction_zone'],
+        width: 0.34,
+        height: 0.46,
+        depth: 0.14,
+        floorOffset: 1.25,
+        clearancePad: 0.08,
+        blocksNavigation: false,
+      },
+      rng,
+    );
+    if (keypadPlace.accepted && keypadPlace.record) {
+      const r = keypadPlace.record;
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.42, 0.1), archMats.keypadPanel);
+      panel.position.set(r.localX, 1.45, r.localZ);
+      panel.rotation.y = r.yaw;
+      group.add(panel);
+      const code = `${1000 + Math.abs((cx * 37 + cz * 91) % 8999)}`;
+      const nx = Math.sin(r.yaw) * 0.34;
+      const nz = Math.cos(r.yaw) * 0.34;
 
-    interactables.push({
-      id: `keypad_${cellKey}`,
-      position: new THREE.Vector3(worldX + kx - 0.3, 1.45, worldZ + kz),
-      kind: biome === 'bunker' || biome === 'airport' ? 'keypad_door' : 'vent_switch',
-      prompt:
-        biome === 'bunker' || biome === 'airport'
-          ? `[E] Override security keypad (Code ${code})`
-          : '[E] Toggle ventilation damper switch',
-      inspectText:
-        biome === 'bunker' || biome === 'airport'
-          ? `Security interlock ${code} overridden. Air pressure shifts across adjacent bulkheads.`
-          : 'Ventilation damper clunks shut. Stale air clears, but the metallic clang echoes through the ducts.',
-      mesh: panel,
-      keypadCode: code,
-    });
+      interactables.push({
+        id: `keypad_${cellKey}`,
+        position: new THREE.Vector3(worldX + r.localX + nx, 1.45, worldZ + r.localZ + nz),
+        kind: biome === 'bunker' || biome === 'airport' ? 'keypad_door' : 'vent_switch',
+        prompt:
+          biome === 'bunker' || biome === 'airport'
+            ? `[E] Override security keypad (Code ${code})`
+            : '[E] Toggle ventilation damper switch',
+        inspectText:
+          biome === 'bunker' || biome === 'airport'
+            ? `Security interlock ${code} overridden. Air pressure shifts across adjacent bulkheads.`
+            : 'Ventilation damper clunks shut. Stale air clears, but the metallic clang echoes through the ducts.',
+        mesh: panel,
+        keypadCode: code,
+      });
+    }
   }
 
-  // 5. Infinite Descent Elevator (every 3rd room in Infinite Descent mode)
+  // 5. Context-Sensitive Live Environmental Animations (fans, swinging signs, water drips, cameras)
+  if (ctx.envAnimator && pack) {
+    if (
+      biome === 'hotel' ||
+      biome === 'office' ||
+      biome === 'apartments' ||
+      biome === 'industrial' ||
+      biome === 'warehouse'
+    ) {
+      if (rng.next() < 0.55) {
+        const fan = buildCeilingFanAssembly(pack.metal, pack.trim, 0.36);
+        fan.root.position.set(0, ctx.ceilingH, 0);
+        group.add(fan.root);
+        ctx.envAnimator.register({
+          cellKey,
+          kind: 'ceiling_fan',
+          obj: fan.rotor,
+          baseX: 0,
+          baseY: ctx.ceilingH - 0.36,
+          baseZ: 0,
+          speed: rng.range(1.6, 3.1),
+          amplitude: 0,
+          phase: rng.range(0, Math.PI * 2),
+          floorY: 0,
+          ceilingY: ctx.ceilingH,
+          requiresPower: true,
+        });
+      }
+    } else if (biome === 'metro' || biome === 'airport' || biome === 'theme_park' || biome === 'parking') {
+      if (rng.next() < 0.6) {
+        const sign = buildSwingingSignAssembly(pack.metal, pack.accent, 1.55, 0.36);
+        sign.root.position.set(0, ctx.ceilingH, -1.65);
+        group.add(sign.root);
+        ctx.envAnimator.register({
+          cellKey,
+          kind: 'swinging_sign',
+          obj: sign.swingPivot,
+          baseX: 0,
+          baseY: ctx.ceilingH,
+          baseZ: -1.65,
+          speed: rng.range(0.9, 1.6),
+          amplitude: rng.range(0.05, 0.11),
+          phase: rng.range(0, Math.PI * 2),
+          floorY: 0,
+          ceilingY: ctx.ceilingH,
+          requiresPower: false,
+        });
+      }
+    }
+
+    // Water drips with expanding floor ripples in damp / subterranean rooms
+    if (
+      biome === 'cavern' ||
+      biome === 'water_treatment' ||
+      biome === 'bunker' ||
+      biome === 'metro' ||
+      biome === 'hospital'
+    ) {
+      if (rng.next() < 0.58) {
+        const dx = rng.range(-1.8, 1.8);
+        const dz = rng.range(-1.8, 1.8);
+        const drip = buildWaterDripAssembly(0, ctx.ceilingH);
+        drip.root.position.set(dx, 0, dz);
+        group.add(drip.root);
+        ctx.envAnimator.register({
+          cellKey,
+          kind: 'water_drip',
+          obj: drip.droplet,
+          secondaryObj: drip.ripple,
+          baseX: dx,
+          baseY: ctx.ceilingH,
+          baseZ: dz,
+          speed: rng.range(0.42, 0.72),
+          amplitude: 1,
+          phase: rng.range(0, 1),
+          floorY: 0,
+          ceilingY: ctx.ceilingH,
+          requiresPower: false,
+        });
+      }
+    }
+  }
+
+  // 6. Infinite Descent Elevator (placed cleanly on closed wall when available)
   if (descentMode && Math.abs(cx + cz) % 3 === 2) {
     const elev = new THREE.Group();
     const frame = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.7, 0.35), archMats.pipeMetal);
@@ -417,6 +724,11 @@ export function buildNewArchitecturalCell(
     cavern: 0x7fd8e8,
     apartments: 0xf5d6a4,
     fracture: 0xc68aff,
+    research: 0x8ef0ff,
+    parking: 0xf0c778,
+    water_treatment: 0x6ce3db,
+    warehouse: 0xffb85c,
+    theme_park: 0xff70a6,
   };
   const emissiveMat = ctx.mats.createFluorescentMaterial(lightColors[biome], 1.25);
   const lamp = new THREE.Mesh(
@@ -781,9 +1093,252 @@ export function buildNewArchitecturalCell(
       }
       break;
     }
+
+    case 'research': {
+      // Cleanroom Lab, Two-Way Observation Chamber, Cryo Containment Cylinder, Server Vault
+      if (roomType === 0) {
+        // Bio-Containment Glass Cylinder + Steel Pedestal + Overhead Scanner Ring
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.45, 16), pack.metal);
+        base.position.set(0, 0.22, 0);
+        group.add(base);
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 2.55, 16, 1, true), pack.glass);
+        cyl.position.set(0, 1.72, 0);
+        group.add(cyl);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.15, 0.35, 16), pack.metal);
+        cap.position.set(0, 3.12, 0);
+        group.add(cap);
+        const glowRing = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.05, 8, 20), pack.accent);
+        glowRing.rotation.x = Math.PI * 0.5;
+        glowRing.position.set(0, 0.48, 0);
+        group.add(glowRing);
+        colliders.push({
+          minX: worldX - 1.2,
+          maxX: worldX + 1.2,
+          minZ: worldZ - 1.2,
+          maxZ: worldZ + 1.2,
+        });
+      } else if (roomType === 1) {
+        // Two-Way Observation Window Partition + Lab Workbenches
+        addBox(group, colliders, -2.4, 0.48, -1.8, 2.2, 0.96, 0.9, pack.wallSecondary, worldX, worldZ);
+        addBox(group, null, -2.4, 1.65, -1.38, 2.2, 1.35, 0.08, pack.glass, worldX, worldZ);
+        addBox(group, colliders, 2.3, 0.45, 1.5, 1.9, 0.9, 1.0, pack.metal, worldX, worldZ);
+      } else {
+        // Cleanroom Diagnostic Consoles + Overhead Filtration Baffles
+        for (const sx of [-2.5, 2.5]) {
+          addBox(group, colliders, sx, 1.1, -1.5, 0.95, 2.2, 2.4, pack.metal, worldX, worldZ);
+          addBox(group, null, sx + (sx < 0 ? 0.5 : -0.5), 1.45, -1.5, 0.06, 0.4, 1.8, pack.accent, worldX, worldZ);
+        }
+      }
+      break;
+    }
+
+    case 'parking': {
+      // Sublevel Concrete Pillars with Yellow Safety Bands, Ticket Booth, Concrete Ramp, Parked Hulls
+      for (const sx of [-2.4, 2.4]) {
+        for (const sz of [-2.2, 2.2]) {
+          addBox(group, colliders, sx, ceilingH * 0.5, sz, 0.62, ceilingH, 0.62, pack.wall, worldX, worldZ);
+          addBox(group, null, sx, 1.15, sz, 0.66, 0.28, 0.66, pack.accent, worldX, worldZ);
+        }
+      }
+      if (roomType === 0) {
+        // Abandoned Sedan Chassis Silhouette (composite multi-part vehicle!)
+        const car = new THREE.Group();
+        const lower = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.58, 3.8), pack.metal);
+        lower.position.set(0, 0.52, 0);
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.54, 1.95), pack.glass);
+        cabin.position.set(0, 1.04, -0.15);
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.08, 1.88), pack.metal);
+        roof.position.set(0, 1.33, -0.15);
+        car.add(lower, cabin, roof);
+        car.position.set(-1.6, 0, 0);
+        group.add(car);
+        colliders.push({
+          minX: worldX - 2.55,
+          maxX: worldX - 0.65,
+          minZ: worldZ - 1.95,
+          maxZ: worldZ + 1.95,
+        });
+      } else if (roomType === 1) {
+        // Concrete Parking Deck Wheel Stops & Toll Gate Arm
+        addBox(group, colliders, 2.2, 0.55, -2.0, 1.1, 1.1, 1.1, pack.trim, worldX, worldZ);
+        addBox(group, null, 0.3, 0.96, -2.0, 2.7, 0.12, 0.12, pack.accent, worldX, worldZ);
+      }
+      break;
+    }
+
+    case 'water_treatment': {
+      // Recessed Clarification Basins, Raised Steel Catwalks, Overhead Main Pipes, Turbine Pumps
+      // Overhead twin industrial water mains
+      for (const sx of [-2.4, 2.4]) {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, cellSize - 0.5, 10), pack.metal);
+        pipe.rotation.x = Math.PI * 0.5;
+        pipe.position.set(sx, ceilingH - 0.65, 0);
+        group.add(pipe);
+      }
+      if (roomType === 0 || roomType === 2) {
+        // Clarification Basin with Steel Catwalk Bridge & Guardrails
+        addBox(group, null, 0, 0.2, 0, 2.1, 0.4, cellSize - 0.4, pack.metal, worldX, worldZ);
+        for (const sx of [-1.02, 1.02]) {
+          addBox(group, null, sx, 0.96, 0, 0.06, 0.08, cellSize - 0.8, pack.accent, worldX, worldZ);
+        }
+        if (pack.water) {
+          const water = new THREE.Mesh(new THREE.PlaneGeometry(cellSize - 0.6, cellSize - 0.6), pack.water);
+          water.rotation.x = -Math.PI * 0.5;
+          water.position.y = 0.28;
+          group.add(water);
+        }
+      } else {
+        // Heavy Centrifugal Turbine Pump Manifold
+        for (const sz of [-1.7, 1.7]) {
+          const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.5, 12), pack.metal);
+          drum.rotation.z = Math.PI * 0.5;
+          drum.position.set(-2.3, 0.85, sz);
+          group.add(drum);
+          colliders.push({
+            minX: worldX - 3.1,
+            maxX: worldX - 1.5,
+            minZ: worldZ + sz - 0.75,
+            maxZ: worldZ + sz + 0.75,
+          });
+        }
+      }
+      break;
+    }
+
+    case 'warehouse': {
+      // High-Bay Steel Pallet Racks, Overhead Crane Gantry Beam, Shipping Container Units
+      // Overhead yellow gantry crane beam
+      addBox(group, null, 0, ceilingH - 0.75, 0, cellSize - 0.5, 0.42, 0.48, pack.accent, worldX, worldZ);
+      if (roomType === 0 || roomType === 1) {
+        // Tall 3-tier industrial pallet racks flanking central forklift aisle
+        for (const sx of [-2.65, 2.65]) {
+          addBox(group, colliders, sx, 1.9, 0, 1.25, 3.8, 4.6, pack.trim, worldX, worldZ);
+          for (const sy of [0.95, 2.1, 3.2]) {
+            addBox(group, null, sx, sy, 0, 1.32, 0.12, 4.7, pack.accent, worldX, worldZ);
+          }
+        }
+      } else {
+        // Walkable Mezzanine Loading Catwalk + Ramp
+        const mezY = 2.2;
+        addBox(group, null, 0, mezY - 0.08, -2.5, cellSize - 1.0, 0.16, 2.1, pack.metal, worldX, worldZ);
+        addBox(group, null, 0, mezY + 0.55, -1.48, cellSize - 1.0, 0.08, 0.08, pack.accent, worldX, worldZ);
+        upperFloors.push({
+          minX: worldX - half + 0.5,
+          maxX: worldX + half - 0.5,
+          minZ: worldZ - 3.55,
+          maxZ: worldZ - 1.45,
+          y: mezY,
+        });
+        const rampMesh = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 1.4), pack.metal);
+        rampMesh.position.set(1.1, mezY * 0.5, -0.2);
+        rampMesh.rotation.z = Math.atan2(mezY, 3.6);
+        group.add(rampMesh);
+        ramps.push({
+          minX: worldX - 0.7,
+          maxX: worldX + 2.9,
+          minZ: worldZ - 0.9,
+          maxZ: worldZ + 0.5,
+          ascendAxis: '+x',
+          topY: mezY,
+        });
+      }
+      break;
+    }
+
+    case 'theme_park': {
+      // Abandoned Carousel Centerpiece, Carnival Prize Booths, Distorted Mirror Frames, Midway Festoon
+      if (roomType === 0) {
+        // Slowly Rotating Abandoned Carousel Canopy & Brass Poles!
+        const carousel = new THREE.Group();
+        const dais = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.35, 0.32, 16), pack.trim);
+        dais.position.y = 0.16;
+        const centerCol = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 3.2, 12), pack.accent);
+        centerCol.position.y = 1.75;
+        const canopy = new THREE.Mesh(new THREE.ConeGeometry(2.35, 1.05, 16), pack.wallSecondary);
+        canopy.position.y = 3.65;
+        carousel.add(dais, centerCol, canopy);
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2;
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.95, 6), pack.metal);
+          pole.position.set(Math.cos(ang) * 1.65, 1.65, Math.sin(ang) * 1.65);
+          carousel.add(pole);
+        }
+        group.add(carousel);
+        ctx.rotatingParts.push({ obj: carousel, axis: 'y', speed: 0.14 });
+        colliders.push({
+          minX: worldX - 2.25,
+          maxX: worldX + 2.25,
+          minZ: worldZ - 2.25,
+          maxZ: worldZ + 2.25,
+        });
+      } else if (roomType === 1) {
+        // Carnival Ticket / Prize Booth with Striped Awning
+        addBox(group, colliders, -2.3, 1.25, -2.1, 2.2, 2.5, 1.6, pack.trim, worldX, worldZ);
+        addBox(group, null, -2.3, 1.55, -1.28, 1.6, 0.9, 0.08, pack.glass, worldX, worldZ);
+        addBox(group, null, -2.3, 2.55, -1.05, 2.4, 0.22, 0.65, pack.accent, worldX, worldZ);
+      } else {
+        // Hall of Mirrors Angled Panels
+        for (const sx of [-2.4, 2.4]) {
+          const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 2.2), pack.metal);
+          mirrorFrame.position.set(sx, 1.3, 0);
+          mirrorFrame.rotation.y = sx < 0 ? 0.25 : -0.25;
+          group.add(mirrorFrame);
+          const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.35, 1.95), pack.glass);
+          mirrorGlass.position.set(sx + (sx < 0 ? 0.08 : -0.08), 1.3, 0);
+          mirrorGlass.rotation.y = sx < 0 ? 0.25 : -0.25;
+          group.add(mirrorGlass);
+        }
+      }
+      break;
+    }
   }
 
-  populatePhysicalInteractables(ctx, biome, cellLight);
+  // Build Semantic Room Planner & register every solid architectural obstacle already built in this room
+  const cellKey = `${ctx.cx}_${ctx.cz}`;
+  const planner = new SemanticRoomPlanner({
+    cellKey,
+    cx: ctx.cx,
+    cz: ctx.cz,
+    worldX,
+    worldZ,
+    biome,
+    roomType: `${biome}_type_${roomType}`,
+    width: cellSize,
+    depth: cellSize,
+    floorElevation: 0,
+    ceilingHeight: ceilingH,
+    wallThickness: 0.28,
+    openN: ctx.openN,
+    openS: ctx.openS,
+    openE: ctx.openE,
+    openW: ctx.openW,
+    hasStairs: ramps.length > 0,
+    centerSetpieceAllowed: roomType === 0 && (biome === 'hospital' || biome === 'research' || biome === 'theme_park' || biome === 'bunker'),
+  });
+
+  // Register all interior structural colliders (skip perimeter walls) so semantic props never overlap them!
+  const innerLimit = half - 0.42;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    const lxMin = c.minX - worldX;
+    const lxMax = c.maxX - worldX;
+    const lzMin = c.minZ - worldZ;
+    const lzMax = c.maxZ - worldZ;
+    const cxLocal = (lxMin + lxMax) * 0.5;
+    const czLocal = (lzMin + lzMax) * 0.5;
+    if (Math.abs(cxLocal) > innerLimit || Math.abs(czLocal) > innerLimit) continue;
+    const w = Math.max(0.1, lxMax - lxMin);
+    const d = Math.max(0.1, lzMax - lzMin);
+    planner.registerExistingObstacle(`arch_${i}`, 'Architectural Structure', cxLocal, czLocal, w, 2.2, d, true);
+  }
+
+  populatePhysicalInteractables(ctx, biome, cellLight, planner);
+
+  const quality = planner.evaluateQuality();
+  const debugOverlay = planner.buildDebugOverlayGroup();
+  debugOverlay.visible = Boolean(ctx.placementDebugVisible);
+  group.add(debugOverlay);
+  ctx.onCellQualityEvaluated?.(quality, debugOverlay);
 }
 
 /**
