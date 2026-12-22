@@ -81,6 +81,9 @@ jobs:
               Get-Content $file -Tail 500
             }
           }
+          $diagnosticFiles = @($stdout, $stderr, $log) | Where-Object { Test-Path $_ }
+          $scriptErrors = Select-String -Path $diagnosticFiles -Pattern "SCRIPT ERROR:|Parse Error:|Failed to load script|ERROR:" -ErrorAction SilentlyContinue
+          if ($scriptErrors) { $scriptErrors | ForEach-Object { Write-Host $_.Line }; throw "Godot reported script or resource errors during import." }
           if ($process.ExitCode -ne 0) { throw "Godot import or script parse failed with exit code $($process.ExitCode)." }
       - name: Run native gameplay validation
         shell: pwsh
