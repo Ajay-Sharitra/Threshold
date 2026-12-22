@@ -304,6 +304,14 @@ export class LiminalEngine {
   private lastEncounterLoggedAt = -20;
   private modifierPulseTimer = 18;
   private lastTrackedMissionId = '';
+  private fogMapRefreshAccumSec = 0;
+  private lastFogMapCellKey = '';
+
+  // Cache AI world snapshots and expensive entity/player LOS checks at 10 Hz.
+  // The Predator's own perception cadence is 10 Hz, so faster sampling was redundant.
+  private aiWorldSnapshotAccumSec = 0;
+  private aiEnvironmentSnapshot: ReturnType<EnvironmentSimulation['getSnapshot']> | null = null;
+  private cachedEntityHasLos = false;
 
   // Real-time 3D Threshold / Chapter Exit Door swing-open animation state
   private activeDoorTransition: {
@@ -3954,7 +3962,9 @@ export class LiminalEngine {
             }
           } else {
             this.updateMovement(dt, currentBiome);
-            this.world.updateAround(this.playerPos);
+            // Let room generation consume a frame only when the previous frame stayed near budget.
+            // A slow build therefore pauses the next build instead of creating a chain of hitches.
+            this.world.updateAround(this.playerPos, false, rawDt <= 1 / 50);
 
             // Non-Euclidean Penrose Stair Loop check
             const stairLoop = this.world.checkNonEuclideanStairLoop(this.playerPos, this.footY);
@@ -4309,24 +4319,53 @@ export class LiminalEngine {
           const toLen = Math.hypot(toEntityX, toEntityZ) || 1;
           const lookDot = (_forward.x * toEntityX + _forward.z * toEntityZ) / toLen;
           const crouchNow = this.isCrouching || this.keys.has('ControlLeft');
-          const envSnap = this.envSim.getSnapshot();
-          const barricadedCellSet = this.barricadedDoorScratch;
-          barricadedCellSet.clear();
-          for (const bId of this.envSim.barricadedDoors) {
-            barricadedCellSet.add(bId);
-          }
+          this.aiWorldSnapshotAccumSec += dt;
+          if (!this.aiEnvironmentSnapshot || this.aiWorldSnapshotAccumSec >= 0.1) {
+            this.aiWorldSnapshotAccumSec %= 0.1;
+            this.aiEnvironmentSnapshot = this.envSim.getSnapshot();
 
-          const entityHasRealLos = this.world.hasLineOfSight(
-            ep.x,
-            ep.z,
-            this.playerPos.x,
-            this.playerPos.z,
-            Math.min(this.footY, ep.y),
-          );
+            // Dynamic obstacles and barricade topology are consumed by the Predator navmesh
+            // at 2.5 Hz. A 10 Hz snapshot is fresh enough and avoids per-frame allocations.
+            this.barricadedDoorScratch.clear();
+            for (const bId of this.envSim.barricadedDoors) {
+              this.barricadedDoorScratch.add(bId);
+            }
+            this.dynamicObstacleScratch.length = 0;
+            for (const cart of this.world.carts.values()) {
+              this.dynamicObstacleScratch.push({
+                id: cart.id,
+                x: cart.body.position.x,
+                z: cart.body.position.z,
+                radiusM: 0.72,
+                massKg: cart.body.massKg,
+                kind: 'shopping_cart',
+              });
+            }
+
+            // Visibility is checked on the same 10 Hz cadence as Predator perception.
+            this.cachedEntityHasLos = this.world.hasLineOfSight(
+              ep.x,
+              ep.z,
+              this.playerPos.x,
+              this.playerPos.z,
+              Math.min(this.footY, ep.y),
+            );
+          }
+          const envSnap = this.aiEnvironmentSnapshot!;
+          const barricadedCellSet = this.barricadedDoorScratch;
+          const dynamicObstacles = this.dynamicObstacleScratch;
+          const entityHasRealLos = this.cachedEntityHasLos;
           this.anomalies.lastEnemyHasLos = entityHasRealLos;
 
-          // Update Fog-of-War Portable Map & seed mission tape entry when a new mission starts
-          this.updateFogOfWarMap(pcx, pcz, activeBiome);
+          // Portable map discovery is a 2 Hz task, not a per-render-frame task.
+          this.fogMapRefreshAccumSec += dt;
+          const fogCellKey = `${pcx},${pcz}`;
+          if (fogCellKey !== this.lastFogMapCellKey || this.fogMapRefreshAccumSec >= 0.5) {
+            this.fogMapRefreshAccumSec = 0;
+            this.lastFogMapCellKey = fogCellKey;
+            this.updateFogOfWarMap(pcx, pcz, activeBiome);
+          }
+          // Seed mission tape entry when a new mission starts.
           if (this.activeMission && this.activeMission.id !== this.lastTrackedMissionId) {
             this.lastTrackedMissionId = this.activeMission.id;
             this.exploredRooms.clear();
@@ -4357,20 +4396,6 @@ export class LiminalEngine {
                 );
               }
             }
-          }
-
-          // Collect Part 1 physical carts as live dynamic obstacles for Predator Multi-Floor NavMesh!
-          const dynamicObstacles = this.dynamicObstacleScratch;
-          dynamicObstacles.length = 0;
-          for (const cart of this.world.carts.values()) {
-            dynamicObstacles.push({
-              id: cart.id,
-              x: cart.body.position.x,
-              z: cart.body.position.z,
-              radiusM: 0.72,
-              massKg: cart.body.massKg,
-              kind: 'shopping_cart',
-            });
           }
 
           const aiTick = this.anomalies.intelligence.update({
