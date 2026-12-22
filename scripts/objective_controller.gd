@@ -10,6 +10,7 @@ var mechanic: String = ""
 var wing_label: String = ""
 var completed: bool = false
 var persist_progress: bool = true
+var campaign_state: Node
 var step_index: int = 0
 var repetition_progress: int = 0
 var steps: Array = []
@@ -29,13 +30,14 @@ const ACCENTS: Dictionary = {
 	"mirror_alignment": Color("78b8ff")
 }
 
-func configure(id: String, mechanic_id: String, wing: String, persist: bool = true) -> void:
+func configure(id: String, mechanic_id: String, wing: String, persist: bool = true, state: Node = null) -> void:
 	objective_id = id
 	persist_progress = persist
+	campaign_state = state
 	mechanic = mechanic_id
 	wing_label = wing
 	steps = CampaignData.get_steps(mechanic)
-	completed = CampaignState.is_objective_complete(objective_id) if persist_progress else false
+	completed = bool(campaign_state.call("is_objective_complete", objective_id)) if persist_progress and campaign_state != null else false
 	collision_layer = 2
 	collision_mask = 1
 	_build_prop()
@@ -229,8 +231,8 @@ func try_input(action: String) -> bool:
 		repetition_progress = 0
 		if step_index >= steps.size():
 			completed = true
-			if persist_progress:
-				CampaignState.complete_objective(objective_id)
+			if persist_progress and campaign_state != null:
+				campaign_state.call("complete_objective", objective_id)
 			_set_completed_visual()
 			objective_completed.emit(objective_id, mechanic)
 			interaction_feedback.emit("OBJECTIVE COMPLETE - " + String(CampaignData.OBJECTIVE_PRESENTATION[mechanic].name))
