@@ -119,9 +119,9 @@ export const GRAPHICS_PRESET_PROFILES: Record<
   },
   medium: {
     label: 'Medium',
-    summary: 'Reduced render scale and shadow cost while retaining PSX palette, texture and vertex treatment.',
-    shadowsEnabled: true,
-    renderScalePct: 90,
+    summary: 'Stable frame pacing with reduced render scale, disabled real-time shadows and the full PSX palette treatment.',
+    shadowsEnabled: false,
+    renderScalePct: 85,
     exposure: 1.02,
     optics: {
       filmGrain: 0.28,
