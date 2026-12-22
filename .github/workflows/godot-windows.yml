@@ -1,0 +1,103 @@
+name: THRESHOLD Godot 4.8 Windows Build
+
+on:
+  push:
+    branches:
+      - main
+      - "engine/godot-**"
+    tags:
+      - "godot-v*"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "project.godot"
+      - "scenes/**"
+      - "scripts/**"
+      - "shaders/**"
+      - "tests/**"
+      - "export_presets.cfg"
+      - ".github/workflows/godot-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: threshold-godot-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  godot-windows:
+    name: Godot import, gameplay validation and Windows export
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Install official Godot 4.8 stable and Windows export templates
+        shell: pwsh
+        run: |
+          $godotZip = Join-Path $env:RUNNER_TEMP "godot-win64.zip"
+          $godotUrl = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip"
+          Invoke-WebRequest -Uri $godotUrl -OutFile $godotZip
+          $godotExtract = Join-Path $env:RUNNER_TEMP "godot-engine"
+          Expand-Archive -Path $godotZip -DestinationPath $godotExtract -Force
+          $godotExe = Get-ChildItem -Path $godotExtract -Filter "Godot_v4.8-stable_win64.exe" -Recurse | Select-Object -First 1
+          if (-not $godotExe) { throw "Godot 4.8 executable was not found after extraction." }
+          $godotPath = Join-Path $env:RUNNER_TEMP "godot.exe"
+          Copy-Item $godotExe.FullName $godotPath -Force
+          "GODOT_EXE=$godotPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $templatesZip = Join-Path $env:RUNNER_TEMP "godot-export-templates.tpz"
+          $templatesUrl = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz"
+          Invoke-WebRequest -Uri $templatesUrl -OutFile $templatesZip
+          $templatesExtract = Join-Path $env:RUNNER_TEMP "godot-templates"
+          Expand-Archive -Path $templatesZip -DestinationPath $templatesExtract -Force
+          $templateSource = Join-Path $templatesExtract "templates"
+          $templateDestination = Join-Path $env:APPDATA "Godot/export_templates/4.8.stable"
+          New-Item -ItemType Directory -Force -Path $templateDestination | Out-Null
+          if (-not (Test-Path $templateSource)) { throw "Godot export template archive did not contain a templates directory." }
+          Get-ChildItem -Path $templateSource -Force | Copy-Item -Destination $templateDestination -Recurse -Force
+          if (-not (Test-Path (Join-Path $templateDestination "windows_release_x86_64.exe"))) {
+            throw "Windows x86_64 release export template is missing."
+          }
+          & $godotPath --headless --version
+          if ($LASTEXITCODE -ne 0) { throw "Godot executable failed to start." }
+
+      - name: Import project and parse all GDScript resources
+        shell: pwsh
+        run: |
+          & $env:GODOT_EXE --headless --editor --path "$env:GITHUB_WORKSPACE" --import --quit
+          if ($LASTEXITCODE -ne 0) { throw "Godot import or script parse failed." }
+
+      - name: Run native gameplay validation
+        shell: pwsh
+        run: |
+          & $env:GODOT_EXE --headless --path "$env:GITHUB_WORKSPACE" --script "res://tests/validate_godot.gd"
+          if ($LASTEXITCODE -ne 0) { throw "Godot gameplay validation failed." }
+
+      - name: Export Windows x64 game
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "build" | Out-Null
+          & $env:GODOT_EXE --headless --path "$env:GITHUB_WORKSPACE" --export-release "Windows Desktop" "build/THRESHOLD.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Godot Windows export failed." }
+          if (-not (Test-Path "build/THRESHOLD.exe")) { throw "Windows game executable was not created." }
+          Get-Item "build/THRESHOLD.exe" | Format-List Name,Length
+
+      - name: Smoke test exported game headlessly
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "build/THRESHOLD.exe").Path
+          $process = Start-Process -FilePath $exe -ArgumentList @("--headless", "--quit-after", "90") -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Godot exported game smoke test failed with exit code $($process.ExitCode)." }
+
+      - name: Upload Godot Windows x64 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: THRESHOLD-Godot-Windows-x64
+          path: build/THRESHOLD.exe
+          if-no-files-found: error
+          retention-days: 30
