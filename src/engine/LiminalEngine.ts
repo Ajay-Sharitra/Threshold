@@ -393,7 +393,8 @@ export class LiminalEngine {
       stencilBuffer: false,
     });
     this.consoleViewScene = new THREE.Scene();
-    this.consoleViewCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.consoleViewCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    this.consoleViewCamera.position.z = 1;
     this.consoleViewMaterial = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.clone(VhsCamcorderShader.uniforms),
       vertexShader: VhsCamcorderShader.vertexShader,
