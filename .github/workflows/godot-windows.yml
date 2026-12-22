@@ -130,7 +130,7 @@ jobs:
           $exe = (Resolve-Path "build/THRESHOLD.exe").Path
           $stdout = Join-Path $env:RUNNER_TEMP "godot-smoke-stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "godot-smoke-stderr.log"
-          $process = Start-Process -FilePath $exe -ArgumentList @("--headless", "--quit-after", "90") -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $process = Start-Process -FilePath $exe -ArgumentList @("--headless", "--quit-after", "90", "--verbose") -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           Write-Host "Godot game smoke-test exit code: $($process.ExitCode)"
           foreach ($file in @($stdout, $stderr)) {
             if (Test-Path $file) {
