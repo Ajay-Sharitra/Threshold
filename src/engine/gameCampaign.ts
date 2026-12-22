@@ -48,6 +48,45 @@ export const CHAPTER_OBJECTIVE_PRESENTATION: Record<ChapterObjectiveMechanic, Ch
   },
 };
 
+export type CampaignObjectiveInput = 'interact' | 'confirm' | 'left' | 'right' | 'forward';
+
+export interface CampaignObjectiveStep {
+  label: string;
+  input: CampaignObjectiveInput;
+  repetitions?: number;
+}
+
+export const CHAPTER_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly CampaignObjectiveStep[]> = {
+  circuit_breaker: [
+    { label: 'Seat the replacement fuse [E]', input: 'interact' },
+    { label: 'Pull the breaker handle [SPACE]', input: 'confirm' },
+  ],
+  pressure_valve: [
+    { label: 'Unlock the bypass wheel [E]', input: 'interact' },
+    { label: 'Turn the wheel clockwise [D]', input: 'right', repetitions: 3 },
+    { label: 'Seat the pressure lock [E]', input: 'interact' },
+  ],
+  pa_override: [
+    { label: 'Power the PA tuner [E]', input: 'interact' },
+    { label: 'Tune the carrier frequency left [A]', input: 'left' },
+    { label: 'Tune the carrier frequency right [D]', input: 'right' },
+    { label: 'Confirm the broadcast [SPACE]', input: 'confirm' },
+  ],
+  memory_tape: [
+    { label: 'Release the cassette latch [E]', input: 'interact' },
+    { label: 'Retrieve the memory tape [SPACE]', input: 'confirm' },
+  ],
+  shutter_panel: [
+    { label: 'Unlock the service rail [E]', input: 'interact' },
+    { label: 'Crank the shutter upward [W]', input: 'forward', repetitions: 3 },
+    { label: 'Lock the service access [SPACE]', input: 'confirm' },
+  ],
+  neural_anchor: [
+    { label: 'Expose the containment core [E]', input: 'interact' },
+    { label: 'Sever the neural tether [SPACE]', input: 'confirm', repetitions: 2 },
+  ],
+};
+
 export interface ChapterObjectiveSlot {
   id: string;
   dx: number;
