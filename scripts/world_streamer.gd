@@ -175,7 +175,7 @@ func get_navigation_path(from_world: Vector3, to_world: Vector3) -> Array[Vector
 	var waypoints: Array[Vector3] = []
 	for i in range(1, cell_path.size()):
 		var cell: Vector2i = cell_path[i]
-		waypoints.append(Vector3((float(cell.x) + 0.5) * CELL_SIZE, 0.0, (float(cell.y) + 0.5) * CELL_SIZE))
+		waypoints.append(Vector3(float(cell.x) * CELL_SIZE, 0.0, float(cell.y) * CELL_SIZE))
 	if waypoints.is_empty() or waypoints.back().distance_to(to_world) > 1.0:
 		waypoints.append(to_world)
 	return waypoints
