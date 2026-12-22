@@ -1058,7 +1058,12 @@ export class InfiniteLiminalWorld {
   }
 
   public getActiveStaticColliders(): WallCollider[] {
-    if (this.staticWorldCachesDirty) this.rebuildStaticWorldCaches();
+    // During incremental room streaming, keep the previous collision index stable.
+    // Publish one rebuilt index after the current room queue drains, rather than
+    // rebuilding the entire static broadphase once per generated room.
+    if (this.staticWorldCachesDirty && this.pendingCellBuilds.length === 0) {
+      this.rebuildStaticWorldCaches();
+    }
     return this.cachedStaticColliders;
   }
 
@@ -2531,7 +2536,9 @@ export class InfiniteLiminalWorld {
   }
 
   public getAllLights(): LightAnchor[] {
-    if (this.staticWorldCachesDirty) this.rebuildStaticWorldCaches();
+    if (this.staticWorldCachesDirty && this.pendingCellBuilds.length === 0) {
+      this.rebuildStaticWorldCaches();
+    }
     return this.cachedAllLights;
   }
 
