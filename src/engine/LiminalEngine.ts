@@ -69,6 +69,7 @@ import { VhsCamcorderShader } from './vhsShader';
 import { LiminalSpatialAudio } from './spatialAudio';
 import { AnomalyDirector } from './anomalySystem';
 import type { PredatorTickOutput } from './predatorIntelligence';
+import { consumeCadence } from './runtimeBudget';
 import { getFootstepAcousticProfile, getStealthNoiseTargetPct } from './stealthAcoustics';
 import {
   requestAutonomousDirectorDecision,
@@ -4414,11 +4415,13 @@ export class LiminalEngine {
             }
           }
 
-          this.predatorAiTickAccumSec += dt;
+          const aiCadence = consumeCadence(this.predatorAiTickAccumSec, dt, 0.1);
+          this.predatorAiTickAccumSec = aiCadence.remainderSec;
           let freshAiTick: PredatorTickOutput | null = null;
-          if (!this.cachedPredatorTick || this.predatorAiTickAccumSec >= 0.1) {
-            const aiDt = Math.max(0.001, Math.min(0.2, this.predatorAiTickAccumSec));
-            this.predatorAiTickAccumSec = 0;
+          if (!this.cachedPredatorTick || aiCadence.ready) {
+            // The first tick initializes immediately; subsequent decisions stay on a 10 Hz budget.
+            const aiDt = aiCadence.ready ? aiCadence.deltaSec : dt;
+            if (!aiCadence.ready) this.predatorAiTickAccumSec = 0;
             freshAiTick = this.anomalies.intelligence.update({
               dt: aiDt,
             elapsed: this.elapsed,
