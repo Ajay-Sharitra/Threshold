@@ -516,6 +516,13 @@ export class LiminalEngine {
     this.startLoop();
   }
 
+  private computePSXComposerPixelRatio(): number {
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    // Keep the 3D scene render target at 240 virtual scanlines. The final shader
+    // pass upscales that buffer to the native Electron/browser drawing buffer.
+    return THREE.MathUtils.clamp(240 / height, 0.2, 1.0);
+  }
+
   private computeTargetRenderScale(s: EngineSettings): number {
     if (this.isSoftwareGl) return 1;
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
@@ -552,7 +559,7 @@ export class LiminalEngine {
     this.currentRenderScale = this.maxRenderScale;
     this.renderer.setPixelRatio(this.currentRenderScale);
     if (this.composer) {
-      this.composer.setPixelRatio(this.currentRenderScale);
+      this.composer.setPixelRatio(this.computePSXComposerPixelRatio());
     }
 
     // 3. FOV immediate sync
@@ -3605,7 +3612,7 @@ export class LiminalEngine {
             this.currentRenderScale = nextScale;
             this.renderer.setPixelRatio(nextScale);
             if (this.composer) {
-              this.composer.setPixelRatio(nextScale);
+              this.composer.setPixelRatio(this.computePSXComposerPixelRatio());
             }
           }
         }
