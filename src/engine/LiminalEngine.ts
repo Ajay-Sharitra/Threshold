@@ -470,11 +470,11 @@ export class LiminalEngine {
     // Every run opens cleanly from the beginning in quiet humming Level 0 Backrooms
     // (the AI silently carries over learned neural weights & movement patterns until Phase 1+ awakening).
 
-    if (!this.isSoftwareGl) {
-      // Ultra-fast 2-pass HDR pipeline (RenderPass -> unified ACES Filmic + Emissive Halation + VHS ShaderPass)
-      // Eliminates the heavy multi-pass GTAO/UnrealBloom/OutputPass GPU bottleneck for rock-solid 60 FPS!
+    {
+      // Every renderer, including software WebGL, uses the same 240-line PSX frame.
+      // Software renderers use an 8-bit target for broader compatibility and lower memory use.
       const rt = new THREE.WebGLRenderTarget(width, height, {
-        type: THREE.HalfFloatType,
+        type: this.isSoftwareGl ? THREE.UnsignedByteType : THREE.HalfFloatType,
         samples: 0,
       });
       this.composer = new EffectComposer(this.renderer, rt);
@@ -508,9 +508,6 @@ export class LiminalEngine {
       this.composer.addPass(this.vhsPass);
 
       this.renderer.compile(this.scene, this.camera);
-    } else {
-      this.composer = null;
-      this.vhsPass = null;
     }
 
     this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
