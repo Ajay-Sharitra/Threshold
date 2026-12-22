@@ -38,6 +38,7 @@ import {
 } from './types';
 import { DynamicNavObstacle } from './navigationMesh';
 import { CAMPAIGN_CHAPTERS } from './gameCampaign';
+import type { ChapterObjectiveMechanic } from './gameCampaign';
 import {
   DEFAULT_CUSTOM_NIGHTMARE,
   DESCENT_BIOME_SEQUENCE,
@@ -82,6 +83,15 @@ const _holdPos = new THREE.Vector3();
 
 const EYE_HEIGHT = 1.66;
 const BASE_FOV = 72;
+
+const CAMPAIGN_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly string[]> = {
+  circuit_breaker: ['Seat the backup fuse', 'Pull the breaker handle'],
+  pressure_valve: ['Crack the bypass valve', 'Turn the pressure wheel', 'Settle the gauge at the green mark'],
+  pa_override: ['Tune the carrier frequency', 'Route the classroom circuit', 'Confirm the PA broadcast'],
+  memory_tape: ['Release the cassette latch', 'Recover the memory tape'],
+  shutter_panel: ['Unlock the shutter rail', 'Raise the shutter gate', 'Lock the service access'],
+  neural_anchor: ['Expose the containment core', 'Sever the neural tether'],
+};
 
 function detectSoftwareWebGL(): boolean {
   const probeCanvas = document.createElement('canvas');
