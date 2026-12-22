@@ -425,6 +425,8 @@ export type PlayerArchetype =
   | 'FLASHLIGHT_RELIANT'
   | 'AVOIDANT';
 
+export type AcousticSurface = 'carpet' | 'tile' | 'metal' | 'concrete' | 'stone' | 'water';
+
 export interface AcousticEvent {
   id: number;
   kind:
@@ -466,6 +468,8 @@ export interface AcousticEvent {
   timeSec: number;
   investigated: boolean;
   suspiciousDecoy?: boolean;
+  /** Floor material used to derive the footstep's acoustic signature. */
+  surface?: AcousticSurface;
 }
 
 export interface EnvironmentalDisturbance {
