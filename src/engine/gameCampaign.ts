@@ -6,7 +6,9 @@ export type ChapterObjectiveMechanic =
   | 'pa_override'
   | 'memory_tape'
   | 'shutter_panel'
-  | 'neural_anchor';
+  | 'neural_anchor'
+  | 'water_purification'
+  | 'mirror_alignment';
 
 export interface ChapterObjectivePresentation {
   noun: string;
@@ -46,6 +48,16 @@ export const CHAPTER_OBJECTIVE_PRESENTATION: Record<ChapterObjectiveMechanic, Ch
     verb: 'Sever',
     description: 'Expose the containment core and sever its tether twice.',
   },
+  water_purification: {
+    noun: 'Aqueduct Filtration Pump',
+    verb: 'Purify',
+    description: 'Replace the clogged filter, prime the pump, open the flush bypass and verify clean flow.',
+  },
+  mirror_alignment: {
+    noun: 'Optical Mirror Array',
+    verb: 'Align',
+    description: 'Power the emitter, aim the two reflector plates and lock a stable beam path.',
+  },
 };
 
 export type CampaignObjectiveInput = 'interact' | 'confirm' | 'left' | 'right' | 'forward';
@@ -84,6 +96,18 @@ export const CHAPTER_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly 
   neural_anchor: [
     { label: 'Expose the containment core [E]', input: 'interact' },
     { label: 'Sever the neural tether [SPACE]', input: 'confirm', repetitions: 2 },
+  ],
+  water_purification: [
+    { label: 'Replace the clogged filter [E]', input: 'interact' },
+    { label: 'Prime the pump [W]', input: 'forward', repetitions: 3 },
+    { label: 'Open the flush bypass [D]', input: 'right' },
+    { label: 'Verify clean water flow [SPACE]', input: 'confirm' },
+  ],
+  mirror_alignment: [
+    { label: 'Power the optical emitter [E]', input: 'interact' },
+    { label: 'Aim the west reflector [A]', input: 'left' },
+    { label: 'Aim the east reflector [D]', input: 'right' },
+    { label: 'Lock the beam path [SPACE]', input: 'confirm' },
   ],
 };
 
@@ -160,7 +184,7 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Submerged Cathedral Aqueducts',
     biome: 'poolrooms',
     briefing:
-      'Balance the flooded bypass wheel, raise the jammed service shutter, and recover the waterlogged maintenance tape to open the Aqueduct Bulkhead.',
+      'Balance the flooded bypass wheel, raise the jammed service shutter, and restore the clogged filtration pump to open the Aqueduct Bulkhead.',
     objectiveNoun: 'Aqueduct Task',
     objectivePlural: 'Aqueduct Tasks',
     actionVerb: 'Complete',
@@ -174,7 +198,7 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     objectives: [
       { id: 'ch1_obj0', dx: -2, dz: -1, wingLabel: 'West Basin Pier', mechanic: 'pressure_valve' },
       { id: 'ch1_obj1', dx: 2, dz: -2, wingLabel: 'East Cathedral Pool', mechanic: 'shutter_panel' },
-      { id: 'ch1_obj2', dx: 1, dz: -3, wingLabel: 'North Overflow Gallery', mechanic: 'memory_tape' },
+      { id: 'ch1_obj2', dx: 1, dz: -3, wingLabel: 'North Overflow Gallery', mechanic: 'water_purification' },
     ],
     supplies: [
       { id: 'ch1_sup0', dx: -1, dz: -2, kind: 'battery' },
@@ -244,7 +268,7 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Two-Story Abandoned Concourse',
     biome: 'mall',
     briefing:
-      'Raise the west fire shutter, restore the east escalator fuse rack, and tune the mall announcement system to power the Service Exit.',
+      'Raise the west fire shutter, align the east atrium optical mirror array, and tune the mall announcement system to power the Service Exit.',
     objectiveNoun: 'Mall Task',
     objectivePlural: 'Mall Tasks',
     actionVerb: 'Complete',
@@ -257,7 +281,7 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDz: -4,
     objectives: [
       { id: 'ch4_obj0', dx: -2, dz: -1, wingLabel: 'West Retail Concourse', mechanic: 'shutter_panel' },
-      { id: 'ch4_obj1', dx: 2, dz: -2, wingLabel: 'East Fountain Atrium', mechanic: 'circuit_breaker' },
+      { id: 'ch4_obj1', dx: 2, dz: -2, wingLabel: 'East Fountain Atrium', mechanic: 'mirror_alignment' },
       { id: 'ch4_obj2', dx: -1, dz: -3, wingLabel: 'North Anchor Hall', mechanic: 'pa_override' },
     ],
     supplies: [
