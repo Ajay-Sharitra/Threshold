@@ -5,6 +5,7 @@ import {
   getStealthNoiseTargetPct,
 } from './stealthAcoustics';
 import type { BiomeType } from './types';
+import { PredatorIntelligenceCore } from './predatorIntelligence';
 
 const biomes = Object.keys(BIOME_FOOTSTEP_SURFACE) as BiomeType[];
 assert.equal(biomes.length, 26, 'Every supported biome must resolve a footstep surface');
@@ -34,6 +35,22 @@ assert.ok(carpetWalk.loudness < metalWalk.loudness, 'Carpet must absorb more foo
 assert.ok(carpetWalk.radiusM < metalWalk.radiusM, 'Metal must carry footstep sound farther than carpet');
 assert.equal(waterWalk.eventKind, 'water_splash', 'Submerged movement must emit water splash events');
 assert.ok(waterWalk.loudness > carpetWalk.loudness, 'Water movement must be noisier than carpet movement');
+
+const predator = new PredatorIntelligenceCore();
+predator.emitAcousticEvent(
+  'footstep_walk',
+  0,
+  0,
+  0,
+  8,
+  metalWalk.loudness,
+  metalWalk.radiusM,
+  10,
+  8,
+  0,
+  { surface: metalWalk.surface },
+);
+assert.equal(predator.soundEvents[0]?.surface, 'metal', 'Predator must retain the footstep surface metadata');
 
 const slowWalk = getFootstepAcousticProfile('industrial', false, 'walk', 0.7);
 const fastWalk = getFootstepAcousticProfile('industrial', false, 'walk', 3.45);
