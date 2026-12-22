@@ -75,7 +75,7 @@ const INITIAL_SETTINGS: EngineSettings = {
   autoWalk: false,
   godMode: true,
   resolutionPreset: 'native',
-  renderScalePct: 90,
+  renderScalePct: 85,
   displayMode: 'windowed',
   graphicsQuality: 'medium',
   shadowsEnabled: false,
