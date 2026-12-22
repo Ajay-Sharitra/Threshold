@@ -116,21 +116,9 @@ func _build_walls(root: Node3D, cell: Vector2i) -> void:
 	_add_wall_side(root, "east", _edge_open(cell, "east"))
 
 func _edge_open(cell: Vector2i, side: String) -> bool:
-	var token := ""
-	match side:
-		"north":
-			token = "h:%d:%d" % [cell.x, cell.y]
-		"south":
-			token = "h:%d:%d" % [cell.x, cell.y + 1]
-		"west":
-			token = "v:%d:%d" % [cell.x, cell.y]
-		"east":
-			token = "v:%d:%d" % [cell.x + 1, cell.y]
-	var value := absi(hash(token) + world_seed)
-	# Every third boundary is closed, producing a readable maze without isolating every zone.
-	return value % 5 != 0
+	return edge_is_open(cell, side, world_seed)
 
-func edge_is_open(cell: Vector2i, side: String, seed_value: int = 94127) -> bool:
+static func edge_is_open(cell: Vector2i, side: String, seed_value: int = 94127) -> bool:
 	var token := ""
 	match side:
 		"north": token = "h:%d:%d" % [cell.x, cell.y]
@@ -175,6 +163,15 @@ func _build_room_dressing(root: Node3D, cell: Vector2i) -> void:
 		var x := side * rng.randf_range(6.0, 7.6)
 		var z := rng.randf_range(-6.8, 6.8)
 		var choice := rng.randi_range(0, 3)
+		var chapter: Dictionary = CampaignData.get_chapter(chapter_index)
+		var objective_bay_blocked := false
+		for objective_slot in chapter.objectives:
+			if objective_slot.cell == cell:
+				var objective_side := -1.0 if cell.x <= 0 else 1.0
+				if signf(x) == objective_side and absf(z + 5.4) < 2.2:
+					objective_bay_blocked = true
+		if objective_bay_blocked:
+			continue
 		if choice == 0:
 			_add_static_box(root, "WallCabinet", Vector3(x, 1.0, z), Vector3(0.78, 2.0, 0.62), prop_material)
 		elif choice == 1:
@@ -278,7 +275,8 @@ func _add_static_box(parent: Node3D, label: String, position: Vector3, size: Vec
 
 func get_surface_at(world_position: Vector3) -> String:
 	var biome: String = CampaignData.get_chapter(chapter_index).biome
-	if biome == "poolrooms" and absf(world_position.x - floorf(world_position.x / CELL_SIZE) * CELL_SIZE - CELL_SIZE * 0.5) > 6.0:
+	var local_x := world_position.x - floorf(world_position.x / CELL_SIZE) * CELL_SIZE
+	if biome == "poolrooms" and absf(local_x) > 6.0:
 		return "water"
 	return CampaignData.get_surface(biome, false)
 
