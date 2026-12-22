@@ -3521,6 +3521,21 @@ export class LiminalEngine {
         ? `Exit Unsealed · Reach ${ch.exitDoorName}`
         : `${ch.actionVerb} ${ch.objectives.length} ${ch.objectivePlural} (${this.world.completedObjectives.size}/${ch.objectives.length})`;
 
+    // When the player is in front of a task, make the HUD describe the actual
+    // machine and the next control rather than repeating the chapter's generic task count.
+    if (!this.activeMission && this.currentInteractable?.kind === 'objective_relay' && this.currentInteractable.objectiveId) {
+      const slot = ch.objectives.find((objective) => objective.id === this.currentInteractable?.objectiveId);
+      if (slot) {
+        const steps = CHAPTER_OBJECTIVE_STEPS[slot.mechanic];
+        const stepIndex = Math.min(steps.length - 1, Math.max(0, this.currentInteractable.objectiveStep ?? 0));
+        const step = steps[stepIndex];
+        const presentation = CHAPTER_OBJECTIVE_PRESENTATION[slot.mechanic];
+        const repetition = this.currentInteractable.objectiveActionProgress ?? 0;
+        const required = Math.max(1, step.repetitions ?? 1);
+        objectiveLabel = `${presentation.noun} · ${slot.wingLabel} — ${step.label}${required > 1 ? ` (${repetition}/${required})` : ''}`;
+      }
+    }
+
     let objectivesCompleted = this.world.completedObjectives.size;
     let objectivesRequired = ch.objectives.length;
     let exitUnlocked = this.world.exitUnlocked;
