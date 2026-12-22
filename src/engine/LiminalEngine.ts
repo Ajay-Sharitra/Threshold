@@ -2155,8 +2155,11 @@ export class LiminalEngine {
     const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
     const mechanic = slot?.mechanic ?? 'circuit_breaker';
     const step = CHAPTER_OBJECTIVE_STEPS[mechanic][Math.max(0, item.objectiveStep ?? 0)];
-    if (!step || step.input !== input) return false;
+    if (!step) return false;
 
+    // Keep directional controls captured while a machine is focused. A wrong
+    // direction is reported by performCampaignObjectiveAction instead of moving
+    // the player away from the objective and dropping interaction focus.
     this.performCampaignObjectiveAction(item, input);
     return true;
   }
