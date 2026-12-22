@@ -21,6 +21,7 @@ export const StoryCutscene: React.FC<StoryCutsceneProps> = ({ sequence, onComple
   }, [sequence.id]);
 
   useEffect(() => {
+    setProgress(0);
     const duration = beat.durationMs;
     const start = performance.now();
     const interval = window.setInterval(() => {
