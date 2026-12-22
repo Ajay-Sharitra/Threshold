@@ -485,7 +485,9 @@ func get_next_objective_target(player_position: Vector3) -> Dictionary:
 
 func get_surface_at(world_position: Vector3) -> String:
 	var biome: String = CampaignData.get_chapter(chapter_index).biome
-	var local_x := world_position.x - floorf(world_position.x / CELL_SIZE) * CELL_SIZE
+	# Room cells are centred on multiples of CELL_SIZE. Pool water occupies both
+	# side basins, matching the visible water strips at x = +/-7.1 m.
+	var local_x := fposmod(world_position.x + CELL_SIZE * 0.5, CELL_SIZE) - CELL_SIZE * 0.5
 	if biome == "poolrooms" and absf(local_x) > 6.0:
 		return "water"
 	return CampaignData.get_surface(biome, false)
