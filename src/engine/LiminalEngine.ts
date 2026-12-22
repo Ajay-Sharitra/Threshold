@@ -326,6 +326,11 @@ export class LiminalEngine {
 
   // Input state
   private readonly keys = new Set<string>();
+  private readonly dynamicObstacleScratch: DynamicNavObstacle[] = [];
+  private readonly barricadedDoorScratch = new Set<string>();
+  private readonly physicsEventPosition = new THREE.Vector3();
+  private readonly manipulationPosition = new THREE.Vector3();
+  private readonly directorCuePosition = new THREE.Vector3();
   private pointerLocked = false;
   private isDragging = false;
   private lastDragX = 0;
@@ -564,7 +569,10 @@ export class LiminalEngine {
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     // Keep the 3D scene render target at 240 virtual scanlines. The final shader
     // pass upscales that buffer to the native Electron/browser drawing buffer.
-    return THREE.MathUtils.clamp(240 / height, 0.2, 1.0);
+    const drsRatio = this.maxRenderScale > 0.001
+      ? THREE.MathUtils.clamp(this.currentRenderScale / this.maxRenderScale, 0.55, 1.0)
+      : 1.0;
+    return THREE.MathUtils.clamp((240 / height) * drsRatio, 0.16, 1.0);
   }
 
   /**
@@ -3713,7 +3721,8 @@ export class LiminalEngine {
         this.frameId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        // Avoid imposing an 80 ms software-renderer cap after the GPU fence signals.
+        this.frameId = requestAnimationFrame(cb);
       }
     };
     this.frameId = window.setTimeout(poll, 5);
@@ -3960,7 +3969,7 @@ export class LiminalEngine {
           for (let i = 0; i < physEvents.length; i++) {
             const ev = physEvents[i];
             if (ev.impactSpeed > 0.65) {
-              const evPos = new THREE.Vector3(ev.pos.x, ev.pos.y, ev.pos.z);
+              const evPos = this.physicsEventPosition.set(ev.pos.x, ev.pos.y, ev.pos.z);
               const isCartBody = ev.bodyId.startsWith('phys_');
               if (isCartBody) {
                 this.audio.playCartImpact(evPos, Math.min(1, ev.impactSpeed / 3.2));
@@ -4244,7 +4253,8 @@ export class LiminalEngine {
           const lookDot = (_forward.x * toEntityX + _forward.z * toEntityZ) / toLen;
           const crouchNow = this.isCrouching || this.keys.has('ControlLeft');
           const envSnap = this.envSim.getSnapshot();
-          const barricadedCellSet = new Set<string>();
+          const barricadedCellSet = this.barricadedDoorScratch;
+          barricadedCellSet.clear();
           for (const bId of this.envSim.barricadedDoors) {
             barricadedCellSet.add(bId);
           }
@@ -4293,7 +4303,8 @@ export class LiminalEngine {
           }
 
           // Collect Part 1 physical carts as live dynamic obstacles for Predator Multi-Floor NavMesh!
-          const dynamicObstacles: DynamicNavObstacle[] = [];
+          const dynamicObstacles = this.dynamicObstacleScratch;
+          dynamicObstacles.length = 0;
           for (const cart of this.world.carts.values()) {
             dynamicObstacles.push({
               id: cart.id,
@@ -4373,7 +4384,7 @@ export class LiminalEngine {
           // Execute Constrained Predator Environmental Manipulation Actions
           const manip = aiTick.manipulation;
           if (manip.kind !== 'none' && !isObserver) {
-            const mPos = new THREE.Vector3(manip.cellX * CELL_SIZE, this.footY + 1.2, manip.cellZ * CELL_SIZE);
+            const mPos = this.manipulationPosition.set(manip.cellX * CELL_SIZE, this.footY + 1.2, manip.cellZ * CELL_SIZE);
             const mWalls = this.world.countWallsBetween(this.playerPos.x, this.playerPos.z, mPos.x, mPos.z);
             if (manip.kind === 'localized_blackout') {
               this.lighting.triggerLocalizedBlackout(this.elapsed, 4.8);
@@ -4402,7 +4413,7 @@ export class LiminalEngine {
           // Execute Contextual Autonomous World Director Events (Visual / Audio / Architectural / Entity)
           const dirCmd = aiTick.directorCommand;
           if (dirCmd.kind !== 'none' && !isObserver) {
-            const cuePos = new THREE.Vector3(
+            const cuePos = this.directorCuePosition.set(
               dirCmd.targetCellX * CELL_SIZE,
               this.footY + 1.4,
               dirCmd.targetCellZ * CELL_SIZE,
