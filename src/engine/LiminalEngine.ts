@@ -482,12 +482,19 @@ export class LiminalEngine {
       this.vhsPass.uniforms.uPixelResolution.value.set(426, 240);
       this.vhsPass.uniforms.uColorLevels.value = 32;
       this.vhsPass.uniforms.uDitherStrength.value = 0.72;
-      if (initialSettings.optics) {
+      if (initialSettings.vhsPreset === 'degraded' && initialSettings.optics) {
+        // VHS damage is an explicit degraded mode, not the default PSX presentation.
         this.vhsPass.uniforms.uGrainScale.value = initialSettings.optics.filmGrain;
         this.vhsPass.uniforms.uChromaticScale.value = initialSettings.optics.chromaticAberration;
         this.vhsPass.uniforms.uVignetteScale.value = initialSettings.optics.vignette;
         this.vhsPass.uniforms.uBloomScale.value = initialSettings.optics.bloom;
         this.vhsPass.uniforms.uDistortionScale.value = initialSettings.optics.lensDistortion;
+      } else {
+        this.vhsPass.uniforms.uGrainScale.value = 0.02;
+        this.vhsPass.uniforms.uChromaticScale.value = 0.0;
+        this.vhsPass.uniforms.uVignetteScale.value = 0.22;
+        this.vhsPass.uniforms.uBloomScale.value = 0.03;
+        this.vhsPass.uniforms.uDistortionScale.value = 0.0;
       }
       this.composer.addPass(this.vhsPass);
 
@@ -615,12 +622,18 @@ export class LiminalEngine {
 
     if (this.vhsPass) {
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(next.vhsPreset);
-      if (next.optics) {
+      if (next.vhsPreset === 'degraded' && next.optics) {
         this.vhsPass.uniforms.uGrainScale.value = next.optics.filmGrain;
         this.vhsPass.uniforms.uChromaticScale.value = next.optics.chromaticAberration;
         this.vhsPass.uniforms.uVignetteScale.value = next.optics.vignette;
         this.vhsPass.uniforms.uBloomScale.value = next.optics.bloom;
         this.vhsPass.uniforms.uDistortionScale.value = next.optics.lensDistortion;
+      } else {
+        this.vhsPass.uniforms.uGrainScale.value = 0.02;
+        this.vhsPass.uniforms.uChromaticScale.value = 0.0;
+        this.vhsPass.uniforms.uVignetteScale.value = 0.22;
+        this.vhsPass.uniforms.uBloomScale.value = 0.03;
+        this.vhsPass.uniforms.uDistortionScale.value = 0.0;
       }
     }
 
