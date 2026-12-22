@@ -135,6 +135,20 @@ function startStaticDistServer(distDir) {
         return;
       }
 
+      if (req.method === 'POST' && reqUrl.startsWith('/api/ai/')) {
+        // The desktop build intentionally runs the autonomous Predator locally.
+        // Cloud Gemini routes are hosted by server.ts and are not bundled into the
+        // offline installer, so return a typed response instead of the SPA HTML.
+        res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            error: 'Cloud AI is unavailable in the standalone desktop build. THRESHOLD local Predator intelligence remains active.',
+            mode: 'local-autonomous-ai',
+          }),
+        );
+        return;
+      }
+
       if (reqUrl === '/api/telemetry') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
