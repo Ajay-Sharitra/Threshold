@@ -9,6 +9,7 @@ var objective_id: String = ""
 var mechanic: String = ""
 var wing_label: String = ""
 var completed: bool = false
+var persist_progress: bool = true
 var step_index: int = 0
 var repetition_progress: int = 0
 var steps: Array = []
@@ -34,7 +35,7 @@ func configure(id: String, mechanic_id: String, wing: String, persist: bool = tr
 	mechanic = mechanic_id
 	wing_label = wing
 	steps = CampaignData.get_steps(mechanic)
-	completed = CampaignState.is_objective_complete(objective_id)
+	completed = CampaignState.is_objective_complete(objective_id) if persist_progress else false
 	collision_layer = 2
 	collision_mask = 1
 	_build_prop()
