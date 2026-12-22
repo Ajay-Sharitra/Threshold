@@ -192,6 +192,17 @@ func _build_room_dressing(root: Node3D, cell: Vector2i) -> void:
 			water.position = Vector3(x, 0.015, 0)
 			root.add_child(water)
 	_add_ceiling_fixture(root, Vector3(0, ROOM_HEIGHT - 0.10, 0))
+	if rng.randf() > 0.54 and player_ref is PlayerController:
+		var locker := HidingSpot.new()
+		locker.configure(player_ref as PlayerController)
+		var locker_side := -1.0 if rng.randf() < 0.5 else 1.0
+		locker.position = Vector3(locker_side * 7.55, 0, 4.25)
+		root.add_child(locker)
+	if rng.randf() > 0.69:
+		var pickup := SurvivalPickup.new()
+		pickup.configure("battery" if rng.randf() < 0.62 else "calm")
+		pickup.position = Vector3(rng.randf_range(-5.0, 5.0), 0, rng.randf_range(-3.0, 5.5))
+		root.add_child(pickup)
 	# Occasional divider wall creates rooms-within-rooms, while its centre gap remains navigable.
 	if rng.randf() > 0.62:
 		_add_static_box(root, "LowPartition", Vector3(rng.randf_range(-1.0, 1.0), 1.15, rng.randf_range(-2.0, 2.0)), Vector3(5.2, 2.3, 0.22), wall_material)
