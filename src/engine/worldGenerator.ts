@@ -2158,7 +2158,6 @@ export class InfiniteLiminalWorld {
         this.disposeCell(cell);
         this.cells.delete(key);
         this.staticWorldCachesDirty = true;
-      this.staticWorldCachesDirty = true;
         changed = true;
       }
     }
