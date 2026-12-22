@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BiomeType, SynthesizedLevelBlueprint } from './types';
 import { MaterialLibrary } from './textures';
 import { SeededRandom } from './prng';
+import type { ChapterObjectiveMechanic } from './gameCampaign';
 
 export interface PropGeometryCache {
   box: THREE.BoxGeometry;
@@ -10,6 +11,7 @@ export interface PropGeometryCache {
   cyl12: THREE.CylinderGeometry;
   cone: THREE.ConeGeometry;
   sphere: THREE.SphereGeometry;
+  torus: THREE.TorusGeometry;
   dispose: () => void;
 }
 
@@ -20,6 +22,7 @@ export function createPropGeometryCache(): PropGeometryCache {
   const cyl12 = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
   const cone = new THREE.ConeGeometry(0.5, 1, 8);
   const sphere = new THREE.SphereGeometry(0.5, 12, 10);
+  const torus = new THREE.TorusGeometry(0.5, 0.06, 6, 16);
   return {
     box,
     plane,
@@ -27,6 +30,7 @@ export function createPropGeometryCache(): PropGeometryCache {
     cyl12,
     cone,
     sphere,
+    torus,
     dispose: () => {
       box.dispose();
       plane.dispose();
@@ -34,6 +38,7 @@ export function createPropGeometryCache(): PropGeometryCache {
       cyl12.dispose();
       cone.dispose();
       sphere.dispose();
+      torus.dispose();
     },
   };
 }
@@ -3999,16 +4004,46 @@ export function buildWalkableMultiFloorStaircase(
 }
 
 /**
- * Tactile Industrial Objective Relay Terminal (Circuit Breaker / Pressure Valve / PA Override / Neural Anchor):
- * - Grounded steel pedestal with control panel, flip lever, and high-visibility LED indicator strip.
- * - Glows pulsing Amber before activation and flips immediately to crisp Emerald Green once restored!
+ * Chapter-specific campaign objective hardware. Each chapter has a recognisable
+ * prop silhouette instead of reusing one identical breaker pedestal:
+ * breaker, pressure wheel, PA control, cassette, shutter panel or neural anchor.
  */
 export function buildObjectiveRelayProp(
   mats: MaterialLibrary,
   geo: PropGeometryCache,
   activated: boolean,
+  mechanic: ChapterObjectiveMechanic = 'circuit_breaker',
 ): THREE.Group {
   const group = new THREE.Group();
+
+  const variantColors: Record<ChapterObjectiveMechanic, number> = {
+    circuit_breaker: 0xf59e0b,
+    pressure_valve: 0x38bdf8,
+    pa_override: 0xf472b6,
+    memory_tape: 0xe5e7eb,
+    shutter_panel: 0xfb923c,
+    neural_anchor: 0xa78bfa,
+  };
+  const liveColor = activated ? 0x10b981 : variantColors[mechanic];
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: liveColor,
+    emissive: liveColor,
+    emissiveIntensity: activated ? 3.2 : 2.8,
+    roughness: 0.28,
+    metalness: 0.12,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: variantColors[mechanic],
+    emissive: variantColors[mechanic],
+    emissiveIntensity: activated ? 0.25 : 0.55,
+    roughness: 0.42,
+    metalness: 0.18,
+  });
+  const darkInsetMat = new THREE.MeshStandardMaterial({
+    color: 0x101820,
+    roughness: 0.72,
+    metalness: 0.32,
+  });
 
   const base = new THREE.Mesh(geo.box, mats.darkSteel);
   base.scale.set(0.76, 1.48, 0.44);
@@ -4022,43 +4057,153 @@ export function buildObjectiveRelayProp(
   face.position.set(0, 1.06, 0.22);
   group.add(face);
 
-  const ledMat = new THREE.MeshStandardMaterial({
-    color: activated ? 0x10b981 : 0xf59e0b,
-    emissive: activated ? 0x10b981 : 0xf59e0b,
-    emissiveIntensity: activated ? 3.2 : 4.2,
-    roughness: 0.25,
-    metalness: 0.1,
-  });
-
+  // Shared state strip remains visible from a distance for quick readability.
   const statusBar = new THREE.Mesh(geo.box, ledMat);
-  statusBar.scale.set(0.56, 0.11, 0.05);
+  statusBar.scale.set(0.56, 0.09, 0.05);
   statusBar.position.set(0, 1.38, 0.23);
   group.add(statusBar);
 
-  const dome = new THREE.Mesh(geo.cyl12, ledMat);
-  dome.scale.set(0.18, 0.14, 0.18);
-  dome.position.set(0, 1.55, 0);
-  group.add(dome);
+  // The pivot is retained for the completion animation used by the world manager.
+  const mechanismPivot = new THREE.Group();
+  group.add(mechanismPivot);
 
-  const leverPivot = new THREE.Group();
-  leverPivot.position.set(0, 0.98, 0.25);
-  leverPivot.rotation.x = activated ? -0.55 : 0.65;
+  if (mechanic === 'circuit_breaker') {
+    mechanismPivot.position.set(0, 0.98, 0.25);
+    mechanismPivot.rotation.x = activated ? -0.55 : 0.65;
 
-  const leverArm = new THREE.Mesh(geo.box, mats.darkSteel);
-  leverArm.scale.set(0.05, 0.26, 0.05);
-  leverArm.position.set(0, 0.13, 0);
-  leverPivot.add(leverArm);
+    const leverArm = new THREE.Mesh(geo.box, mats.darkSteel);
+    leverArm.scale.set(0.05, 0.26, 0.05);
+    leverArm.position.set(0, 0.13, 0);
+    mechanismPivot.add(leverArm);
 
-  const leverHandle = new THREE.Mesh(geo.box, mats.crimsonBeacon);
-  leverHandle.scale.set(0.28, 0.06, 0.07);
-  leverHandle.position.set(0, 0.26, 0);
-  leverPivot.add(leverHandle);
-  group.add(leverPivot);
+    const leverHandle = new THREE.Mesh(geo.box, mats.crimsonBeacon);
+    leverHandle.scale.set(0.28, 0.06, 0.07);
+    leverHandle.position.set(0, 0.26, 0);
+    mechanismPivot.add(leverHandle);
+  } else if (mechanic === 'pressure_valve') {
+    mechanismPivot.position.set(0, 1.04, 0.28);
+    const hub = new THREE.Mesh(geo.cyl8, mats.darkSteel);
+    hub.scale.set(0.11, 0.10, 0.11);
+    hub.rotation.x = Math.PI * 0.5;
+    mechanismPivot.add(hub);
+
+    const wheel = new THREE.Mesh(geo.torus, accentMat);
+    wheel.scale.set(0.52, 0.52, 1);
+    mechanismPivot.add(wheel);
+
+    for (const a of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+      const spoke = new THREE.Mesh(geo.box, mats.brushedAluminum);
+      spoke.scale.set(0.055, 0.32, 0.045);
+      spoke.rotation.z = a;
+      mechanismPivot.add(spoke);
+    }
+
+    const grip = new THREE.Mesh(geo.sphere, ledMat);
+    grip.scale.set(0.12, 0.12, 0.10);
+    mechanismPivot.add(grip);
+    mechanismPivot.rotation.z = activated ? Math.PI * 1.5 : 0;
+  } else if (mechanic === 'pa_override') {
+    mechanismPivot.position.set(0, 1.0, 0.28);
+
+    const speaker = new THREE.Mesh(geo.cyl12, darkInsetMat);
+    speaker.scale.set(0.25, 0.08, 0.25);
+    speaker.rotation.x = Math.PI * 0.5;
+    speaker.position.set(0, 0.02, 0);
+    mechanismPivot.add(speaker);
+
+    const speakerCone = new THREE.Mesh(geo.cyl8, accentMat);
+    speakerCone.scale.set(0.15, 0.025, 0.15);
+    speakerCone.rotation.x = Math.PI * 0.5;
+    speakerCone.position.set(0, 0.02, 0.045);
+    mechanismPivot.add(speakerCone);
+
+    for (let i = 0; i < 3; i++) {
+      const button = new THREE.Mesh(geo.cyl8, i === 1 ? ledMat : accentMat);
+      button.scale.set(0.075, 0.035, 0.075);
+      button.rotation.x = Math.PI * 0.5;
+      button.position.set((i - 1) * 0.2, -0.22, 0.055);
+      mechanismPivot.add(button);
+    }
+  } else if (mechanic === 'memory_tape') {
+    mechanismPivot.position.set(0, 1.02, 0.28);
+
+    const cassette = new THREE.Mesh(geo.box, darkInsetMat);
+    cassette.scale.set(0.54, 0.32, 0.08);
+    mechanismPivot.add(cassette);
+
+    const window = new THREE.Mesh(geo.box, mats.brushedAluminum);
+    window.scale.set(0.28, 0.11, 0.018);
+    window.position.set(0, 0.02, 0.05);
+    mechanismPivot.add(window);
+
+    for (const x of [-0.16, 0.16]) {
+      const reel = new THREE.Mesh(geo.cyl8, ledMat);
+      reel.scale.set(0.085, 0.035, 0.085);
+      reel.rotation.x = Math.PI * 0.5;
+      reel.position.set(x, 0.02, 0.07);
+      mechanismPivot.add(reel);
+    }
+
+    const label = new THREE.Mesh(geo.box, accentMat);
+    label.scale.set(0.25, 0.045, 0.02);
+    label.position.set(0, -0.105, 0.055);
+    mechanismPivot.add(label);
+    if (activated) {
+      mechanismPivot.rotation.y = Math.PI * 0.5;
+      mechanismPivot.position.y += 0.08;
+    }
+  } else if (mechanic === 'shutter_panel') {
+    mechanismPivot.position.set(0, 1.03, 0.28);
+
+    const display = new THREE.Mesh(geo.box, darkInsetMat);
+    display.scale.set(0.48, 0.3, 0.045);
+    mechanismPivot.add(display);
+
+    for (let i = 0; i < 3; i++) {
+      const slat = new THREE.Mesh(geo.box, mats.brushedAluminum);
+      slat.scale.set(0.39, 0.055, 0.035);
+      slat.position.set(0, 0.09 - i * 0.09, 0.035);
+      mechanismPivot.add(slat);
+    }
+
+    for (const x of [-0.25, 0.25]) {
+      const status = new THREE.Mesh(geo.sphere, ledMat);
+      status.scale.set(0.035, 0.035, 0.035);
+      status.position.set(x, -0.22, 0.04);
+      mechanismPivot.add(status);
+    }
+    mechanismPivot.rotation.x = activated ? -0.18 : 0;
+  } else {
+    // Neural anchor: a low-poly crystal structure with a pulsing containment core.
+    mechanismPivot.position.set(0, 1.03, 0.25);
+
+    const core = new THREE.Mesh(geo.sphere, ledMat);
+    core.scale.set(0.13, 0.18, 0.13);
+    mechanismPivot.add(core);
+
+    for (let i = 0; i < 3; i++) {
+      const shard = new THREE.Mesh(geo.cone, accentMat);
+      shard.scale.set(0.16, 0.42 + i * 0.08, 0.16);
+      shard.position.set((i - 1) * 0.18, 0.06, 0);
+      shard.rotation.z = (i - 1) * 0.38;
+      mechanismPivot.add(shard);
+    }
+
+    const containmentRing = new THREE.Mesh(geo.torus, mats.brushedAluminum);
+    containmentRing.scale.set(0.42, 0.42, 0.5);
+    containmentRing.rotation.x = Math.PI * 0.5;
+    containmentRing.position.y = -0.05;
+    mechanismPivot.add(containmentRing);
+    mechanismPivot.rotation.x = activated ? -0.55 : 0;
+  }
 
   addContactShadow(group, mats, geo, 1.2, 0.95);
-  group.userData.disposableMat = ledMat;
+  mechanismPivot.userData.basePosition = mechanismPivot.position.clone();
+  mechanismPivot.userData.baseScale = mechanismPivot.scale.clone();
+  group.userData.disposableMats = [ledMat, accentMat, darkInsetMat];
   group.userData.ledMat = ledMat;
-  group.userData.leverPivot = leverPivot;
+  group.userData.leverPivot = mechanismPivot;
+  group.userData.objectiveMechanic = mechanic;
   return group;
 }
 
