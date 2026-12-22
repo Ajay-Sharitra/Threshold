@@ -228,6 +228,11 @@ export class LiminalEngine {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly aiPovCamera: THREE.PerspectiveCamera;
+  private readonly consoleViewScene: THREE.Scene;
+  private readonly consoleViewCamera: THREE.OrthographicCamera;
+  private readonly consoleViewMaterial: THREE.ShaderMaterial;
+  private readonly consoleViewQuad: THREE.Mesh;
+  private readonly consoleViewTarget: THREE.WebGLRenderTarget;
   private aiPovMode: AiPovCameraMode = 'entity_eyes';
   private aiPovRect: ViewportRect | null = null;
   private subjectCamRect: ViewportRect | null = null;
@@ -377,6 +382,33 @@ export class LiminalEngine {
     this.scene.add(this.camera);
     this.aiPovCamera = new THREE.PerspectiveCamera(66, 16 / 9, 0.12, 85);
 
+    // Secondary surveillance cameras use their own low-resolution target and
+    // the same palette/dither shader as the main game. This prevents the AI
+    // console from switching back to a modern full-resolution renderer.
+    this.consoleViewTarget = new THREE.WebGLRenderTarget(426, 240, {
+      type: THREE.UnsignedByteType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    this.consoleViewScene = new THREE.Scene();
+    this.consoleViewCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.consoleViewMaterial = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.clone(VhsCamcorderShader.uniforms),
+      vertexShader: VhsCamcorderShader.vertexShader,
+      fragmentShader: VhsCamcorderShader.fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.consoleViewQuad = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      this.consoleViewMaterial,
+    );
+    this.consoleViewQuad.frustumCulled = false;
+    this.consoleViewScene.add(this.consoleViewQuad);
+
     this.mats = createMaterialLibrary(this.renderer, this.isSoftwareGl);
     this.world = new InfiniteLiminalWorld(this.mats, this.isSoftwareGl);
     this.world.biomePreference = initialSettings.biomePreference;
@@ -521,6 +553,71 @@ export class LiminalEngine {
     // Keep the 3D scene render target at 240 virtual scanlines. The final shader
     // pass upscales that buffer to the native Electron/browser drawing buffer.
     return THREE.MathUtils.clamp(240 / height, 0.2, 1.0);
+  }
+
+  /**
+   * Render a secondary 3D camera to a 240-line target, then upscale it through
+   * the same PSX palette and ordered-dither pass used by the primary camera.
+   * The scissor rectangle confines the final quad to its monitor viewport.
+   */
+  private renderPSXConsoleFeed(
+    camera: THREE.PerspectiveCamera,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): void {
+    const targetHeight = 240;
+    const targetWidth = Math.max(
+      160,
+      Math.round(targetHeight * (Math.max(1, width) / Math.max(1, height))),
+    );
+    if (
+      this.consoleViewTarget.width !== targetWidth ||
+      this.consoleViewTarget.height !== targetHeight
+    ) {
+      this.consoleViewTarget.setSize(targetWidth, targetHeight);
+    }
+
+    const previousTarget = this.renderer.getRenderTarget();
+    const pixelRatio = Math.max(0.1, this.renderer.getPixelRatio());
+
+    this.renderer.setRenderTarget(this.consoleViewTarget);
+    this.renderer.setViewport(
+      0,
+      0,
+      targetWidth / pixelRatio,
+      targetHeight / pixelRatio,
+    );
+    this.renderer.setScissorTest(false);
+    this.renderer.clear(true, true, true);
+    this.renderer.render(this.scene, camera);
+
+    this.renderer.setRenderTarget(previousTarget);
+    this.renderer.setViewport(x, y, width, height);
+    this.renderer.setScissor(x, y, width, height);
+    this.renderer.setScissorTest(true);
+
+    const uniforms = this.consoleViewMaterial.uniforms;
+    uniforms.tDiffuse.value = this.consoleViewTarget.texture;
+    uniforms.uTime.value = this.elapsed;
+    uniforms.uIntensity.value = 0;
+    uniforms.uGlitch.value = 0;
+    uniforms.uFracture.value = 0;
+    uniforms.uCrimson.value = 0;
+    uniforms.uExposure.value = 1.0;
+    (uniforms.uResolution.value as THREE.Vector2).set(targetWidth, targetHeight);
+    (uniforms.uPixelResolution.value as THREE.Vector2).set(targetWidth, targetHeight);
+    uniforms.uColorLevels.value = 32;
+    uniforms.uDitherStrength.value = 0.72;
+    uniforms.uGrainScale.value = 0;
+    uniforms.uChromaticScale.value = 0;
+    uniforms.uVignetteScale.value = 0.18;
+    uniforms.uBloomScale.value = 0;
+    uniforms.uDistortionScale.value = 0;
+
+    this.renderer.render(this.consoleViewScene, this.consoleViewCamera);
+    this.renderer.setScissorTest(false);
   }
 
   private computeTargetRenderScale(s: EngineSettings): number {
@@ -4433,12 +4530,10 @@ export class LiminalEngine {
           this.aiPovCamera.lookAt(povPose.lookAt);
           this.aiPovCamera.updateProjectionMatrix();
 
-          this.renderer.setViewport(povX, povY, povW, povH);
-          this.renderer.setScissor(povX, povY, povW, povH);
           if (this.aiPovMode === 'entity_eyes') {
             this.anomalies.setStalkerMeshVisibleForPov(true);
           }
-          this.renderer.render(this.scene, this.aiPovCamera);
+          this.renderPSXConsoleFeed(this.aiPovCamera, povX, povY, povW, povH);
           if (this.aiPovMode === 'entity_eyes') {
             this.anomalies.setStalkerMeshVisibleForPov(false);
           }
@@ -4458,9 +4553,7 @@ export class LiminalEngine {
             const prevAspect = this.camera.aspect;
             this.camera.aspect = subW / subH;
             this.camera.updateProjectionMatrix();
-            this.renderer.setViewport(subX, subY, subW, subH);
-            this.renderer.setScissor(subX, subY, subW, subH);
-            this.renderer.render(this.scene, this.camera);
+            this.renderPSXConsoleFeed(this.camera, subX, subY, subW, subH);
             this.camera.aspect = prevAspect;
             this.camera.updateProjectionMatrix();
           }
@@ -4527,6 +4620,9 @@ export class LiminalEngine {
     this.mats.dispose();
     this.audio.dispose();
     this.composer?.dispose();
+    this.consoleViewTarget.dispose();
+    this.consoleViewQuad.geometry.dispose();
+    this.consoleViewMaterial.dispose();
     this.renderer.dispose();
 
     if (canvas.parentElement === this.container) {
