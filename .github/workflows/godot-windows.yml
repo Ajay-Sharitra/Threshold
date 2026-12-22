@@ -107,8 +107,20 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "build" | Out-Null
-          & $env:GODOT_EXE --headless --path "$env:GITHUB_WORKSPACE" --export-release "Windows Desktop" "build/THRESHOLD.exe"
-          if ($LASTEXITCODE -ne 0) { throw "Godot Windows export failed." }
+          $stdout = Join-Path $env:RUNNER_TEMP "godot-export-stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "godot-export-stderr.log"
+          $arguments = '--headless --path "' + $env:GITHUB_WORKSPACE + '" --export-release "Windows Desktop" "build/THRESHOLD.exe"'
+          $process = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $arguments -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Write-Host "Godot export process exit code: $($process.ExitCode)"
+          foreach ($file in @($stdout, $stderr)) {
+            if (Test-Path $file) {
+              Write-Host "========== $file =========="
+              Get-Content $file -Tail 300
+            }
+          }
+          $exportErrors = Select-String -Path @($stdout, $stderr) -Pattern "SCRIPT ERROR:|Parse Error:|ERROR:|Export failed" -ErrorAction SilentlyContinue
+          if ($exportErrors) { $exportErrors | ForEach-Object { Write-Host $_.Line }; throw "Godot reported export errors." }
+          if ($process.ExitCode -ne 0) { throw "Godot Windows export failed with exit code $($process.ExitCode)." }
           if (-not (Test-Path "build/THRESHOLD.exe")) { throw "Windows game executable was not created." }
           Get-Item "build/THRESHOLD.exe" | Format-List Name,Length
 
@@ -116,7 +128,18 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path "build/THRESHOLD.exe").Path
-          $process = Start-Process -FilePath $exe -ArgumentList @("--headless", "--quit-after", "90") -WindowStyle Hidden -PassThru -Wait
+          $stdout = Join-Path $env:RUNNER_TEMP "godot-smoke-stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "godot-smoke-stderr.log"
+          $process = Start-Process -FilePath $exe -ArgumentList @("--headless", "--quit-after", "90") -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Write-Host "Godot game smoke-test exit code: $($process.ExitCode)"
+          foreach ($file in @($stdout, $stderr)) {
+            if (Test-Path $file) {
+              Write-Host "========== $file =========="
+              Get-Content $file -Tail 300
+            }
+          }
+          $smokeErrors = Select-String -Path @($stdout, $stderr) -Pattern "SCRIPT ERROR:|Parse Error:|Failed to load|ERROR:" -ErrorAction SilentlyContinue
+          if ($smokeErrors) { $smokeErrors | ForEach-Object { Write-Host $_.Line }; throw "Exported Godot game logged runtime errors." }
           if ($process.ExitCode -ne 0) { throw "Godot exported game smoke test failed with exit code $($process.ExitCode)." }
 
       - name: Upload Godot Windows x64 build
