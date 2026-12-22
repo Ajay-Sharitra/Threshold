@@ -88,8 +88,20 @@ jobs:
       - name: Run native gameplay validation
         shell: pwsh
         run: |
-          & $env:GODOT_EXE --headless --path "$env:GITHUB_WORKSPACE" --script "res://tests/validate_godot.gd"
-          if ($LASTEXITCODE -ne 0) { throw "Godot gameplay validation failed." }
+          $stdout = Join-Path $env:RUNNER_TEMP "godot-test-stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "godot-test-stderr.log"
+          $arguments = '--headless --path "' + $env:GITHUB_WORKSPACE + '" --script "res://tests/validate_godot.gd"'
+          $process = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $arguments -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Write-Host "Godot gameplay test exit code: $($process.ExitCode)"
+          foreach ($file in @($stdout, $stderr)) {
+            if (Test-Path $file) {
+              Write-Host "========== $file =========="
+              Get-Content $file -Tail 300
+            }
+          }
+          $testErrors = Select-String -Path @($stdout, $stderr) -Pattern "SCRIPT ERROR:|Parse Error:|Failed to load script|ERROR:" -ErrorAction SilentlyContinue
+          if ($testErrors) { $testErrors | ForEach-Object { Write-Host $_.Line }; throw "Godot emitted script/runtime errors during gameplay validation." }
+          if ($process.ExitCode -ne 0) { throw "Godot gameplay validation failed with exit code $($process.ExitCode)." }
 
       - name: Export Windows x64 game
         shell: pwsh
