@@ -71,3 +71,9 @@ func _push_impact(frequency: float, noise_amount: float, duration: float, gain: 
 		var sample := clampf((tone + noise) * envelope * gain, -0.8, 0.8)
 		data[i] = Vector2(sample, sample)
 	playback.push_buffer(data)
+
+func play_sanity_heartbeat(world_position: Vector3) -> void:
+	if stream_player == null or playback == null:
+		return
+	stream_player.global_position = world_position
+	_push_impact(48.0, 0.035, 0.30, 0.16)
