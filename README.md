@@ -50,7 +50,7 @@ Official engine downloads:
 
 The Godot CI workflow imports/parses the project, runs deterministic gameplay tests, exports a Windows x64 executable, performs a headless startup smoke test and uploads the artifact:
 
-`.github/workflows/godot-windows.yml`
+`.github/workflows/windows-release.yml`
 
 Run the local validation suite after importing the project:
 
