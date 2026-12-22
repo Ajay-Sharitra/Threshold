@@ -62,7 +62,6 @@ func _create_materials() -> void:
 	prop_material = _make_material(Color("43474d"))
 	water_material = _make_material(Color(0.12, 0.52, 0.61, 0.68), true)
 	water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_material.albedo_color.a = 0.68
 
 func _make_material(color: Color, glow: bool = false) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
