@@ -245,6 +245,7 @@ func _build_room_dressing(root: Node3D, cell: Vector2i) -> void:
 			water.material_override = water_material
 			water.position = Vector3(x, 0.015, 0)
 			root.add_child(water)
+	_build_biome_architecture(root, cell, biome, rng)
 	_add_ceiling_fixture(root, Vector3(0, ROOM_HEIGHT - 0.10, 0))
 	if rng.randf() > 0.54 and player_ref is PlayerController:
 		var locker := HidingSpot.new()
@@ -264,6 +265,98 @@ func _build_room_dressing(root: Node3D, cell: Vector2i) -> void:
 	# Occasional divider wall creates rooms-within-rooms, while its centre gap remains navigable.
 	if rng.randf() > 0.62:
 		_add_static_box(root, "LowPartition", Vector3(rng.randf_range(-1.0, 1.0), 1.15, rng.randf_range(-2.0, 2.0)), Vector3(5.2, 2.3, 0.22), wall_material)
+
+
+func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng: RandomNumberGenerator) -> void:
+	match biome:
+		"backrooms":
+			# Yellowed cubicle corridors and wall-mounted fluorescent service runs.
+			for side in [-1.0, 1.0]:
+				var x := side * 5.6
+				_add_static_box(root, "CubiclePartition", Vector3(x, 1.05, -2.0), Vector3(0.16, 2.1, 5.0), wall_material)
+				_add_static_box(root, "CubicleReturn", Vector3(x - side * 0.72, 1.05, 0.45), Vector3(1.45, 2.1, 0.16), wall_material)
+				_add_static_box(root, "YellowedWallTrim", Vector3(side * 8.20, 0.85, 0), Vector3(0.11, 0.12, 15.0), trim_material)
+			if rng.randf() > 0.45:
+				_add_static_box(root, "ServiceNoticeBoard", Vector3(-7.35, 2.05, -3.0), Vector3(0.10, 0.85, 1.55), prop_material)
+		"poolrooms":
+			# Repeated tiled pillars, waterline bands and recessed aqueduct bays.
+			for x in [-7.0, 7.0]:
+				for z in [-6.5, 6.5]:
+					_add_static_cylinder(root, "PoolroomColumn", Vector3(x, 2.0, z), 0.42, 4.0, wall_material, 10)
+					_add_static_box(root, "ColumnCapital", Vector3(x, 3.78, z), Vector3(1.08, 0.24, 1.08), trim_material)
+					_add_static_box(root, "ColumnPlinth", Vector3(x, 0.17, z), Vector3(1.0, 0.34, 1.0), trim_material)
+			for side in [-1.0, 1.0]:
+				_add_static_box(root, "AqueductWallBand", Vector3(side * 8.18, 1.25, 0), Vector3(0.12, 0.18, 16.8), trim_material)
+		"school":
+			# Classroom furniture and locker banks stay to the side of the route.
+			for side in [-1.0, 1.0]:
+				var x := side * 6.8
+				for index in range(4):
+					var z := -5.0 + float(index) * 2.8
+					_add_static_box(root, "SchoolLockerBank", Vector3(x, 1.0, z), Vector3(0.72, 2.0, 2.25), prop_material)
+					for door_index in range(3):
+						_add_static_box(root, "LockerDoorSeam", Vector3(x - side * 0.37, 1.0, z - 0.68 + float(door_index) * 0.68), Vector3(0.035, 1.72, 0.025), trim_material)
+			for z in [-3.1, 1.6]:
+				_add_static_box(root, "ClassroomDeskTop", Vector3(-4.7, 0.82, z), Vector3(1.65, 0.13, 0.92), prop_material)
+				for leg_x in [-0.68, 0.68]:
+					_add_static_box(root, "ClassroomDeskLeg", Vector3(-4.7 + leg_x, 0.40, z), Vector3(0.08, 0.8, 0.08), trim_material)
+			_add_static_box(root, "ClassroomBlackboard", Vector3(0, 2.45, -8.18), Vector3(5.2, 1.25, 0.10), trim_material)
+		"house":
+			# Domestic floorplan: couch, low table and kitchen storage.
+			_add_static_box(root, "LivingRoomSofaBase", Vector3(-6.5, 0.42, 1.2), Vector3(3.0, 0.48, 1.15), prop_material)
+			_add_static_box(root, "LivingRoomSofaBack", Vector3(-6.5, 1.08, 1.65), Vector3(3.0, 0.95, 0.25), wall_material)
+			for x in [-7.82, -5.18]:
+				_add_static_box(root, "SofaArm", Vector3(x, 0.82, 1.2), Vector3(0.34, 0.8, 1.15), trim_material)
+			_add_static_box(root, "CoffeeTable", Vector3(-5.2, 0.52, -1.0), Vector3(1.65, 0.14, 0.85), trim_material)
+			_add_static_box(root, "KitchenCabinetLower", Vector3(7.0, 0.72, -2.8), Vector3(1.5, 1.4, 2.5), prop_material)
+			_add_static_box(root, "KitchenCounter", Vector3(6.96, 1.48, -2.8), Vector3(1.62, 0.13, 2.65), wall_material)
+			_add_static_box(root, "KitchenUpperCabinet", Vector3(7.0, 2.55, -2.8), Vector3(0.72, 1.15, 2.5), prop_material)
+		"mall":
+			# Shopfronts, display windows and benches establish the concourse.
+			for side in [-1.0, 1.0]:
+				var x := side * 8.05
+				_add_static_box(root, "StorefrontHeader", Vector3(x, 3.0, 0), Vector3(0.25, 0.42, 12.5), trim_material)
+				for z in [-5.6, -1.9, 1.9, 5.6]:
+					_add_static_box(root, "StorefrontMullion", Vector3(x, 1.85, z), Vector3(0.26, 3.3, 0.20), prop_material)
+					_add_static_box(root, "DisplayWindow", Vector3(x - side * 0.10, 1.9, z + 1.75), Vector3(0.045, 2.5, 3.25), water_material)
+				_add_static_box(root, "ShopSignPanel", Vector3(x - side * 0.18, 3.35, 0), Vector3(0.08, 0.48, 3.4), trim_material)
+			for z in [-2.9, 3.2]:
+				_add_static_box(root, "ConcourseBenchSeat", Vector3(5.7, 0.56, z), Vector3(2.2, 0.15, 0.62), trim_material)
+				for x in [4.8, 6.6]:
+					_add_static_box(root, "ConcourseBenchLeg", Vector3(x, 0.28, z), Vector3(0.10, 0.56, 0.55), prop_material)
+		"neural":
+			# Organic containment pylons and suspended cable trunks frame the core.
+			for side in [-1.0, 1.0]:
+				for z in [-6.0, 0.0, 6.0]:
+					_add_static_cylinder(root, "NeuralContainmentPylon", Vector3(side * 7.5, 2.1, z), 0.34, 4.2, trim_material, 7)
+					_add_static_box(root, "PylonBase", Vector3(side * 7.5, 0.18, z), Vector3(1.0, 0.36, 1.0), prop_material)
+					_add_static_box(root, "PylonCrown", Vector3(side * 7.5, 3.9, z), Vector3(0.88, 0.28, 0.88), wall_material)
+			for z in [-4.5, 4.5]:
+				_add_static_box(root, "NeuralCableTrunk", Vector3(0, 3.25, z), Vector3(9.5, 0.15, 0.18), trim_material)
+
+func _add_static_cylinder(parent: Node3D, label: String, position: Vector3, radius: float, height: float, material: Material, segments: int = 8) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = label
+	body.position = position
+	body.collision_layer = 1
+	body.collision_mask = 1
+	var mesh := MeshInstance3D.new()
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = radius
+	cylinder.bottom_radius = radius
+	cylinder.height = height
+	cylinder.radial_segments = segments
+	mesh.mesh = cylinder
+	mesh.material_override = material
+	body.add_child(mesh)
+	var collision := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = height
+	collision.shape = shape
+	body.add_child(collision)
+	parent.add_child(body)
+	return body
 
 func _add_ceiling_fixture(root: Node3D, position: Vector3) -> void:
 	_add_static_box(root, "FluorescentHousing", position, Vector3(3.0, 0.12, 0.48), trim_material)
