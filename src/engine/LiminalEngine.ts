@@ -61,7 +61,7 @@ import {
 import { getFloorSurfaceForBiome, RigidBodyState } from './physicsWorld';
 import { SectorBlueprint } from './sectorBlueprint';
 import { PlayerPushArmsRig, ShoppingCartController } from './shoppingCartSystem';
-import { createMaterialLibrary, MaterialLibrary } from './textures';
+import { createMaterialLibrary, MaterialLibrary, setPSXRenderResolution } from './textures';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
 import { AtmosphericLightingRig } from './lighting';
 import { VhsCamcorderShader } from './vhsShader';
@@ -370,6 +370,7 @@ export class LiminalEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
+    setPSXRenderResolution(width, height);
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, width / Math.max(1, height), 0.12, 95);
     this.camera.position.copy(this.playerPos);
     this.camera.add(this.pushArms.root);
@@ -2870,6 +2871,7 @@ export class LiminalEngine {
     if (this.disposed) return;
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
+    setPSXRenderResolution(width, height);
 
     this.camera.aspect = width / Math.max(1, height);
     this.camera.updateProjectionMatrix();
