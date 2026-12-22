@@ -188,7 +188,7 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Abandoned Institutional Wing',
     biome: 'school',
     briefing:
-      'Tune the classroom PA carrier, recover the teacher's microcassette, and restore the west wing backup fuse to unlock the North Exit.',
+      "Tune the classroom PA carrier, recover the teacher's microcassette, and restore the west wing backup fuse to unlock the North Exit.",
     objectiveNoun: 'School Task',
     objectivePlural: 'School Tasks',
     actionVerb: 'Complete',
@@ -272,7 +272,7 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Counter-Engineered Neural Labyrinth',
     biome: 'neural',
     briefing:
-      'Sever the central neural core tether, raise the containment shutter, and tune the corrupted PA command channel to break the AI's hold and escape.',
+      "Sever the central neural core tether, raise the containment shutter, and tune the corrupted PA command channel to break the AI's hold and escape.",
     objectiveNoun: 'Containment Task',
     objectivePlural: 'Containment Tasks',
     actionVerb: 'Complete',
