@@ -5,7 +5,13 @@ var world: WorldStreamer
 var predator: PredatorController
 var hud: HUDController
 var audio_director: AudioDirector
-var _paused: bool = false
+var menu: MenuController
+var _game_active: bool = false
+var _pause_menu_open: bool = false
+var _mouse_sensitivity: float = 0.0021
+var _master_volume: float = 0.78
+var _resolution_index: int = 0
+const SETTINGS_PATH := "user://threshold_settings.cfg"
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -16,10 +22,12 @@ func _ready() -> void:
 	player = PlayerController.new()
 	player.name = "Player"
 	player.position = Vector3(0, 0.1, 0)
+	player.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(player)
 
 	world = WorldStreamer.new()
 	world.name = "StreamedBackrooms"
+	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
 	world.objective_spawned.connect(_on_objective_spawned)
 	world.exit_spawned.connect(_on_exit_spawned)
@@ -28,16 +36,19 @@ func _ready() -> void:
 
 	audio_director = AudioDirector.new()
 	audio_director.name = "AudioDirector"
+	audio_director.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(audio_director)
 
 	predator = PredatorController.new()
 	predator.name = "ThePredator"
 	predator.position = Vector3(12.0, 0.0, -18.0)
+	predator.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(predator)
 	predator.configure(player, world, CampaignState.current_chapter)
 
 	hud = HUDController.new()
 	hud.name = "HUD"
+	hud.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(hud)
 	hud.set_chapter(CampaignData.get_chapter(CampaignState.current_chapter))
 
@@ -52,6 +63,118 @@ func _ready() -> void:
 	hud.set_status(String(CampaignData.get_chapter(CampaignState.current_chapter).briefing), 8.0)
 
 	_add_psx_post_process()
+	_load_settings()
+	_setup_menu()
+	get_tree().paused = true
+	hud.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _setup_menu() -> void:
+	menu = MenuController.new()
+	menu.name = "MenuController"
+	menu.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(menu)
+	menu.apply_settings(_mouse_sensitivity, _master_volume, _resolution_index)
+	menu.continue_requested.connect(_on_continue_requested)
+	menu.new_game_requested.connect(_on_new_game_requested)
+	menu.chapter_requested.connect(_on_chapter_selected)
+	menu.resume_requested.connect(_resume_game)
+	menu.restart_requested.connect(_restart_current_chapter)
+	menu.main_menu_requested.connect(_return_to_title)
+	menu.settings_changed.connect(_apply_settings)
+	menu.quit_requested.connect(func(): get_tree().quit())
+	menu.show_main_menu(CampaignState.current_chapter, CampaignState.highest_unlocked_chapter)
+
+func _load_settings() -> void:
+	var config := ConfigFile.new()
+	if config.load(SETTINGS_PATH) == OK:
+		_mouse_sensitivity = clampf(float(config.get_value("controls", "mouse_sensitivity", 0.0021)), 0.0008, 0.0060)
+		_master_volume = clampf(float(config.get_value("audio", "master_volume", 0.78)), 0.0, 1.0)
+		_resolution_index = clampi(int(config.get_value("display", "resolution_index", 0)), 0, MenuController.RESOLUTIONS.size() - 1)
+	if player:
+		player.mouse_sensitivity = _mouse_sensitivity
+	_apply_settings(_mouse_sensitivity, _master_volume, _resolution_index)
+
+func _apply_settings(mouse_sensitivity: float, master_volume: float, resolution_index: int) -> void:
+	_mouse_sensitivity = clampf(mouse_sensitivity, 0.0008, 0.0060)
+	_master_volume = clampf(master_volume, 0.0, 1.0)
+	_resolution_index = clampi(resolution_index, 0, MenuController.RESOLUTIONS.size() - 1)
+	if player:
+		player.mouse_sensitivity = _mouse_sensitivity
+	var master_bus := AudioServer.get_bus_index("Master")
+	if master_bus >= 0:
+		AudioServer.set_bus_volume_db(master_bus, -80.0 if _master_volume <= 0.001 else linear_to_db(_master_volume))
+	if get_window():
+		get_window().size = MenuController.RESOLUTIONS[_resolution_index]
+	var config := ConfigFile.new()
+	config.set_value("controls", "mouse_sensitivity", _mouse_sensitivity)
+	config.set_value("audio", "master_volume", _master_volume)
+	config.set_value("display", "resolution_index", _resolution_index)
+	config.save(SETTINGS_PATH)
+
+func _on_continue_requested() -> void:
+	_enter_game()
+
+func _on_new_game_requested() -> void:
+	CampaignState.begin_new_game()
+	_prepare_chapter(0)
+	_enter_game()
+
+func _on_chapter_selected(chapter_index: int) -> void:
+	CampaignState.start_chapter(chapter_index)
+	_prepare_chapter(chapter_index)
+	_enter_game()
+
+func _prepare_chapter(chapter_index: int) -> void:
+	player.set_hidden(false)
+	player.current_hiding_spot = null
+	player.global_position = Vector3(0, 0.1, 0)
+	player.velocity = Vector3.ZERO
+	player.stamina = 100.0
+	world.set_chapter(chapter_index)
+	predator.reset_to_patrol(Vector3(12.0, 0.0, -18.0))
+	hud.set_chapter(CampaignData.get_chapter(chapter_index))
+	hud.set_status(String(CampaignData.get_chapter(chapter_index).briefing), 8.0)
+
+func _enter_game() -> void:
+	_game_active = true
+	_pause_menu_open = false
+	get_tree().paused = false
+	menu.hide_menu()
+	hud.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _resume_game() -> void:
+	if not _game_active:
+		_enter_game()
+		return
+	_pause_menu_open = false
+	get_tree().paused = false
+	menu.hide_menu()
+	hud.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _restart_current_chapter() -> void:
+	CampaignState.start_chapter(CampaignState.current_chapter)
+	_prepare_chapter(CampaignState.current_chapter)
+	_enter_game()
+
+func _return_to_title() -> void:
+	_game_active = false
+	_pause_menu_open = false
+	get_tree().paused = true
+	hud.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	menu.show_main_menu(CampaignState.current_chapter, CampaignState.highest_unlocked_chapter)
+
+func _open_pause_menu() -> void:
+	if not _game_active or _pause_menu_open:
+		return
+	_pause_menu_open = true
+	get_tree().paused = true
+	hud.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	menu.show_pause_menu(CampaignState.current_chapter, CampaignState.highest_unlocked_chapter)
 
 func _setup_input_map() -> void:
 	_bind_key("move_forward", KEY_W)
@@ -116,11 +239,14 @@ func _add_psx_post_process() -> void:
 	add_child(layer)
 
 func _process(_delta: float) -> void:
-	if hud:
+	if _game_active and not get_tree().paused and hud:
 		var chapter: Dictionary = CampaignData.get_chapter(CampaignState.current_chapter)
 		hud.set_metrics(player.noise_value, player.stamina, CampaignState.completed_count(), chapter.objectives.size())
 	if Input.is_action_just_pressed("pause"):
-		_toggle_pause()
+		if _pause_menu_open:
+			_resume_game()
+		else:
+			_open_pause_menu()
 
 func _on_player_noise(source_position: Vector3, loudness: float, _radius: float, surface: String) -> void:
 	audio_director.play_footstep(surface, loudness, source_position)
@@ -173,11 +299,4 @@ func _on_player_caught() -> void:
 	audio_director.play_predator_cue(player.global_position)
 
 func _toggle_pause() -> void:
-	_paused = not _paused
-	get_tree().paused = _paused
-	if _paused:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		hud.set_status("PAUSED - PRESS ESC TO RESUME", 999.0)
-	else:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		hud.set_status("RESUMED", 1.5)
+	_open_pause_menu()
