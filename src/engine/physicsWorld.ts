@@ -172,6 +172,7 @@ export interface PhysicsWorldStats {
   sleepingBodies: number;
   subStepsLastFrame: number;
   lastStepMs: number;
+  staticColliderChecksLastFrame: number;
 }
 
 const GRAVITY = -18.5;
@@ -197,8 +198,39 @@ export class UnifiedPhysicsWorld {
   private accumulator = 0;
   private lastSubSteps = 0;
   private lastStepMs = 0;
+  private staticColliderChecksLastFrame = 0;
   private spatialGrid = new Map<string, RigidBodyState[]>();
+  private readonly spatialBucketPool: RigidBodyState[][] = [];
   private readonly gridCellSize = 4.0;
+  private readonly staticGridCellSize = 8.0;
+  private staticColliderSource: WallCollider[] | null = null;
+  private readonly staticColliderGrid = new Map<string, WallCollider[]>();
+  private readonly staticColliderCandidates = new Set<WallCollider>();
+  private readonly reusableStepEvents: PhysicsStepEvent[] = [];
+
+  private rebuildStaticColliderIndex(colliders: WallCollider[]): void {
+    this.staticColliderGrid.clear();
+    this.staticColliderSource = colliders;
+    const size = this.staticGridCellSize;
+
+    for (const collider of colliders) {
+      const minX = Math.floor(collider.minX / size);
+      const maxX = Math.floor(collider.maxX / size);
+      const minZ = Math.floor(collider.minZ / size);
+      const maxZ = Math.floor(collider.maxZ / size);
+      for (let gx = minX; gx <= maxX; gx++) {
+        for (let gz = minZ; gz <= maxZ; gz++) {
+          const key = `${gx},${gz}`;
+          let bucket = this.staticColliderGrid.get(key);
+          if (!bucket) {
+            bucket = [];
+            this.staticColliderGrid.set(key, bucket);
+          }
+          bucket.push(collider);
+        }
+      }
+    }
+  }
 
   public addDynamicBody(opts: {
     id: string;
@@ -310,6 +342,7 @@ export class UnifiedPhysicsWorld {
       sleepingBodies: sleeping,
       subStepsLastFrame: this.lastSubSteps,
       lastStepMs: this.lastStepMs,
+      staticColliderChecksLastFrame: this.staticColliderChecksLastFrame,
     };
   }
 
@@ -323,13 +356,20 @@ export class UnifiedPhysicsWorld {
     floorSurface: FloorSurfaceProperties,
   ): PhysicsStepEvent[] {
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (staticColliders !== this.staticColliderSource) {
+      this.rebuildStaticColliderIndex(staticColliders);
+    }
+    this.staticColliderChecksLastFrame = 0;
     const clampedDt = Math.min(0.1, Math.max(0, frameDt));
     this.accumulator += clampedDt;
 
-    const events: PhysicsStepEvent[] = [];
+    // The engine consumes these events synchronously before the next frame.
+    // Reusing the array avoids one short-lived allocation on every render frame.
+    const events = this.reusableStepEvents;
+    events.length = 0;
     let steps = 0;
     while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
-      this.stepFixed(FIXED_DT, staticColliders, getFloorY, floorSurface, events);
+      this.stepFixed(FIXED_DT, getFloorY, floorSurface, events);
       this.accumulator -= FIXED_DT;
       steps++;
     }
@@ -345,12 +385,15 @@ export class UnifiedPhysicsWorld {
 
   private stepFixed(
     dt: number,
-    staticColliders: WallCollider[],
     getFloorY: (x: number, z: number, currentY: number) => number,
     floorSurface: FloorSurfaceProperties,
     events: PhysicsStepEvent[],
   ): void {
-    // Rebuild spatial hash for awake & dynamic bodies
+    // Reuse dynamic spatial-hash buckets between fixed substeps.
+    for (const bucket of this.spatialGrid.values()) {
+      bucket.length = 0;
+      this.spatialBucketPool.push(bucket);
+    }
     this.spatialGrid.clear();
     for (const body of this.bodies.values()) {
       if (body.heldByPlayer || body.carriedInCartId) continue;
@@ -359,7 +402,7 @@ export class UnifiedPhysicsWorld {
       const key = `${gx},${gz}`;
       let list = this.spatialGrid.get(key);
       if (!list) {
-        list = [];
+        list = this.spatialBucketPool.pop() ?? [];
         this.spatialGrid.set(key, list);
       }
       list.push(body);
@@ -447,9 +490,24 @@ export class UnifiedPhysicsWorld {
           body.grounded = false;
         }
 
-        // Static wall / shelf / furniture AABB collision response
-        for (let i = 0; i < staticColliders.length; i++) {
-          const c = staticColliders[i];
+        // Static wall / shelf / furniture AABB collision response.
+        // Query only spatial buckets touched by this body's current XZ bounds rather
+        // than testing every wall in every streamed room on every substep.
+        this.staticColliderCandidates.clear();
+        const minGX = Math.floor((body.position.x - radius) / this.staticGridCellSize);
+        const maxGX = Math.floor((body.position.x + radius) / this.staticGridCellSize);
+        const minGZ = Math.floor((body.position.z - radius) / this.staticGridCellSize);
+        const maxGZ = Math.floor((body.position.z + radius) / this.staticGridCellSize);
+        for (let gx = minGX; gx <= maxGX; gx++) {
+          for (let gz = minGZ; gz <= maxGZ; gz++) {
+            const bucket = this.staticColliderGrid.get(`${gx},${gz}`);
+            if (bucket) {
+              for (const collider of bucket) this.staticColliderCandidates.add(collider);
+            }
+          }
+        }
+        for (const c of this.staticColliderCandidates) {
+          this.staticColliderChecksLastFrame++;
           if (c.minY !== undefined && body.position.y + body.halfExtents.y * 2 < c.minY) continue;
           if (c.maxY !== undefined && body.position.y > c.maxY) continue;
 
