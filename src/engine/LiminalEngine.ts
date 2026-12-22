@@ -37,8 +37,8 @@ import {
   ViewportRect,
 } from './types';
 import { DynamicNavObstacle } from './navigationMesh';
-import { CAMPAIGN_CHAPTERS } from './gameCampaign';
-import type { ChapterObjectiveMechanic } from './gameCampaign';
+import { CAMPAIGN_CHAPTERS, CHAPTER_OBJECTIVE_STEPS } from './gameCampaign';
+import type { CampaignObjectiveInput } from './gameCampaign';
 import {
   DEFAULT_CUSTOM_NIGHTMARE,
   DESCENT_BIOME_SEQUENCE,
@@ -85,15 +85,6 @@ const _holdPos = new THREE.Vector3();
 const EYE_HEIGHT = 1.66;
 const BASE_FOV = 72;
 
-const CAMPAIGN_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly string[]> = {
-  circuit_breaker: ['Seat the backup fuse', 'Pull the breaker handle'],
-  pressure_valve: ['Crack the bypass valve', 'Turn the pressure wheel', 'Settle the gauge at the green mark'],
-  pa_override: ['Tune the carrier frequency', 'Route the classroom circuit', 'Confirm the PA broadcast'],
-  memory_tape: ['Release the cassette latch', 'Recover the memory tape'],
-  shutter_panel: ['Unlock the shutter rail', 'Raise the shutter gate', 'Lock the service access'],
-  neural_anchor: ['Expose the containment core', 'Sever the neural tether'],
-};
-
 function detectSoftwareWebGL(): boolean {
   const probeCanvas = document.createElement('canvas');
   const gl = probeCanvas.getContext('webgl2');
@@ -129,16 +120,18 @@ function qualityToMaxDpr(quality: GraphicsQuality): number {
   const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   switch (quality) {
     case 'low':
-      return 0.85;
+      return Math.min(nativeDpr, 0.85);
     case 'medium':
-      return Math.min(nativeDpr, 1.1);
+      return Math.min(nativeDpr, 1.0);
+    case 'high':
+      return Math.min(nativeDpr, 1.15);
     case 'cinematic':
     case 'ultra':
-      return Math.min(nativeDpr, 1.75);
+      return Math.min(nativeDpr, 1.35);
     case 'custom':
-      return Math.min(nativeDpr, 1.5);
+      return Math.min(nativeDpr, 1.05);
     default:
-      return Math.min(nativeDpr, 1.4);
+      return Math.min(nativeDpr, 1.0);
   }
 }
 
@@ -326,6 +319,11 @@ export class LiminalEngine {
 
   // Input state
   private readonly keys = new Set<string>();
+  private readonly dynamicObstacleScratch: DynamicNavObstacle[] = [];
+  private readonly barricadedDoorScratch = new Set<string>();
+  private readonly physicsEventPosition = new THREE.Vector3();
+  private readonly manipulationPosition = new THREE.Vector3();
+  private readonly directorCuePosition = new THREE.Vector3();
   private pointerLocked = false;
   private isDragging = false;
   private lastDragX = 0;
@@ -564,7 +562,10 @@ export class LiminalEngine {
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     // Keep the 3D scene render target at 240 virtual scanlines. The final shader
     // pass upscales that buffer to the native Electron/browser drawing buffer.
-    return THREE.MathUtils.clamp(240 / height, 0.2, 1.0);
+    const drsRatio = this.maxRenderScale > 0.001
+      ? THREE.MathUtils.clamp(this.currentRenderScale / this.maxRenderScale, 0.55, 1.0)
+      : 1.0;
+    return THREE.MathUtils.clamp((240 / height) * drsRatio, 0.16, 1.0);
   }
 
   /**
@@ -2126,7 +2127,125 @@ export class LiminalEngine {
     this.audio.updateCartRollingAudio(false, 0, 1, 0, this.elapsed);
   }
 
-  public interact(): void {
+  private handleObjectiveInput(code: string): boolean {
+    const item = this.currentInteractable;
+    if (this.gameState !== 'playing' || !item || item.kind !== 'objective_relay' || !item.objectiveId) {
+      return false;
+    }
+
+    let input: 'left' | 'right' | 'forward' | null = null;
+    switch (code) {
+      case 'KeyA':
+      case 'ArrowLeft':
+        input = 'left';
+        break;
+      case 'KeyD':
+      case 'ArrowRight':
+        input = 'right';
+        break;
+      case 'KeyW':
+      case 'ArrowUp':
+        input = 'forward';
+        break;
+      default:
+        return false;
+    }
+
+    const chapter = this.world.getCurrentChapter();
+    const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
+    const mechanic = slot?.mechanic ?? 'circuit_breaker';
+    const step = CHAPTER_OBJECTIVE_STEPS[mechanic][Math.max(0, item.objectiveStep ?? 0)];
+    if (!step || step.input !== input) return false;
+
+    this.performCampaignObjectiveAction(item, input);
+    return true;
+  }
+
+  private performCampaignObjectiveAction(
+    item: InteractableItem,
+    input: CampaignObjectiveInput,
+  ): void {
+    if (!item.objectiveId) return;
+    const chapter = this.world.getCurrentChapter();
+    const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
+    const mechanic = slot?.mechanic ?? 'circuit_breaker';
+    const steps = CHAPTER_OBJECTIVE_STEPS[mechanic];
+    const stepIndex = Math.max(0, item.objectiveStep ?? 0);
+    const step = steps[stepIndex];
+    if (!step) return;
+
+    if (step.input !== input) {
+      this.showInspectMessage(`CONTROL REQUIRED · ${step.label}`, 2.6, false);
+      this.emitHud();
+      return;
+    }
+
+    const required = Math.max(1, step.repetitions ?? 1);
+    const progress = Math.min(required, (item.objectiveActionProgress ?? 0) + 1);
+    if (progress < required) {
+      item.objectiveActionProgress = progress;
+      item.prompt = `${step.label} · ${progress}/${required}`;
+      this.world.advanceObjectiveMechanism(
+        item.objectiveId,
+        mechanic,
+        stepIndex + progress / required,
+        steps.length,
+      );
+      this.audio.playObjectiveMechanic(item.position, mechanic, stepIndex + progress / required, steps.length, false);
+      this.showInspectMessage(`${step.label.toUpperCase()} · ${progress}/${required}`, 3.0, false);
+      this.emitHud();
+      return;
+    }
+
+    item.objectiveActionProgress = 0;
+    const nextStep = stepIndex + 1;
+    item.objectiveStep = nextStep;
+    this.world.advanceObjectiveMechanism(item.objectiveId, mechanic, nextStep, steps.length);
+    this.audio.playObjectiveMechanic(item.position, mechanic, nextStep, steps.length, false);
+
+    if (nextStep < steps.length) {
+      item.prompt = steps[nextStep].label;
+      this.showInspectMessage(`${step.label.toUpperCase()} · NEXT: ${steps[nextStep].label}.`, 5.0, false);
+      this.emitHud();
+      return;
+    }
+
+    const result = this.world.activateObjective(item.objectiveId);
+    if (!result.newlyActivated) return;
+    item.objectiveStep = 0;
+    item.objectiveActionProgress = 0;
+    this.audio.playObjectiveMechanic(item.position, mechanic, steps.length, steps.length, true);
+    this.composure = Math.min(100, this.composure + 18);
+    this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
+    this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
+
+    if (result.justUnlockedExit) {
+      this.audio.playDoorOpen(item.position);
+      this.showInspectMessage(
+        `ALL ${chapter.objectivePlural.toUpperCase()} COMPLETE · ${chapter.exitDoorName.toUpperCase()} IS NOW UNSEALED!`,
+        7.0,
+        false,
+      );
+      if (this.anomalies.aiPhase >= 1) {
+        this.anomalies.voice.speakWhisper(
+          'The exit is open. Let us see if you reach it before I do.',
+          this.elapsed,
+          { harsh: true, forceInterrupt: true },
+        );
+      }
+    } else {
+      const remaining = result.requiredCount - result.completedCount;
+      this.showInspectMessage(
+        `${chapter.objectiveNoun} complete (${result.completedCount}/${result.requiredCount}) · ${remaining} remaining.`,
+        5.0,
+        false,
+      );
+    }
+    this.currentInteractable = null;
+    this.emitHud();
+  }
+
+  public interact(action: CampaignObjectiveInput = 'interact'): void {
     this.unlockAudio();
     if (this.gameState !== 'playing' || this.activeDoorTransition) return;
 
@@ -2232,73 +2351,9 @@ export class LiminalEngine {
       return;
     }
 
-    // 1. Chapter-specific objective interactions. Each campaign objective now
-    // has a short, authored multi-step operation instead of one generic press.
+    // Campaign tasks use distinct mechanical controls and step sequences.
     if (item.kind === 'objective_relay' && item.objectiveId) {
-      const ch = this.world.getCurrentChapter();
-      const objectiveSlot = ch.objectives.find((objective) => objective.id === item.objectiveId);
-      const mechanic = objectiveSlot?.mechanic ?? 'circuit_breaker';
-      const steps = CAMPAIGN_OBJECTIVE_STEPS[mechanic];
-      const completedSteps = Math.max(0, item.objectiveStep ?? 0);
-
-      if (completedSteps < steps.length - 1) {
-        const completedAction = steps[completedSteps];
-        const nextStep = completedSteps + 1;
-        item.objectiveStep = nextStep;
-        this.world.advanceObjectiveMechanism(
-          item.objectiveId,
-          mechanic,
-          nextStep,
-          steps.length,
-        );
-        this.audio.playObjectiveMechanic(
-          item.position,
-          mechanic,
-          nextStep,
-          steps.length,
-          false,
-        );
-        this.showInspectMessage(
-          `${completedAction.toUpperCase()} · ${nextStep}/${steps.length}. NEXT: ${steps[nextStep]}.`,
-          5.0,
-          false,
-        );
-        this.emitHud();
-        return;
-      }
-
-      const res = this.world.activateObjective(item.objectiveId);
-      if (!res.newlyActivated) return;
-      item.objectiveStep = 0;
-      this.audio.playObjectiveMechanic(item.position, mechanic, steps.length, steps.length, true);
-      this.composure = Math.min(100, this.composure + 18);
-      this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
-      this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
-
-      if (res.justUnlockedExit) {
-        this.audio.playDoorOpen(item.position);
-        this.showInspectMessage(
-          `ALL ${ch.objectivePlural.toUpperCase()} RESTORED · ${ch.exitDoorName.toUpperCase()} IS NOW UNSEALED!`,
-          7.0,
-          false,
-        );
-        if (this.anomalies.aiPhase >= 1) {
-          this.anomalies.voice.speakWhisper(
-            'The exit is open. Let us see if you reach it before I do.',
-            this.elapsed,
-            { harsh: true, forceInterrupt: true },
-          );
-        }
-      } else {
-        const left = res.requiredCount - res.completedCount;
-        this.showInspectMessage(
-          `${ch.objectiveNoun} activated (${res.completedCount}/${res.requiredCount}) · ${left} remaining.`,
-          5.0,
-          false,
-        );
-      }
-      this.currentInteractable = null;
-      this.emitHud();
+      this.performCampaignObjectiveAction(item, action);
       return;
     }
 
@@ -3047,6 +3102,13 @@ export class LiminalEngine {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
     const code = e.code;
 
+    // Objective controls are consumed before movement so A/D/W manipulate the
+    // highlighted machine rather than walking the player away from it.
+    if (this.handleObjectiveInput(code)) {
+      e.preventDefault();
+      return;
+    }
+
     // Part 1/3 Stealth, Physics, Remappable Keybinds & Debug hotkeys (single-trigger on non-repeat)
     const kb = this.settings.keybinds ?? DEFAULT_KEYBINDS;
     if (!e.repeat) {
@@ -3713,7 +3775,8 @@ export class LiminalEngine {
         this.frameId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        // Avoid imposing an 80 ms software-renderer cap after the GPU fence signals.
+        this.frameId = requestAnimationFrame(cb);
       }
     };
     this.frameId = window.setTimeout(poll, 5);
@@ -3960,7 +4023,7 @@ export class LiminalEngine {
           for (let i = 0; i < physEvents.length; i++) {
             const ev = physEvents[i];
             if (ev.impactSpeed > 0.65) {
-              const evPos = new THREE.Vector3(ev.pos.x, ev.pos.y, ev.pos.z);
+              const evPos = this.physicsEventPosition.set(ev.pos.x, ev.pos.y, ev.pos.z);
               const isCartBody = ev.bodyId.startsWith('phys_');
               if (isCartBody) {
                 this.audio.playCartImpact(evPos, Math.min(1, ev.impactSpeed / 3.2));
@@ -4244,7 +4307,8 @@ export class LiminalEngine {
           const lookDot = (_forward.x * toEntityX + _forward.z * toEntityZ) / toLen;
           const crouchNow = this.isCrouching || this.keys.has('ControlLeft');
           const envSnap = this.envSim.getSnapshot();
-          const barricadedCellSet = new Set<string>();
+          const barricadedCellSet = this.barricadedDoorScratch;
+          barricadedCellSet.clear();
           for (const bId of this.envSim.barricadedDoors) {
             barricadedCellSet.add(bId);
           }
@@ -4293,7 +4357,8 @@ export class LiminalEngine {
           }
 
           // Collect Part 1 physical carts as live dynamic obstacles for Predator Multi-Floor NavMesh!
-          const dynamicObstacles: DynamicNavObstacle[] = [];
+          const dynamicObstacles = this.dynamicObstacleScratch;
+          dynamicObstacles.length = 0;
           for (const cart of this.world.carts.values()) {
             dynamicObstacles.push({
               id: cart.id,
@@ -4373,7 +4438,7 @@ export class LiminalEngine {
           // Execute Constrained Predator Environmental Manipulation Actions
           const manip = aiTick.manipulation;
           if (manip.kind !== 'none' && !isObserver) {
-            const mPos = new THREE.Vector3(manip.cellX * CELL_SIZE, this.footY + 1.2, manip.cellZ * CELL_SIZE);
+            const mPos = this.manipulationPosition.set(manip.cellX * CELL_SIZE, this.footY + 1.2, manip.cellZ * CELL_SIZE);
             const mWalls = this.world.countWallsBetween(this.playerPos.x, this.playerPos.z, mPos.x, mPos.z);
             if (manip.kind === 'localized_blackout') {
               this.lighting.triggerLocalizedBlackout(this.elapsed, 4.8);
@@ -4402,7 +4467,7 @@ export class LiminalEngine {
           // Execute Contextual Autonomous World Director Events (Visual / Audio / Architectural / Entity)
           const dirCmd = aiTick.directorCommand;
           if (dirCmd.kind !== 'none' && !isObserver) {
-            const cuePos = new THREE.Vector3(
+            const cuePos = this.directorCuePosition.set(
               dirCmd.targetCellX * CELL_SIZE,
               this.footY + 1.4,
               dirCmd.targetCellZ * CELL_SIZE,
