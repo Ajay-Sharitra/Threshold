@@ -5,11 +5,13 @@ on:
     branches:
       - main
       - "release-candidate/**"
+      - "voice-performance/**"
     tags:
       - "v*"
   pull_request:
     branches:
       - main
+      - "release-candidate/**"
   workflow_dispatch:
 
 permissions:

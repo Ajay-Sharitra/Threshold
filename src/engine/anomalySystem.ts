@@ -249,6 +249,7 @@ export class AnomalyDirector {
     this.memoryVault = new MemoryArtifactAgent();
     this.localLlm = new InbuiltHorrorLlm();
     this.intelligence = new PredatorIntelligenceCore();
+    this.voice.setPersonality(this.intelligence.personality);
     this.nonEuclidean = new NonEuclideanController();
 
     this.brain.onInfiltrationEvent = (biome, erosion01, tauntMessage) => {
@@ -2119,6 +2120,7 @@ export class AnomalyDirector {
     }
     if (cmd.type === 'set_personality') {
       this.intelligence.setPersonality(cmd.personality, true);
+      this.voice.setPersonality(cmd.personality);
       this.pushThought(
         elapsed,
         'override_ok',
