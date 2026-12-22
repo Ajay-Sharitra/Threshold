@@ -4601,7 +4601,8 @@ export class InfiniteLiminalWorld {
         // circulation spine. The three floor chevrons remain visible from the doorway.
         const rx = relDx < 0 ? -2.15 : relDx > 0 ? 2.15 : 0;
         const rz = -1.95;
-        relay.position.set(rx, isPool && isPoolCathedral ? 0.24 : 0, rz);
+        const objectiveFloorY = isPool && isPoolCathedral ? 0.24 : 0;
+        relay.position.set(rx, objectiveFloorY, rz);
         relay.rotation.y = relDx < 0 ? Math.PI * 0.25 : relDx > 0 ? -Math.PI * 0.25 : 0;
         trackDisposable(relay);
         group.add(relay);
@@ -4613,7 +4614,7 @@ export class InfiniteLiminalWorld {
           const objectiveRing = new THREE.Mesh(this.geo.torus, locatorMaterial);
           objectiveRing.rotation.x = Math.PI * 0.5;
           objectiveRing.scale.set(0.78, 0.78, 0.16);
-          objectiveRing.position.set(rx, 0.045, rz);
+          objectiveRing.position.set(rx, objectiveFloorY + 0.045, rz);
           objectiveRing.renderOrder = 2;
           group.add(objectiveRing);
 
@@ -4621,7 +4622,7 @@ export class InfiniteLiminalWorld {
             const chevron = new THREE.Mesh(this.geo.cone, locatorMaterial);
             chevron.scale.set(0.11, 0.22, 0.08);
             chevron.rotation.x = -Math.PI * 0.5;
-            chevron.position.set(rx, 0.045, rz + 0.9 + i * 0.34);
+            chevron.position.set(rx, objectiveFloorY + 0.045, rz + 0.9 + i * 0.34);
             chevron.renderOrder = 2;
             group.add(chevron);
           }
