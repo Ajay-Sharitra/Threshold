@@ -167,6 +167,8 @@ func _physics_process(delta: float) -> void:
 func _can_see_player() -> bool:
 	var to_player := player_ref.global_position + Vector3.UP * 0.9 - (global_position + Vector3.UP * 1.5)
 	var distance := to_player.length()
+	if player_ref.is_hidden and distance > 2.2:
+		return false
 	if distance > float(profile.vision) or distance < 0.01:
 		return false
 	var forward := -global_transform.basis.z
