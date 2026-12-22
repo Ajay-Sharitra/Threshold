@@ -21,9 +21,14 @@ export function consumeCadence(
   const total = safeAccumulator + safeFrameDelta;
   const ready = total + 1e-8 >= period;
 
+  const elapsedPeriods = ready ? Math.max(1, Math.floor((total + 1e-8) / period)) : 0;
+  const remainderSec = ready
+    ? Math.max(0, total - elapsedPeriods * period)
+    : total;
+
   return {
     ready,
     deltaSec: ready ? Math.min(Math.max(period, maxCatchUpSec), total) : 0,
-    remainderSec: ready ? total % period : total,
+    remainderSec,
   };
 }
