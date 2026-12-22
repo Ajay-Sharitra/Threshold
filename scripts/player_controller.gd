@@ -6,6 +6,7 @@ signal objective_prompt_changed(prompt: String)
 signal interaction_feedback(message: String)
 signal stealth_changed(noise: int, stamina: float)
 signal inventory_changed(battery: float, calm_charges: int)
+signal water_state_changed(in_water: bool)
 
 @export var walk_speed: float = 4.2
 @export var sprint_speed: float = 6.8
@@ -33,6 +34,7 @@ var calm_charges: int = 1
 var sanity: float = 100.0
 var _flashlight_before_hide: bool = false
 var _last_surface: String = "carpet"
+var _last_in_water: bool = false
 
 func _ready() -> void:
 	floor_max_angle = deg_to_rad(48.0)
@@ -104,6 +106,14 @@ func _physics_process(delta: float) -> void:
 		inventory_changed.emit(flashlight_battery, calm_charges)
 		return
 
+	var current_surface := "carpet"
+	if world_ref and world_ref.has_method("get_surface_at"):
+		current_surface = String(world_ref.get_surface_at(global_position))
+	var in_water := current_surface == "water"
+	if in_water != _last_in_water:
+		_last_in_water = in_water
+		water_state_changed.emit(in_water)
+
 	var crouching := Input.is_action_pressed("crouch")
 	var wants_sprint := Input.is_action_pressed("sprint") and not crouching and stamina > 1.0
 	var direction_input := Vector2.ZERO
@@ -129,17 +139,22 @@ func _physics_process(delta: float) -> void:
 	var local_direction := Vector3(direction_input.x, 0.0, direction_input.y)
 	var direction := (global_transform.basis * local_direction).normalized()
 	var current_speed := crouch_speed if crouching else sprint_speed if wants_sprint else walk_speed
+	var current_acceleration := acceleration
+	if in_water:
+		# Wading through the Poolrooms side basins is slower and drains sprint stamina faster.
+		current_speed *= 0.72
+		current_acceleration *= 0.68
 	if direction.length_squared() > 0.001:
-		velocity.x = move_toward(velocity.x, direction.x * current_speed, acceleration * delta)
-		velocity.z = move_toward(velocity.z, direction.z * current_speed, acceleration * delta)
+		velocity.x = move_toward(velocity.x, direction.x * current_speed, current_acceleration * delta)
+		velocity.z = move_toward(velocity.z, direction.z * current_speed, current_acceleration * delta)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, acceleration * delta * 1.35)
 		velocity.z = move_toward(velocity.z, 0.0, acceleration * delta * 1.35)
 
 	if wants_sprint and direction.length_squared() > 0.01:
-		stamina = maxf(0.0, stamina - 24.0 * delta)
+		stamina = maxf(0.0, stamina - (30.0 if in_water else 24.0) * delta)
 	else:
-		stamina = minf(100.0, stamina + 15.0 * delta)
+		stamina = minf(100.0, stamina + (9.0 if in_water else 15.0) * delta)
 
 	crouch_blend = move_toward(crouch_blend, 1.0 if crouching else 0.0, delta * 7.0)
 	var head := get_node_or_null("Head") as Node3D
