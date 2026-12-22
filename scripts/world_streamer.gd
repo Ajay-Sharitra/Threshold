@@ -267,21 +267,32 @@ func _build_room_dressing(root: Node3D, cell: Vector2i) -> void:
 		_add_static_box(root, "LowPartition", Vector3(rng.randf_range(-1.0, 1.0), 1.15, rng.randf_range(-2.0, 2.0)), Vector3(5.2, 2.3, 0.22), wall_material)
 
 
+func _is_objective_bay(cell: Vector2i, side: float, local_z: float, clearance: float = 2.3) -> bool:
+	var chapter: Dictionary = CampaignData.get_chapter(chapter_index)
+	for slot in chapter.objectives:
+		if slot.cell != cell:
+			continue
+		var objective_side := -1.0 if cell.x <= 0 else 1.0
+		if signf(side) == objective_side and absf(local_z + 5.4) < clearance:
+			return true
+	return false
+
 func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng: RandomNumberGenerator) -> void:
 	match biome:
 		"backrooms":
 			# Yellowed cubicle corridors and wall-mounted fluorescent service runs.
 			for side in [-1.0, 1.0]:
 				var x := side * 5.6
-				_add_static_box(root, "CubiclePartition", Vector3(x, 1.05, -2.0), Vector3(0.16, 2.1, 5.0), wall_material)
-				_add_static_box(root, "CubicleReturn", Vector3(x - side * 0.72, 1.05, 0.45), Vector3(1.45, 2.1, 0.16), wall_material)
+				if not _is_objective_bay(cell, side, -2.0, 2.4):
+					_add_static_box(root, "CubiclePartition", Vector3(x, 1.05, -2.0), Vector3(0.16, 2.1, 5.0), wall_material)
+					_add_static_box(root, "CubicleReturn", Vector3(x - side * 0.72, 1.05, 0.45), Vector3(1.45, 2.1, 0.16), wall_material)
 				_add_static_box(root, "YellowedWallTrim", Vector3(side * 8.20, 0.85, 0), Vector3(0.11, 0.12, 15.0), trim_material)
 			if rng.randf() > 0.45:
 				_add_static_box(root, "ServiceNoticeBoard", Vector3(-7.35, 2.05, -3.0), Vector3(0.10, 0.85, 1.55), prop_material)
 		"poolrooms":
 			# Repeated tiled pillars, waterline bands and recessed aqueduct bays.
-			for x in [-7.0, 7.0]:
-				for z in [-6.5, 6.5]:
+			for x in [-8.0, 8.0]:
+				for z in [-7.2, 7.2]:
 					_add_static_cylinder(root, "PoolroomColumn", Vector3(x, 2.0, z), 0.42, 4.0, wall_material, 10)
 					_add_static_box(root, "ColumnCapital", Vector3(x, 3.78, z), Vector3(1.08, 0.24, 1.08), trim_material)
 					_add_static_box(root, "ColumnPlinth", Vector3(x, 0.17, z), Vector3(1.0, 0.34, 1.0), trim_material)
@@ -293,6 +304,8 @@ func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng:
 				var x := side * 6.8
 				for index in range(4):
 					var z := -5.0 + float(index) * 2.8
+					if _is_objective_bay(cell, side, z, 2.4):
+						continue
 					_add_static_box(root, "SchoolLockerBank", Vector3(x, 1.0, z), Vector3(0.72, 2.0, 2.25), prop_material)
 					for door_index in range(3):
 						_add_static_box(root, "LockerDoorSeam", Vector3(x - side * 0.37, 1.0, z - 0.68 + float(door_index) * 0.68), Vector3(0.035, 1.72, 0.025), trim_material)
@@ -317,6 +330,8 @@ func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng:
 				var x := side * 8.05
 				_add_static_box(root, "StorefrontHeader", Vector3(x, 3.0, 0), Vector3(0.25, 0.42, 12.5), trim_material)
 				for z in [-5.6, -1.9, 1.9, 5.6]:
+					if _is_objective_bay(cell, side, z, 2.4):
+						continue
 					_add_static_box(root, "StorefrontMullion", Vector3(x, 1.85, z), Vector3(0.26, 3.3, 0.20), prop_material)
 					_add_static_box(root, "DisplayWindow", Vector3(x - side * 0.10, 1.9, z + 1.75), Vector3(0.045, 2.5, 3.25), water_material)
 				_add_static_box(root, "ShopSignPanel", Vector3(x - side * 0.18, 3.35, 0), Vector3(0.08, 0.48, 3.4), trim_material)
@@ -328,6 +343,8 @@ func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng:
 			# Organic containment pylons and suspended cable trunks frame the core.
 			for side in [-1.0, 1.0]:
 				for z in [-6.0, 0.0, 6.0]:
+					if _is_objective_bay(cell, side, z, 2.4):
+						continue
 					_add_static_cylinder(root, "NeuralContainmentPylon", Vector3(side * 7.5, 2.1, z), 0.34, 4.2, trim_material, 7)
 					_add_static_box(root, "PylonBase", Vector3(side * 7.5, 0.18, z), Vector3(1.0, 0.36, 1.0), prop_material)
 					_add_static_box(root, "PylonCrown", Vector3(side * 7.5, 3.9, z), Vector3(0.88, 0.28, 0.88), wall_material)
