@@ -75,10 +75,10 @@ const INITIAL_SETTINGS: EngineSettings = {
   autoWalk: false,
   godMode: true,
   resolutionPreset: 'native',
-  renderScalePct: 100,
+  renderScalePct: 90,
   displayMode: 'windowed',
-  graphicsQuality: 'high',
-  shadowsEnabled: true,
+  graphicsQuality: 'medium',
+  shadowsEnabled: false,
   adaptiveDrs: true,
   showFpsCounter: false,
   fov: 72,
@@ -1042,7 +1042,7 @@ export default function App() {
         if (hudRef.current.activeLoreDoc) {
           engineRef.current?.dismissLoreOverlay();
         } else {
-          engineRef.current?.interact();
+          engineRef.current?.interact(e.code === 'Space' ? 'confirm' : 'interact');
         }
       } else if (e.code === kb.mission) {
         setMissionDebuggerOpen((prev) => !prev);
