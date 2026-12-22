@@ -77,7 +77,7 @@ export const GRAPHICS_PRESET_PROFILES: Record<
 > = {
   cinematic: {
     label: 'Cinematic',
-    summary: 'ACES filmic grading, full dynamic shadows, bloom, adaptive exposure & 110% scale.',
+    summary: 'Highest-quality PSX geometry, full texture detail, vertex snapping and optional legacy shadows.',
     shadowsEnabled: true,
     renderScalePct: 110,
     exposure: 1.08,
@@ -91,7 +91,7 @@ export const GRAPHICS_PRESET_PROFILES: Record<
   },
   ultra: {
     label: 'Cinematic',
-    summary: 'Maximum fidelity shadows, lighting, bloom and filmic optics.',
+    summary: 'Maximum PSX output quality with the full virtual pixel grid and texture detail.',
     shadowsEnabled: true,
     renderScalePct: 110,
     exposure: 1.08,
@@ -105,7 +105,7 @@ export const GRAPHICS_PRESET_PROFILES: Record<
   },
   high: {
     label: 'High',
-    summary: 'Detailed PBR lighting, soft shadows, calibrated optics at native 100% scale.',
+    summary: 'Balanced PSX rendering with full-resolution output scaling and optional legacy shadows.',
     shadowsEnabled: true,
     renderScalePct: 100,
     exposure: 1.04,
@@ -119,7 +119,7 @@ export const GRAPHICS_PRESET_PROFILES: Record<
   },
   medium: {
     label: 'Medium',
-    summary: 'Balanced dynamic lighting, crisp geometry and light post-processing (90% scale).',
+    summary: 'Reduced render scale and shadow cost while retaining PSX palette, texture and vertex treatment.',
     shadowsEnabled: true,
     renderScalePct: 90,
     exposure: 1.02,
@@ -133,7 +133,7 @@ export const GRAPHICS_PRESET_PROFILES: Record<
   },
   low: {
     label: 'Low',
-    summary: 'Performance priority: reduced shadows and minimal post-processing (75% scale).',
+    summary: 'Performance-first PSX rendering with reduced output scale and disabled dynamic shadows.',
     shadowsEnabled: false,
     renderScalePct: 75,
     exposure: 1.0,
