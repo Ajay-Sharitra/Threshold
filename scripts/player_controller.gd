@@ -93,17 +93,17 @@ func _physics_process(delta: float) -> void:
 
 	if focused_interactable != null and is_instance_valid(focused_interactable):
 		if Input.is_action_just_pressed("interact") and focused_interactable.has_method("try_input"):
-			focused_interactable.try_input("interact")
-		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("confirm"):
-			focused_interactable.try_input("confirm")
-		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("move_left"):
-			focused_interactable.try_input("left")
+			focused_interactable.call("try_input", "interact")
+		elif focused_objective != null and Input.is_action_just_pressed("confirm"):
+			focused_objective.try_input("confirm")
+		elif focused_objective != null and Input.is_action_just_pressed("move_left"):
+			focused_objective.try_input("left")
 			captured_direction = true
-		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("move_right"):
-			focused_interactable.try_input("right")
+		elif focused_objective != null and Input.is_action_just_pressed("move_right"):
+			focused_objective.try_input("right")
 			captured_direction = true
-		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("move_forward"):
-			focused_interactable.try_input("forward")
+		elif focused_objective != null and Input.is_action_just_pressed("move_forward"):
+			focused_objective.try_input("forward")
 			captured_direction = true
 
 	if not captured_direction:
@@ -135,6 +135,7 @@ func _physics_process(delta: float) -> void:
 		_step_noise(delta, wants_sprint, crouching, direction.length())
 	else:
 		step_timer = maxf(0.0, step_timer - delta)
+		noise_value = mini(noise_value, 5) if not is_hidden else 2
 
 	if Input.is_action_just_pressed("flashlight"):
 		flashlight.visible = not flashlight.visible
