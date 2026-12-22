@@ -2250,7 +2250,13 @@ export class LiminalEngine {
           nextStep,
           steps.length,
         );
-        this.audio.playSpatialStinger(item.position, 'flicker');
+        this.audio.playObjectiveMechanic(
+          item.position,
+          mechanic,
+          nextStep,
+          steps.length,
+          false,
+        );
         this.showInspectMessage(
           `${completedAction.toUpperCase()} · ${nextStep}/${steps.length}. NEXT: ${steps[nextStep]}.`,
           5.0,
@@ -2263,7 +2269,7 @@ export class LiminalEngine {
       const res = this.world.activateObjective(item.objectiveId);
       if (!res.newlyActivated) return;
       item.objectiveStep = 0;
-      this.audio.playSpatialStinger(item.position, 'flicker');
+      this.audio.playObjectiveMechanic(item.position, mechanic, steps.length, steps.length, true);
       this.composure = Math.min(100, this.composure + 18);
       this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
       this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
