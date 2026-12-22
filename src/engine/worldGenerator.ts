@@ -715,15 +715,16 @@ export class InfiniteLiminalWorld {
     let best: { worldX: number; worldZ: number; distM: number; label: string } | null = null;
     for (const obj of chapter.objectives) {
       if (this.completedObjectives.has(obj.id)) continue;
-      const ox = (this.originCellX + obj.dx) * CELL_SIZE;
-      const oz = (this.originCellZ + obj.dz) * CELL_SIZE;
+      const sideOffset = obj.dx < 0 ? -2.15 : obj.dx > 0 ? 2.15 : 0;
+      const ox = (this.originCellX + obj.dx) * CELL_SIZE + sideOffset;
+      const oz = (this.originCellZ + obj.dz) * CELL_SIZE - 1.95;
       const d = Math.hypot(ox - playerPos.x, oz - playerPos.z);
       if (!best || d < best.distM) {
         best = {
           worldX: ox,
           worldZ: oz,
           distM: d,
-          label: `${chapter.objectiveNoun} · ${obj.wingLabel}`,
+          label: `${CHAPTER_OBJECTIVE_PRESENTATION[obj.mechanic].noun} · ${obj.wingLabel}`,
         };
       }
     }
