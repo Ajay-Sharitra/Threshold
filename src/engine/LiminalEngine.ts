@@ -38,6 +38,7 @@ import {
 } from './types';
 import { DynamicNavObstacle } from './navigationMesh';
 import { CAMPAIGN_CHAPTERS } from './gameCampaign';
+import type { ChapterObjectiveMechanic } from './gameCampaign';
 import {
   DEFAULT_CUSTOM_NIGHTMARE,
   DESCENT_BIOME_SEQUENCE,
@@ -82,6 +83,15 @@ const _holdPos = new THREE.Vector3();
 
 const EYE_HEIGHT = 1.66;
 const BASE_FOV = 72;
+
+const CAMPAIGN_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly string[]> = {
+  circuit_breaker: ['Seat the backup fuse', 'Pull the breaker handle'],
+  pressure_valve: ['Crack the bypass valve', 'Turn the pressure wheel', 'Settle the gauge at the green mark'],
+  pa_override: ['Tune the carrier frequency', 'Route the classroom circuit', 'Confirm the PA broadcast'],
+  memory_tape: ['Release the cassette latch', 'Recover the memory tape'],
+  shutter_panel: ['Unlock the shutter rail', 'Raise the shutter gate', 'Lock the service access'],
+  neural_anchor: ['Expose the containment core', 'Sever the neural tether'],
+};
 
 function detectSoftwareWebGL(): boolean {
   const probeCanvas = document.createElement('canvas');
@@ -2221,11 +2231,38 @@ export class LiminalEngine {
       return;
     }
 
-    // 1. Campaign Objective Relay Activation (Circuit Breakers, Valves, PA Switches, Memory Tapes, Neural Anchors)
+    // 1. Chapter-specific objective interactions. Each campaign objective now
+    // has a short, authored multi-step operation instead of one generic press.
     if (item.kind === 'objective_relay' && item.objectiveId) {
+      const ch = this.world.getCurrentChapter();
+      const objectiveSlot = ch.objectives.find((objective) => objective.id === item.objectiveId);
+      const mechanic = objectiveSlot?.mechanic ?? 'circuit_breaker';
+      const steps = CAMPAIGN_OBJECTIVE_STEPS[mechanic];
+      const completedSteps = Math.max(0, item.objectiveStep ?? 0);
+
+      if (completedSteps < steps.length - 1) {
+        const completedAction = steps[completedSteps];
+        const nextStep = completedSteps + 1;
+        item.objectiveStep = nextStep;
+        this.world.advanceObjectiveMechanism(
+          item.objectiveId,
+          mechanic,
+          nextStep,
+          steps.length,
+        );
+        this.audio.playSpatialStinger(item.position, 'flicker');
+        this.showInspectMessage(
+          `${completedAction.toUpperCase()} · ${nextStep}/${steps.length}. NEXT: ${steps[nextStep]}.`,
+          5.0,
+          false,
+        );
+        this.emitHud();
+        return;
+      }
+
       const res = this.world.activateObjective(item.objectiveId);
       if (!res.newlyActivated) return;
-      const ch = this.world.getCurrentChapter();
+      item.objectiveStep = 0;
       this.audio.playSpatialStinger(item.position, 'flicker');
       this.composure = Math.min(100, this.composure + 18);
       this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
