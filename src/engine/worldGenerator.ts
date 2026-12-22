@@ -442,8 +442,20 @@ export class InfiniteLiminalWorld {
         ledMat.emissive.setHex(0x10b981);
         ledMat.emissiveIntensity = 3.4;
       }
-      const lever = relayMesh.userData.leverPivot as THREE.Group | undefined;
-      if (lever) lever.rotation.x = -0.55;
+      const mechanism = relayMesh.userData.leverPivot as THREE.Group | undefined;
+      const mechanic = relayMesh.userData.objectiveMechanic as string | undefined;
+      if (mechanism) {
+        if (mechanic === 'pressure_valve') {
+          mechanism.rotation.z = Math.PI * 1.5;
+        } else if (mechanic === 'memory_tape') {
+          mechanism.rotation.y = Math.PI * 0.5;
+          mechanism.position.y += 0.08;
+        } else if (mechanic === 'shutter_panel') {
+          mechanism.rotation.x = -0.18;
+        } else {
+          mechanism.rotation.x = -0.55;
+        }
+      }
     }
 
     // Mark interactable as completed so its prompt disappears cleanly
@@ -4443,7 +4455,7 @@ export class InfiniteLiminalWorld {
       const objSlot = ch.objectives.find((o) => o.dx === relDx && o.dz === relDz);
       if (objSlot) {
         const done = this.completedObjectives.has(objSlot.id);
-        const relay = buildObjectiveRelayProp(this.mats, this.geo, done);
+        const relay = buildObjectiveRelayProp(this.mats, this.geo, done, objSlot.mechanic);
         const rx = relDx < 0 ? -1.45 : relDx > 0 ? 1.45 : 0;
         const rz = -1.65;
         relay.position.set(rx, isPool && isPoolCathedral ? 0.24 : 0, rz);
