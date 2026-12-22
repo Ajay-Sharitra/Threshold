@@ -13,6 +13,8 @@ const requiredMechanics: ChapterObjectiveMechanic[] = [
   'memory_tape',
   'shutter_panel',
   'neural_anchor',
+  'water_purification',
+  'mirror_alignment',
 ];
 
 assert.equal(CAMPAIGN_CHAPTERS.length, 6, 'Campaign must retain six chapters');
@@ -58,5 +60,9 @@ assert.equal(CHAPTER_OBJECTIVE_STEPS.shutter_panel[1].input, 'forward');
 assert.equal(CHAPTER_OBJECTIVE_STEPS.shutter_panel[1].repetitions, 3);
 assert.equal(CHAPTER_OBJECTIVE_STEPS.neural_anchor[1].input, 'confirm');
 assert.equal(CHAPTER_OBJECTIVE_STEPS.neural_anchor[1].repetitions, 2);
+assert.equal(CHAPTER_OBJECTIVE_STEPS.water_purification[1].input, 'forward');
+assert.equal(CHAPTER_OBJECTIVE_STEPS.water_purification[1].repetitions, 3);
+assert.equal(CHAPTER_OBJECTIVE_STEPS.mirror_alignment[1].input, 'left');
+assert.equal(CHAPTER_OBJECTIVE_STEPS.mirror_alignment[2].input, 'right');
 
-console.log('[PASS] Campaign objective variety: 6 chapters, 18 objective slots, 6 unique physical mechanics, distinct task types per chapter, and action-specific inputs.');
+console.log('[PASS] Campaign objective variety: 6 chapters, 18 objective slots, 8 unique physical mechanics, distinct task types per chapter, and action-specific inputs.');
