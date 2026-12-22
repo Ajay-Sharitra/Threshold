@@ -13,7 +13,6 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\build
 OutputBaseFilename=THRESHOLD-Setup-{#MyAppVersion}
-SetupIconFile=
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
