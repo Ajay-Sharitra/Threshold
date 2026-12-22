@@ -292,6 +292,7 @@ export class InfiniteLiminalWorld {
   private readonly pendingBuildKeys = new Set<string>();
   private readonly pendingRemoveKeys = new Set<string>();
   private poolReflectorNeedsRebuild = false;
+  private streamingWorldCachesNeedRebuild = false;
   private cachedStaticColliders: WallCollider[] = [];
   private cachedAllLights: LightAnchor[] = [];
   private readonly mannequinWorldPos = new THREE.Vector3();
@@ -2184,7 +2185,11 @@ export class InfiniteLiminalWorld {
       }
 
       this.poolReflectorNeedsRebuild = false;
-      if (changed || forceRebuild) this.rebuildPoolReflectorGeometry();
+      this.streamingWorldCachesNeedRebuild = false;
+      if (changed || forceRebuild) {
+        this.staticWorldCachesDirty = true;
+        this.rebuildPoolReflectorGeometry();
+      }
       return;
     }
 
@@ -2223,7 +2228,7 @@ export class InfiniteLiminalWorld {
 
       const cell = this.buildCell(request.cx, request.cz, false, request.visits >= 2);
       this.cells.set(request.key, cell);
-      this.staticWorldCachesDirty = true;
+      this.streamingWorldCachesNeedRebuild = true;
       this.root.add(cell.group);
       this.poolReflectorNeedsRebuild = true;
       changed = true;
@@ -2234,8 +2239,9 @@ export class InfiniteLiminalWorld {
     while (removals < maxRemovals && this.pendingCellRemovals.length > 0) {
       const key = this.pendingCellRemovals.shift()!;
       this.pendingRemoveKeys.delete(key);
-      const cx = this.cellXFromKey(key);
-      const cz = this.cellZFromKey(key);
+      const separator = key.indexOf(',');
+      const cx = Number(key.slice(0, separator));
+      const cz = Number(key.slice(separator + 1));
       if (Math.abs(cx - this.lastCenterX) <= ACTIVE_RADIUS && Math.abs(cz - this.lastCenterZ) <= ACTIVE_RADIUS) {
         continue;
       }
@@ -2243,7 +2249,7 @@ export class InfiniteLiminalWorld {
       if (!cell) continue;
       this.disposeCell(cell);
       this.cells.delete(key);
-      this.staticWorldCachesDirty = true;
+      this.streamingWorldCachesNeedRebuild = true;
       this.poolReflectorNeedsRebuild = true;
       changed = true;
       removals++;
@@ -2256,6 +2262,17 @@ export class InfiniteLiminalWorld {
     ) {
       this.rebuildPoolReflectorGeometry();
       this.poolReflectorNeedsRebuild = false;
+    }
+
+    if (
+      this.streamingWorldCachesNeedRebuild &&
+      this.pendingCellBuilds.length === 0 &&
+      this.pendingCellRemovals.length === 0
+    ) {
+      // Rebuild the large broadphase/light caches once after the whole streaming batch,
+      // not once for every cell added or removed over the next few frames.
+      this.staticWorldCachesDirty = true;
+      this.streamingWorldCachesNeedRebuild = false;
     }
   }
 
