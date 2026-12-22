@@ -49,7 +49,7 @@ for (const chapter of CAMPAIGN_CHAPTERS) {
 assert.deepEqual(
   [...usedMechanics].sort(),
   [...requiredMechanics].sort(),
-  'The campaign must include all six physical task types',
+  'The campaign must include all eight physical task types',
 );
 
 assert.equal(CHAPTER_OBJECTIVE_STEPS.pressure_valve[1].input, 'right');
