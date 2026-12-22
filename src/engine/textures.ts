@@ -2,6 +2,18 @@ import * as THREE from 'three';
 import { SeededRandom } from './prng';
 import { SynthesizedLevelBlueprint } from './types';
 
+// Shared PSX projected-vertex grid. Updated by LiminalEngine on resize so
+// geometry snapping and framebuffer pixel sampling use the same virtual resolution.
+const PSX_VERTEX_RESOLUTION = new THREE.Vector2(426, 240);
+
+export function setPSXRenderResolution(width: number, height: number): void {
+  const safeWidth = Math.max(1, Number.isFinite(width) ? width : 16 / 9);
+  const safeHeight = Math.max(1, Number.isFinite(height) ? height : 1);
+  const virtualHeight = 240;
+  const virtualWidth = Math.max(160, Math.round(virtualHeight * (safeWidth / safeHeight)));
+  PSX_VERTEX_RESOLUTION.set(virtualWidth, virtualHeight);
+}
+
 export interface SynthesizedMaterialPack {
   wall: THREE.MeshStandardMaterial;
   floor: THREE.MeshStandardMaterial;
@@ -1434,6 +1446,25 @@ export function createMaterialLibrary(
     const standard = m as THREE.MeshStandardMaterial;
     if (standard.isMeshStandardMaterial && !standard.transparent) {
       standard.flatShading = true;
+
+      // Snap projected polygon vertices to the same virtual pixel grid as the
+      // PSX framebuffer. This creates low-precision polygon motion as the camera
+      // moves, rather than faking the effect with a screen-space shake.
+      standard.onBeforeCompile = (shader) => {
+        shader.uniforms.uThresholdPSXResolution = { value: PSX_VERTEX_RESOLUTION };
+        shader.vertexShader = `uniform vec2 uThresholdPSXResolution;\n${shader.vertexShader}`;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>
+            vec2 thresholdNdc = gl_Position.xy / max(abs(gl_Position.w), 0.00001) * sign(gl_Position.w);
+            vec2 thresholdGrid = max(uThresholdPSXResolution, vec2(160.0, 120.0));
+            thresholdNdc = floor(thresholdNdc * thresholdGrid * 0.5 + 0.5) / (thresholdGrid * 0.5);
+            gl_Position.xy = thresholdNdc * gl_Position.w;
+          `,
+        );
+      };
+      standard.customProgramCacheKey = () => 'threshold-psx-vertex-snap-v1';
+
       standard.roughness = 1;
       standard.metalness = 0;
       standard.envMapIntensity = 0;
