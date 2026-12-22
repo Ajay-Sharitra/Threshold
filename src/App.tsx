@@ -54,6 +54,8 @@ import { FieldToolsOverlay, FieldToolsTab } from './components/FieldToolsOverlay
 import { InventoryOverlay } from './components/InventoryOverlay';
 import { MissionBriefingModal } from './components/MissionBriefingModal';
 import { SectorLoadingOverlay } from './components/SectorLoadingOverlay';
+import { StoryCutscene } from './components/StoryCutscene';
+import { getChapterIntroCutscene, STORY_CUTSCENES, StoryCutsceneId } from './engine/storyCampaign';
 
 const SETTINGS_STORAGE_KEY = 'threshold_settings_v1';
 const PERFORMANCE_SETTINGS_MIGRATION_KEY = 'threshold_perf_profile_migrated_v1';
@@ -328,6 +330,8 @@ export default function App() {
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [mindTelemetry, setMindTelemetry] = useState<AiMindTelemetry | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [storyScene, setStoryScene] = useState<StoryCutsceneId | null>(null);
+  const resumeAfterStoryRef = useRef(false);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -391,6 +395,15 @@ export default function App() {
     },
     [],
   );
+
+  const handleFinishStoryCutscene = useCallback(() => {
+    const shouldResume = resumeAfterStoryRef.current;
+    resumeAfterStoryRef.current = false;
+    setStoryScene(null);
+    if (shouldResume) {
+      engineRef.current?.setGameState('playing');
+    }
+  }, []);
 
   const updateSettings = useCallback((partial: Partial<EngineSettings>) => {
     setSettings((prev) => {
@@ -467,6 +480,10 @@ export default function App() {
     engineRef.current?.setVisualizerOpen(false);
     engineRef.current?.unlockAudio();
     engineRef.current?.startChapter(chapterIndex, resetClock);
+    // Freeze simulation while the chapter's authored cinematic plays.
+    engineRef.current?.setGameState('paused');
+    resumeAfterStoryRef.current = true;
+    setStoryScene(getChapterIntroCutscene(chapterIndex).id);
     setCampaignSave((prev) => {
       const next: CampaignSaveData = {
         ...prev,
@@ -838,6 +855,10 @@ export default function App() {
         () => setIntakeOpen(true),
         (nextState) => {
           setGameState(nextState);
+          if (nextState === 'escaped') {
+            resumeAfterStoryRef.current = false;
+            setStoryScene('epilogue');
+          }
           if (nextState === 'chapter_clear') {
             const nextChapterIdx = Math.min(
               CAMPAIGN_CHAPTERS.length - 1,
@@ -997,6 +1018,10 @@ export default function App() {
       const kb = settingsRef.current.keybinds ?? DEFAULT_KEYBINDS;
 
       if (e.code === 'Escape') {
+        if (storyScene) {
+          handleFinishStoryCutscene();
+          return;
+        }
         if (briefingOpen) {
           setBriefingOpen(false);
           return;
@@ -1090,6 +1115,8 @@ export default function App() {
     fieldToolsTab,
     intakeOpen,
     handleCloseIntake,
+    storyScene,
+    handleFinishStoryCutscene,
   ]);
 
   return (
@@ -1279,8 +1306,16 @@ export default function App() {
         />
       )}
 
+      {/* Authored campaign cinematics; the gameplay simulation stays paused underneath. */}
+      {!webglError && storyScene && (
+        <StoryCutscene
+          sequence={STORY_CUTSCENES[storyScene]}
+          onComplete={handleFinishStoryCutscene}
+        />
+      )}
+
       {/* Minimal Industrial Survival HUD */}
-      {!webglError && gameState === 'playing' && !visualizerOpen && (
+      {!webglError && gameState === 'playing' && !visualizerOpen && !storyScene && (
         <CamcorderHud
           hud={hud}
           settings={settings}

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { CAMPAIGN_CHAPTERS, CampaignSaveData } from '../engine/gameCampaign';
+import { STORY_CAMPAIGN_OVERVIEW } from '../engine/storyCampaign';
 import {
   AI_PERSONALITY_META,
   DEFAULT_CUSTOM_NIGHTMARE,
@@ -400,7 +401,7 @@ export const GameScreens: React.FC<GameScreensProps> = ({
               <div className="flex items-center justify-between px-6 py-4 border-b border-[#22262f]">
                 <div className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#d6b87a]">
                   {activePanel === 'expedition' && 'NEW EXPEDITION & SPECIALIZED MODES'}
-                  {activePanel === 'campaign' && 'SIX-CHAPTER INSTITUTIONAL CAMPAIGN'}
+                  {activePanel === 'campaign' && 'THE LAST SIGNAL · SIX-CHAPTER STORY CAMPAIGN'}
                   {activePanel === 'free_roam' && 'FREE ROAM ENVIRONMENT DIRECTORY'}
                   {activePanel === 'custom_nightmare' && 'CUSTOM NIGHTMARE PARAMETERS'}
                   {activePanel === 'discoveries' && 'DISCOVERIES, ARCHIVES & SYSTEM CATALOGUE'}
@@ -507,7 +508,21 @@ export const GameScreens: React.FC<GameScreensProps> = ({
 
                 {/* CAMPAIGN */}
                 {activePanel === 'campaign' && (
-                  <div className="space-y-2.5">
+                  <div className="space-y-3">
+                    <div className="relative overflow-hidden border border-[#4b463a] bg-[radial-gradient(ellipse_at_80%_20%,rgba(104,90,63,0.2),transparent_55%),linear-gradient(135deg,#111318,#08090b_68%)] p-4">
+                      <div className="font-mono-tech text-[9px] tracking-[0.24em] text-[#d6b87a]">
+                        ORIGINAL STORYLINE · SIX CHAPTERS · SEVEN CINEMATIC SEQUENCES
+                      </div>
+                      <div className="mt-2 font-display text-xl tracking-[0.12em] text-[#e5e2d9]">
+                        {STORY_CAMPAIGN_OVERVIEW.title}
+                      </div>
+                      <p className="mt-2 max-w-3xl text-xs leading-[1.85] text-[#a8a8a2]">
+                        {STORY_CAMPAIGN_OVERVIEW.synopsis}
+                      </p>
+                      <div className="mt-3 border-t border-[#36332b] pt-2 font-mono-tech text-[9px] tracking-[0.1em] text-[#8c8b83]">
+                        EACH CHAPTER OPENS WITH AN IN-ENGINE CINEMATIC. THE FINAL CHAPTER UNLOCKS THE EPILOGUE.
+                      </div>
+                    </div>
                     {CAMPAIGN_CHAPTERS.map((ch, idx) => {
                       const unlocked = idx <= campaignSave.highestUnlockedChapter;
                       return (
@@ -524,6 +539,9 @@ export const GameScreens: React.FC<GameScreensProps> = ({
                             </div>
                             <div className="text-xs text-[#989b9f] truncate mt-0.5">
                               {ch.subtitle}
+                            </div>
+                            <div className="mt-1 max-w-2xl text-[10px] leading-relaxed text-[#767c86]">
+                              {STORY_CAMPAIGN_OVERVIEW.chapters[idx]?.hook}
                             </div>
                           </div>
                           <button

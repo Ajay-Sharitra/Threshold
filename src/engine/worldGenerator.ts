@@ -2356,7 +2356,9 @@ export class InfiniteLiminalWorld {
     if (candidates.length === 0) return { shiftedCount: 0, shiftOrigin: null };
 
     const rng = new SeededRandom(createSessionEntropy());
-    const chosen = candidates.slice(0, Math.min(5, candidates.length));
+    // Rebuild one room per event. The old five-room synchronous rebuild caused
+    // a burst of geometry/material allocations and visible main-thread stalls.
+    const chosen = candidates.slice(0, Math.min(1, candidates.length));
     const affectedKeys = new Set<string>();
     let origin: THREE.Vector3 | null = null;
 

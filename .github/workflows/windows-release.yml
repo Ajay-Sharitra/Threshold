@@ -48,6 +48,12 @@ jobs:
       - name: Campaign objective variety validation
         run: npm run validate:campaign
 
+      - name: Story campaign and cinematic continuity validation
+        run: npm run validate:story
+
+      - name: Frame cadence and hitch budget validation
+        run: npm run validate:frame-budget
+
       - name: Physics broadphase performance validation
         run: npm run validate:performance
 
