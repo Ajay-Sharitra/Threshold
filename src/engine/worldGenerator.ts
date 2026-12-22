@@ -4581,17 +4581,26 @@ export class InfiniteLiminalWorld {
         const done = this.completedObjectives.has(objSlot.id);
         const presentation = CHAPTER_OBJECTIVE_PRESENTATION[objSlot.mechanic];
         const relay = buildObjectiveRelayProp(this.mats, this.geo, done, objSlot.mechanic);
-        const rx = relDx < 0 ? -1.45 : relDx > 0 ? 1.45 : 0;
-        const rz = -1.65;
+        // Keep objective equipment against a side/rear wall, away from the room's
+        // circulation spine. The three floor chevrons remain visible from the doorway.
+        const rx = relDx < 0 ? -2.15 : relDx > 0 ? 2.15 : 0;
+        const rz = -1.95;
         relay.position.set(rx, isPool && isPoolCathedral ? 0.24 : 0, rz);
         relay.rotation.y = relDx < 0 ? Math.PI * 0.25 : relDx > 0 ? -Math.PI * 0.25 : 0;
         trackDisposable(relay);
         group.add(relay);
 
-        // Three low-profile floor chevrons point toward the physical objective prop.
-        // Reuse the relay's accent/status material to keep draw calls and disposal simple.
+        // A bright floor ring marks the interaction footprint without filling the
+        // approach lane or competing with the relay's unique silhouette.
         const locatorMaterial = relay.userData.ledMat as THREE.Material | undefined;
         if (locatorMaterial) {
+          const objectiveRing = new THREE.Mesh(this.geo.torus, locatorMaterial);
+          objectiveRing.rotation.x = Math.PI * 0.5;
+          objectiveRing.scale.set(0.78, 0.78, 0.16);
+          objectiveRing.position.set(rx, 0.045, rz);
+          objectiveRing.renderOrder = 2;
+          group.add(objectiveRing);
+
           for (let i = 0; i < 3; i++) {
             const chevron = new THREE.Mesh(this.geo.cone, locatorMaterial);
             chevron.scale.set(0.11, 0.22, 0.08);
