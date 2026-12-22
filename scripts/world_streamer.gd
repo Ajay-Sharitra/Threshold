@@ -434,6 +434,38 @@ func _add_static_box(parent: Node3D, label: String, position: Vector3, size: Vec
 	parent.add_child(body)
 	return body
 
+func get_next_objective_target(player_position: Vector3) -> Dictionary:
+	var chapter: Dictionary = CampaignData.get_chapter(chapter_index)
+	var best: Dictionary = {}
+	var best_distance := INF
+	for slot in chapter.objectives:
+		if campaign_state != null and bool(campaign_state.call("is_objective_complete", String(slot.id))):
+			continue
+		var side := -6.35 if slot.cell.x <= 0 else 6.35
+		var target_position := Vector3(float(slot.cell.x) * CELL_SIZE + side, 0.0, float(slot.cell.y) * CELL_SIZE - 5.4)
+		var distance := Vector2(player_position.x - target_position.x, player_position.z - target_position.z).length()
+		if distance < best_distance:
+			best_distance = distance
+			var presentation: Dictionary = CampaignData.OBJECTIVE_PRESENTATION.get(String(slot.mechanic), {})
+			best = {
+				"id": String(slot.id),
+				"label": String(presentation.get("name", slot.mechanic)) + " - " + String(slot.wing),
+				"position": target_position,
+				"distance": distance,
+				"is_exit": false
+			}
+	if best.is_empty():
+		var exit_cell: Vector2i = chapter.exit_cell
+		var exit_position := Vector3(float(exit_cell.x) * CELL_SIZE, 0.0, float(exit_cell.y) * CELL_SIZE - 7.2)
+		best = {
+			"id": "exit",
+			"label": String(chapter.exit_name),
+			"position": exit_position,
+			"distance": Vector2(player_position.x - exit_position.x, player_position.z - exit_position.z).length(),
+			"is_exit": true
+		}
+	return best
+
 func get_surface_at(world_position: Vector3) -> String:
 	var biome: String = CampaignData.get_chapter(chapter_index).biome
 	var local_x := world_position.x - floorf(world_position.x / CELL_SIZE) * CELL_SIZE
