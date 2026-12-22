@@ -35,6 +35,16 @@ func _run_validation() -> void:
 		_check(failures, World.edge_is_open(cell, "north") == World.edge_is_open(cell + Vector2i(0, -1), "south"), "North/south doors match between adjacent cells")
 		_check(failures, World.edge_is_open(cell, "east") == World.edge_is_open(cell + Vector2i(1, 0), "west"), "East/west doors match between adjacent cells")
 
+	var route := World.find_cell_path(Vector2i(0, 0), Vector2i(7, -5), 94127)
+	_check(failures, not route.is_empty(), "Room graph finds a route across the streamed world")
+	if route.size() > 1:
+		for index in range(1, route.size()):
+			var prior: Vector2i = route[index - 1]
+			var current: Vector2i = route[index]
+			_check(failures, prior.manhattan_distance(current) == 1, "Predator route advances through adjacent rooms")
+			var side := "north" if current.y < prior.y else "south" if current.y > prior.y else "east" if current.x > prior.x else "west"
+			_check(failures, World.edge_is_open(prior, side, 94127), "Predator route crosses only a real open doorway")
+
 	var objective := Objective.new()
 	objective.configure("test_water", "water_purification", "TEST ROOM", false)
 	root.add_child(objective)
