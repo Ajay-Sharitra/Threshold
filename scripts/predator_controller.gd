@@ -34,6 +34,10 @@ var patrol_origin: Vector3
 var patrol_goal: Vector3
 var rng := RandomNumberGenerator.new()
 var _visual_root: Node3D
+var route_waypoints: Array[Vector3] = []
+var route_index: int = 0
+var route_refresh_timer: float = 0.0
+var route_goal_cell: Vector2i = Vector2i(999999, 999999)
 
 func configure(player: PlayerController, world: WorldStreamer, chapter_index: int) -> void:
 	player_ref = player
@@ -159,6 +163,7 @@ func _physics_process(delta: float) -> void:
 			if global_position.distance_to(patrol_origin) < 1.5:
 				_set_state(State.PATROL)
 
+	_refresh_navigation_route(delta)
 	_move_toward_target(delta)
 	if state == State.CHASE and global_position.distance_to(player_ref.global_position) < 1.25 and attack_cooldown <= 0.0:
 		attack_cooldown = 2.0
@@ -192,8 +197,34 @@ func _choose_patrol_goal() -> void:
 	var distance := rng.randf_range(5.0, 13.0)
 	patrol_goal = patrol_origin + Vector3(cos(angle) * distance, 0, sin(angle) * distance)
 
+func _refresh_navigation_route(delta: float) -> void:
+	if world_ref == null:
+		return
+	route_refresh_timer -= delta
+	var goal_cell := Vector2i(
+		floori(target_position.x / WorldStreamer.CELL_SIZE),
+		floori(target_position.z / WorldStreamer.CELL_SIZE)
+	)
+	if route_refresh_timer <= 0.0 or goal_cell != route_goal_cell or route_waypoints.is_empty():
+		route_waypoints = world_ref.get_navigation_path(global_position, target_position)
+		route_index = 0
+		route_goal_cell = goal_cell
+		route_refresh_timer = 0.65
+	elif not route_waypoints.is_empty() and route_index < route_waypoints.size():
+		# Keep the final pursuit target fresh while the player moves inside one room.
+		route_waypoints[route_waypoints.size() - 1] = target_position
+
 func _move_toward_target(delta: float) -> void:
-	var direction := target_position - global_position
+	var steering_target := target_position
+	while route_index < route_waypoints.size():
+		var waypoint := route_waypoints[route_index]
+		var flat_distance := Vector2(global_position.x - waypoint.x, global_position.z - waypoint.z).length()
+		if flat_distance > 1.15:
+			steering_target = waypoint
+			break
+		route_index += 1
+
+	var direction := steering_target - global_position
 	direction.y = 0
 	var speed := float(profile.speed)
 	if state == State.CHASE:
@@ -202,7 +233,7 @@ func _move_toward_target(delta: float) -> void:
 		direction = direction.normalized()
 		velocity.x = move_toward(velocity.x, direction.x * speed, 9.0 * delta)
 		velocity.z = move_toward(velocity.z, direction.z * speed, 9.0 * delta)
-		look_at(Vector3(target_position.x, global_position.y, target_position.z), Vector3.UP)
+		look_at(Vector3(steering_target.x, global_position.y, steering_target.z), Vector3.UP)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, 8.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 8.0 * delta)
@@ -220,6 +251,9 @@ func reset_to_patrol(spawn_position: Vector3) -> void:
 	velocity = Vector3.ZERO
 	patrol_origin = spawn_position
 	patrol_goal = spawn_position
+	route_waypoints.clear()
+	route_index = 0
+	route_refresh_timer = 0.0
 	state_timer = 0
 	_set_state(State.PATROL)
 
