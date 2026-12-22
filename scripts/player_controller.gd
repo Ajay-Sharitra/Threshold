@@ -5,6 +5,7 @@ signal noise_emitted(source_position: Vector3, loudness: float, radius: float, s
 signal objective_prompt_changed(prompt: String)
 signal interaction_feedback(message: String)
 signal stealth_changed(noise: int, stamina: float)
+signal inventory_changed(battery: float, calm_charges: int)
 
 @export var walk_speed: float = 4.2
 @export var sprint_speed: float = 6.8
@@ -25,6 +26,11 @@ var head_height: float = 1.62
 var crouch_blend: float = 0.0
 var focused_objective: ObjectiveController
 var is_hidden: bool = false
+var current_hiding_spot: HidingSpot
+var flashlight_battery: float = 100.0
+var calm_charges: int = 1
+var sanity: float = 100.0
+var _flashlight_before_hide: bool = false
 var _last_surface: String = "carpet"
 
 func _ready() -> void:
@@ -86,6 +92,17 @@ func _physics_process(delta: float) -> void:
 		velocity.y = -0.15
 
 	_update_focus()
+	if is_hidden and current_hiding_spot != null:
+		if Input.is_action_just_pressed("interact"):
+			current_hiding_spot.try_input("interact")
+		velocity.x = 0.0
+		velocity.z = 0.0
+		noise_value = 2
+		move_and_slide()
+		stealth_changed.emit(noise_value, stamina)
+		inventory_changed.emit(flashlight_battery, calm_charges)
+		return
+
 	var crouching := Input.is_action_pressed("crouch")
 	var wants_sprint := Input.is_action_pressed("sprint") and not crouching and stamina > 1.0
 	var direction_input := Vector2.ZERO
@@ -137,8 +154,17 @@ func _physics_process(delta: float) -> void:
 		step_timer = maxf(0.0, step_timer - delta)
 		noise_value = mini(noise_value, 5) if not is_hidden else 2
 
-	if Input.is_action_just_pressed("flashlight"):
+	if Input.is_action_just_pressed("flashlight") and flashlight_battery > 0.0:
 		flashlight.visible = not flashlight.visible
+	if flashlight.visible:
+		flashlight_battery = maxf(0.0, flashlight_battery - 1.15 * delta)
+		if flashlight_battery <= 0.0:
+			flashlight.visible = false
+	if Input.is_action_just_pressed("calm_item") and calm_charges > 0:
+		calm_charges -= 1
+		sanity = minf(100.0, sanity + 35.0)
+		interaction_feedback.emit("CALM ITEM USED - BREATHING STEADIES")
+	inventory_changed.emit(flashlight_battery, calm_charges)
 	if focused_interactable != null and Input.is_action_just_pressed("interact") and focused_interactable.has_method("get_prompt"):
 		interaction_feedback.emit(String(focused_interactable.get_prompt()))
 
@@ -177,9 +203,28 @@ func _step_noise(delta: float, sprinting: bool, crouching: bool, speed_factor: f
 	noise_emitted.emit(global_position, float(profile.loudness), float(profile.radius), surface)
 
 func set_hidden(value: bool) -> void:
+	if value and not is_hidden:
+		_flashlight_before_hide = flashlight.visible
+		flashlight.visible = false
 	is_hidden = value
 	if value:
 		noise_value = 2
+	elif _flashlight_before_hide and flashlight_battery > 0.0:
+		flashlight.visible = true
+		_flashlight_before_hide = false
+
+func collect_item(kind: String) -> bool:
+	match kind:
+		"battery":
+			flashlight_battery = minf(100.0, flashlight_battery + 38.0)
+			interaction_feedback.emit("FLASHLIGHT BATTERY +38")
+		"calm":
+			calm_charges += 1
+			interaction_feedback.emit("CALM SUPPLY ACQUIRED")
+		_:
+			return false
+	inventory_changed.emit(flashlight_battery, calm_charges)
+	return true
 
 func get_current_surface() -> String:
 	return _last_surface
