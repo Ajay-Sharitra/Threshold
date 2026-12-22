@@ -100,7 +100,7 @@ export function applyPSXObject3D(root: THREE.Object3D): void {
     if (!PSX_HOOKED_OBJECTS.has(node)) {
       PSX_HOOKED_OBJECTS.add(node);
       const originalAdd = node.add;
-      node.add = function (...objects: THREE.Object3D[]) {
+      node.add = function (this: THREE.Object3D, ...objects: THREE.Object3D[]) {
         const result = originalAdd.apply(this, objects);
         for (const child of objects) applyPSXObject3D(child);
         return result;
