@@ -4,7 +4,7 @@
 **Project entry:** `project.godot`  
 **Main scene:** `res://scenes/main.tscn`
 
-THRESHOLD is a first-person PSX-inspired survival-horror game set across six Backrooms levels. The active engine migration is moving gameplay into native Godot scenes, GDScript, physics, audio and rendering.
+THRESHOLD is a first-person PSX-inspired survival-horror game set across six Backrooms levels. **Godot 4.8 is now the primary game engine and Windows release path.** The older Three.js/React/Electron implementation remains in the repository only as a reference during final feature-parity work.
 
 ## Open and run
 
@@ -65,8 +65,10 @@ Export from the editor using the **Windows Desktop** preset, or from the command
 godot --headless --path . --export-release "Windows Desktop" build/THRESHOLD.exe
 ```
 
-## Migration note
+## Engine status and remaining parity work
 
-The previous Three.js/React/Electron implementation is retained temporarily under `src/` and `electron/` as a reference while the port is validated. It is not the new gameplay runtime. The Godot project is being made the primary Windows build path; the legacy files should not receive new gameplay features.
+Godot is the primary runtime. The `src/` and `electron/` directories are retained temporarily as a legacy reference; they are not used to launch or package the current Windows game. The root `package.json` has been marked as a legacy reference package, and its old commands use the `legacy:` prefix. Do not run the old Electron packaging scripts to build THRESHOLD.
 
-CI proves project parsing, deterministic test logic, export and headless startup. It does **not** prove six-chapter feature parity, sustained target-PC FPS or a complete manual playthrough. Those remain release gates before the old runtime and its packaging workflow are removed.
+The port includes the campaign, native room streaming, first-person movement, objective procedures, Predator perception/pathing, stealth acoustics, survival supplies, menus, PSX post-processing and Windows export. It is **not yet a line-for-line translation of every legacy system**: the former neural/GOAP AI depth, all legacy prop and architecture variants, voice delivery, and complete chapter-by-chapter manual QA still need further parity work.
+
+CI verifies Godot import, deterministic gameplay tests, Windows export, headless executable startup and setup-installer compilation. It does **not** prove sustained FPS on your PC or a complete manual campaign playthrough. The on-screen FPS/CPU meter is included for the next hardware test.
