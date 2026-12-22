@@ -42,5 +42,7 @@
     "@types/express": "^4.17.21",
     "electron": "45.8.2",
     "electron-builder": "26.18.1"
-  }
+  },
+  "description": "THRESHOLD is a procedural PSX-inspired survival-horror game.",
+  "author": "Ajay Sharitra"
 }
