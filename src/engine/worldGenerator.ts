@@ -473,6 +473,14 @@ export class InfiniteLiminalWorld {
         pivot.rotation.y = progress * Math.PI * 0.35;
         pivot.scale.multiplyScalar(1 + progress * 0.14);
         break;
+      case 'water_purification':
+        pivot.rotation.z = progress * Math.PI * 2;
+        pivot.position.y += progress * 0.045;
+        break;
+      case 'mirror_alignment':
+        pivot.rotation.y = THREE.MathUtils.lerp(-0.42, 0.42, progress);
+        pivot.rotation.x = Math.sin(progress * Math.PI) * 0.16;
+        break;
     }
   }
 
