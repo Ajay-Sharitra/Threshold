@@ -49,7 +49,7 @@ export const CamcorderHud: React.FC<CamcorderHudProps> = ({
   const acc = settings.accessibility ?? DEFAULT_ACCESSIBILITY;
   const kb = settings.keybinds ?? DEFAULT_KEYBINDS;
 
-  const showVhsOverlay = settings.vhsPreset !== 'cinematic';
+  const showVhsOverlay = settings.vhsPreset === 'degraded';
   const highDread = hud.dreadLevel >= 62;
   const lowComposure = hud.composurePct <= 32;
   const lowBattery = hud.batteryPct <= 20;
