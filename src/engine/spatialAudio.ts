@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AudioBusVolumes, BiomeType } from './types';
+import type { ChapterObjectiveMechanic } from './gameCampaign';
 import { DEFAULT_AUDIO_BUSES } from './saveManager';
 
 /**
@@ -1337,6 +1338,127 @@ export class LiminalSpatialAudio {
     osc.start(t);
     osc.stop(t + 0.2);
     this.scheduleDisconnect(panner, 350);
+  }
+
+  /**
+   * Distinct procedural foley for the six campaign objective mechanisms.
+   * These are small tactile cues, not loud UI bleeps: each operation has its
+   * own attack, spectral character and completion cadence.
+   */
+  public playObjectiveMechanic(
+    worldPos: THREE.Vector3,
+    mechanic: ChapterObjectiveMechanic,
+    step: number,
+    totalSteps: number,
+    complete = false,
+  ): void {
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.masterMixBus ||
+      !this.reverbNode ||
+      !this.enabled ||
+      this.ctx.state !== 'running'
+    ) return;
+
+    const t = this.ctx.currentTime;
+    const panner = this.createPanner(2.2, 32, 1.05);
+    this.setPannerPos(panner, worldPos.x, worldPos.y + 0.8, worldPos.z);
+
+    const progress = THREE.MathUtils.clamp(step / Math.max(1, totalSteps), 0, 1);
+    const intensity = complete ? 1 : 0.62 + progress * 0.16;
+    const output = this.ctx.createGain();
+    output.gain.setValueAtTime(0.0001, t);
+    output.gain.linearRampToValueAtTime(0.13 * intensity, t + 0.018);
+    output.gain.exponentialRampToValueAtTime(0.0001, t + (complete ? 0.62 : 0.34));
+    output.connect(panner);
+    panner.connect(this.masterMixBus);
+    panner.connect(this.reverbNode);
+
+    const osc = this.ctx.createOscillator();
+    const tone = this.ctx.createBiquadFilter();
+    const noise = this.ctx.createBufferSource();
+    const noiseFilter = this.ctx.createBiquadFilter();
+    const noiseGain = this.ctx.createGain();
+    noise.buffer = mechanic === 'memory_tape' ? this.brownNoiseBuf : this.whiteNoiseBuf;
+    noise.loop = false;
+    noiseFilter.type = 'bandpass';
+    noiseGain.gain.value = 0;
+
+    switch (mechanic) {
+      case 'circuit_breaker':
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(complete ? 220 : 360, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 68 : 105, t + 0.16);
+        tone.type = 'lowpass';
+        tone.frequency.value = 1450;
+        noiseFilter.frequency.value = 1800;
+        noiseGain.gain.setValueAtTime(0.045 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+        break;
+      case 'pressure_valve':
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(complete ? 92 : 128, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 54 : 72, t + 0.42);
+        tone.type = 'bandpass';
+        tone.frequency.value = 260;
+        tone.Q.value = 2.8;
+        noiseFilter.frequency.value = 780;
+        noiseGain.gain.setValueAtTime(0.085 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+        break;
+      case 'pa_override':
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(complete ? 620 : 420 + step * 86, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 310 : 560 + step * 48, t + 0.24);
+        tone.type = 'bandpass';
+        tone.frequency.value = 1100;
+        tone.Q.value = 1.7;
+        noiseFilter.frequency.value = 2600;
+        noiseGain.gain.setValueAtTime(0.04 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+        break;
+      case 'memory_tape':
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(complete ? 520 : 280, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 180 : 115, t + 0.33);
+        tone.type = 'lowpass';
+        tone.frequency.value = 1900;
+        noiseFilter.frequency.value = 1350;
+        noiseGain.gain.setValueAtTime(0.075 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.29);
+        break;
+      case 'shutter_panel':
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(complete ? 180 : 260, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 48 : 72, t + 0.38);
+        tone.type = 'lowpass';
+        tone.frequency.value = 920;
+        noiseFilter.frequency.value = 640;
+        noiseGain.gain.setValueAtTime(0.07 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+        break;
+      case 'neural_anchor':
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(complete ? 42 : 74, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 24 : 38, t + 0.52);
+        tone.type = 'lowpass';
+        tone.frequency.value = 520;
+        noiseFilter.frequency.value = 3600;
+        noiseGain.gain.setValueAtTime(0.028 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.44);
+        break;
+    }
+
+    osc.connect(tone);
+    tone.connect(output);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(output);
+    noise.start(t, 0, complete ? 0.55 : 0.32);
+    osc.start(t);
+    osc.stop(t + (complete ? 0.58 : 0.36));
+    this.scheduleDisconnect(panner, complete ? 850 : 600);
   }
 
   /** Realistic brass latch click + slow wooden hinge creak */
