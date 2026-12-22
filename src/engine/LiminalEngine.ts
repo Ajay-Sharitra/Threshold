@@ -129,16 +129,18 @@ function qualityToMaxDpr(quality: GraphicsQuality): number {
   const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   switch (quality) {
     case 'low':
-      return 0.85;
+      return Math.min(nativeDpr, 0.85);
     case 'medium':
-      return Math.min(nativeDpr, 1.1);
+      return Math.min(nativeDpr, 1.0);
+    case 'high':
+      return Math.min(nativeDpr, 1.15);
     case 'cinematic':
     case 'ultra':
-      return Math.min(nativeDpr, 1.75);
+      return Math.min(nativeDpr, 1.35);
     case 'custom':
-      return Math.min(nativeDpr, 1.5);
+      return Math.min(nativeDpr, 1.05);
     default:
-      return Math.min(nativeDpr, 1.4);
+      return Math.min(nativeDpr, 1.0);
   }
 }
 
