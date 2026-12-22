@@ -107,6 +107,7 @@ import {
 } from './props';
 import {
   CAMPAIGN_CHAPTERS,
+  CHAPTER_OBJECTIVE_PRESENTATION,
   ChapterDefinition,
   getZoneLabelForOffset,
 } from './gameCampaign';
@@ -4522,6 +4523,7 @@ export class InfiniteLiminalWorld {
       const objSlot = ch.objectives.find((o) => o.dx === relDx && o.dz === relDz);
       if (objSlot) {
         const done = this.completedObjectives.has(objSlot.id);
+        const presentation = CHAPTER_OBJECTIVE_PRESENTATION[objSlot.mechanic];
         const relay = buildObjectiveRelayProp(this.mats, this.geo, done, objSlot.mechanic);
         const rx = relDx < 0 ? -1.45 : relDx > 0 ? 1.45 : 0;
         const rz = -1.65;
@@ -4529,6 +4531,20 @@ export class InfiniteLiminalWorld {
         relay.rotation.y = relDx < 0 ? Math.PI * 0.25 : relDx > 0 ? -Math.PI * 0.25 : 0;
         trackDisposable(relay);
         group.add(relay);
+
+        // Three low-profile floor chevrons point toward the physical objective prop.
+        // Reuse the relay's accent/status material to keep draw calls and disposal simple.
+        const locatorMaterial = relay.userData.ledMat as THREE.Material | undefined;
+        if (locatorMaterial) {
+          for (let i = 0; i < 3; i++) {
+            const chevron = new THREE.Mesh(this.geo.cone, locatorMaterial);
+            chevron.scale.set(0.11, 0.22, 0.08);
+            chevron.rotation.x = -Math.PI * 0.5;
+            chevron.position.set(rx, 0.045, rz + 0.9 + i * 0.34);
+            chevron.renderOrder = 2;
+            group.add(chevron);
+          }
+        }
         this.objectiveMeshes.set(objSlot.id, relay);
         addColliderLocal(rx, rz, 0.85, 0.55, 0, 1.8);
 
@@ -4537,8 +4553,8 @@ export class InfiniteLiminalWorld {
           1.25,
           rz + 0.55,
           'objective_relay',
-          `[SPACE] ${ch.actionVerb} ${ch.objectiveNoun} (${objSlot.wingLabel})`,
-          `${ch.objectiveNoun} restored in ${objSlot.wingLabel}.`,
+          `[E] ${presentation.verb} ${presentation.noun} · ${objSlot.wingLabel}`,
+          `${presentation.description} Located in ${objSlot.wingLabel}.`,
           undefined,
           undefined,
           undefined,
@@ -4552,8 +4568,8 @@ export class InfiniteLiminalWorld {
         lights.push({
           position: new THREE.Vector3(wx + rx, 2.05, wz + rz),
           baseColor: new THREE.Color(done ? 0x34d399 : 0xfbbf24),
-          baseIntensity: 13,
-          distance: 11,
+          baseIntensity: 18,
+          distance: 14,
           flickerSeed: 0,
           flickerRate: 0.6,
           isBroken: false,
