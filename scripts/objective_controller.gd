@@ -203,6 +203,111 @@ func _set_completed_visual() -> void:
 		if child is MeshInstance3D:
 			child.material_override = _material(Color("53ef9b"), true)
 
+func _animate_mechanism(current_step: int, action: String, repetition: int) -> void:
+	var amount := 0.24 + float(repetition) * 0.025
+	match mechanic:
+		"circuit_breaker":
+			if current_step == 0:
+				var fuse := _find_visual("FuseSlot", 0)
+				if fuse:
+					fuse.scale.y = 0.42
+					fuse.material_override = glow_material
+			elif current_step == 1:
+				var handle := visual_root.find_child("BreakerHandle", true, false) as Node3D
+				if handle:
+					handle.rotation.z = -0.62
+		"pressure_valve":
+			if action == "right":
+				var wheel := visual_root.find_child("PressureWheel", true, false) as Node3D
+				if wheel:
+					wheel.rotate_object_local(Vector3.FORWARD, amount)
+			elif current_step == 2:
+				var hub := visual_root.find_child("ValveHub", true, false) as Node3D
+				if hub:
+					hub.material_override = glow_material
+		"pa_override":
+			var knobs := _find_visuals("TuningKnob")
+			if not knobs.is_empty():
+				var knob_index := 0 if action == "left" else 1 if action == "right" else 2
+				var knob: Node3D = knobs[mini(knob_index, knobs.size() - 1)]
+				knob.rotate_object_local(Vector3.FORWARD, -amount if action == "left" else amount)
+			var display := visual_root.find_child("FrequencyDisplay", true, false) as MeshInstance3D
+			if display:
+				display.material_override = glow_material
+		"memory_tape":
+			if current_step == 0:
+				var latch := visual_root.find_child("CassetteShell", true, false) as Node3D
+				if latch:
+					latch.position.y += 0.07
+			else:
+				var cassette := visual_root.find_child("CassetteShell", true, false) as Node3D
+				if cassette:
+					var tween := create_tween()
+					tween.tween_property(cassette, "position:y", 1.55, 0.22)
+					tween.parallel().tween_property(cassette, "scale", Vector3.ZERO, 0.22)
+		"shutter_panel":
+			if action == "forward":
+				var crank := visual_root.find_child("ShutterCrank", true, false) as Node3D
+				if crank:
+					crank.rotate_object_local(Vector3.FORWARD, -amount)
+				var grip := visual_root.find_child("CrankGrip", true, false) as Node3D
+				if grip:
+					grip.rotate_object_local(Vector3.FORWARD, -amount)
+			elif current_step == 2:
+				var gear := visual_root.find_child("ShutterGearbox", true, false) as MeshInstance3D
+				if gear:
+					gear.material_override = glow_material
+		"neural_anchor":
+			if current_step == 1:
+				var tethers := _find_visuals("ContainmentTether")
+				var sever_index := mini(repetition - 1, tethers.size() - 1)
+				if sever_index >= 0 and sever_index < tethers.size():
+					var tether: Node3D = tethers[sever_index]
+					var tween := create_tween()
+					tween.tween_property(tether, "scale", Vector3(0.01, 0.01, 0.01), 0.16)
+					tween.parallel().tween_property(tether, "position:y", 0.72, 0.16)
+		"water_purification":
+			if current_step == 0:
+				var filter := visual_root.find_child("FilterWindow", true, false) as MeshInstance3D
+				if filter:
+					filter.material_override = glow_material
+			elif current_step == 1:
+				var housing := visual_root.find_child("FilterHousing", true, false) as Node3D
+				if housing:
+					housing.rotate_object_local(Vector3.UP, amount * 0.18)
+			elif current_step == 2:
+				var bypass := visual_root.find_child("FlushBypassWheel", true, false) as Node3D
+				if bypass:
+					bypass.rotate_object_local(Vector3.FORWARD, amount)
+			elif current_step == 3:
+				var gauge := visual_root.find_child("PressureGauge", true, false) as MeshInstance3D
+				if gauge:
+					gauge.material_override = glow_material
+		"mirror_alignment":
+			if current_step == 1 or current_step == 2:
+				var reflectors := _find_visuals("ReflectorPlate")
+				var reflector_index := 0 if action == "left" else 1
+				if reflector_index < reflectors.size():
+					var reflector: Node3D = reflectors[reflector_index]
+					reflector.rotate_object_local(Vector3.UP, -amount if action == "left" else amount)
+			elif current_step == 3:
+				var emitter := visual_root.find_child("Emitter", true, false) as MeshInstance3D
+				if emitter:
+					emitter.material_override = glow_material
+
+func _find_visuals(node_name: String) -> Array[Node3D]:
+	var found: Array[Node3D] = []
+	for child in visual_root.get_children():
+		if child.name == node_name and child is Node3D:
+			found.append(child as Node3D)
+	return found
+
+func _find_visual(node_name: String, index: int) -> Node3D:
+	var found := _find_visuals(node_name)
+	if index < 0 or index >= found.size():
+		return null
+	return found[index]
+
 func get_prompt() -> String:
 	if completed:
 		return "COMPLETED - " + String(CampaignData.OBJECTIVE_PRESENTATION.get(mechanic, {}).get("name", mechanic))
@@ -224,7 +329,7 @@ func try_input(action: String) -> bool:
 		interaction_feedback.emit("REQUIRED: " + String(step.label))
 		return true
 	repetition_progress += 1
-	visual_root.rotate_y(0.07)
+	_animate_mechanism(step_index, action, repetition_progress)
 	var required := int(step.get("count", 1))
 	if repetition_progress >= required:
 		step_index += 1
