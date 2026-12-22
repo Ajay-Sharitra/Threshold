@@ -4045,23 +4045,100 @@ export function buildObjectiveRelayProp(
     metalness: 0.32,
   });
 
-  const base = new THREE.Mesh(geo.box, mats.darkSteel);
-  base.scale.set(0.76, 1.48, 0.44);
-  base.position.set(0, 0.74, 0);
-  base.castShadow = true;
-  base.receiveShadow = true;
-  group.add(base);
+  const isWallPanel =
+    mechanic === 'circuit_breaker' ||
+    mechanic === 'pa_override' ||
+    mechanic === 'shutter_panel';
 
-  const face = new THREE.Mesh(geo.box, mats.brushedAluminum);
-  face.scale.set(0.64, 0.62, 0.06);
-  face.position.set(0, 1.06, 0.22);
-  group.add(face);
+  if (isWallPanel) {
+    // Electrical / PA / shutter control boxes mount against the wall.
+    const cabinet = new THREE.Mesh(geo.box, mats.darkSteel);
+    cabinet.scale.set(0.76, 1.48, 0.44);
+    cabinet.position.set(0, 0.74, 0);
+    cabinet.castShadow = true;
+    cabinet.receiveShadow = true;
+    group.add(cabinet);
 
-  // Shared state strip remains visible from a distance for quick readability.
-  const statusBar = new THREE.Mesh(geo.box, ledMat);
-  statusBar.scale.set(0.56, 0.09, 0.05);
-  statusBar.position.set(0, 1.38, 0.23);
-  group.add(statusBar);
+    const face = new THREE.Mesh(geo.box, mats.brushedAluminum);
+    face.scale.set(0.64, 0.62, 0.06);
+    face.position.set(0, 1.06, 0.22);
+    group.add(face);
+
+    const statusBar = new THREE.Mesh(geo.box, ledMat);
+    statusBar.scale.set(0.56, 0.09, 0.05);
+    statusBar.position.set(0, 1.38, 0.23);
+    group.add(statusBar);
+  } else if (mechanic === 'pressure_valve') {
+    // The valve is a pipe-mounted handwheel, not a wall switch.
+    for (const x of [-0.42, 0.42]) {
+      const support = new THREE.Mesh(geo.box, mats.darkSteel);
+      support.scale.set(0.12, 0.58, 0.18);
+      support.position.set(x, 0.30, -0.06);
+      group.add(support);
+
+      const flange = new THREE.Mesh(geo.cyl12, mats.brushedAluminum);
+      flange.scale.set(0.22, 0.08, 0.22);
+      flange.rotation.z = Math.PI * 0.5;
+      flange.position.set(x, 0.62, -0.06);
+      group.add(flange);
+    }
+
+    const pipe = new THREE.Mesh(geo.cyl12, mats.darkSteel);
+    pipe.scale.set(0.15, 0.98, 0.15);
+    pipe.rotation.z = Math.PI * 0.5;
+    pipe.position.set(0, 0.62, -0.06);
+    group.add(pipe);
+
+    const indicator = new THREE.Mesh(geo.box, ledMat);
+    indicator.scale.set(0.22, 0.10, 0.04);
+    indicator.position.set(0, 0.86, 0.18);
+    group.add(indicator);
+  } else if (mechanic === 'memory_tape') {
+    // A waist-high retrieval table makes this a cassette pickup, not another panel.
+    const top = new THREE.Mesh(geo.box, mats.warmWood);
+    top.scale.set(0.92, 0.10, 0.64);
+    top.position.set(0, 0.66, 0);
+    top.castShadow = true;
+    group.add(top);
+
+    for (const x of [-0.36, 0.36]) {
+      for (const z of [-0.22, 0.22]) {
+        const leg = new THREE.Mesh(geo.box, mats.darkSteel);
+        leg.scale.set(0.09, 0.62, 0.09);
+        leg.position.set(x, 0.31, z);
+        group.add(leg);
+      }
+    }
+
+    const cassetteTray = new THREE.Mesh(geo.box, mats.darkSteel);
+    cassetteTray.scale.set(0.62, 0.035, 0.40);
+    cassetteTray.position.set(0, 0.73, 0);
+    group.add(cassetteTray);
+
+    const retrievalLamp = new THREE.Mesh(geo.sphere, ledMat);
+    retrievalLamp.scale.set(0.065, 0.065, 0.065);
+    retrievalLamp.position.set(0.34, 0.79, 0.18);
+    group.add(retrievalLamp);
+  } else {
+    // The neural anchor rises from a heavy floor-mounted containment plinth.
+    const plinth = new THREE.Mesh(geo.box, mats.darkSteel);
+    plinth.scale.set(0.82, 0.48, 0.72);
+    plinth.position.set(0, 0.24, 0);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    group.add(plinth);
+
+    const seal = new THREE.Mesh(geo.torus, mats.brushedAluminum);
+    seal.scale.set(0.46, 0.46, 0.52);
+    seal.position.set(0, 0.52, 0);
+    seal.rotation.x = Math.PI * 0.5;
+    group.add(seal);
+
+    const status = new THREE.Mesh(geo.sphere, ledMat);
+    status.scale.set(0.07, 0.07, 0.07);
+    status.position.set(0, 0.58, 0.32);
+    group.add(status);
+  }
 
   // The pivot is retained for the completion animation used by the world manager.
   const mechanismPivot = new THREE.Group();
@@ -4081,7 +4158,7 @@ export function buildObjectiveRelayProp(
     leverHandle.position.set(0, 0.26, 0);
     mechanismPivot.add(leverHandle);
   } else if (mechanic === 'pressure_valve') {
-    mechanismPivot.position.set(0, 1.04, 0.28);
+    mechanismPivot.position.set(0, 1.04, 0.22);
     const hub = new THREE.Mesh(geo.cyl8, mats.darkSteel);
     hub.scale.set(0.11, 0.10, 0.11);
     hub.rotation.x = Math.PI * 0.5;
@@ -4125,7 +4202,7 @@ export function buildObjectiveRelayProp(
       mechanismPivot.add(button);
     }
   } else if (mechanic === 'memory_tape') {
-    mechanismPivot.position.set(0, 1.02, 0.28);
+    mechanismPivot.position.set(0, 0.82, 0.12);
 
     const cassette = new THREE.Mesh(geo.box, darkInsetMat);
     cassette.scale.set(0.54, 0.32, 0.08);
