@@ -282,7 +282,7 @@ func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng:
 		"backrooms":
 			# Yellowed cubicle corridors and wall-mounted fluorescent service runs.
 			for side in [-1.0, 1.0]:
-				var x := side * 5.6
+				var x: float = float(side) * 5.6
 				if not _is_objective_bay(cell, side, -2.0, 2.4):
 					_add_static_box(root, "CubiclePartition", Vector3(x, 1.05, -2.0), Vector3(0.16, 2.1, 5.0), wall_material)
 					_add_static_box(root, "CubicleReturn", Vector3(x - side * 0.72, 1.05, 0.45), Vector3(1.45, 2.1, 0.16), wall_material)
@@ -301,7 +301,7 @@ func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng:
 		"school":
 			# Classroom furniture and locker banks stay to the side of the route.
 			for side in [-1.0, 1.0]:
-				var x := side * 6.8
+				var x: float = float(side) * 6.8
 				for index in range(4):
 					var z := -5.0 + float(index) * 2.8
 					if _is_objective_bay(cell, side, z, 2.4):
@@ -327,7 +327,7 @@ func _build_biome_architecture(root: Node3D, cell: Vector2i, biome: String, rng:
 		"mall":
 			# Shopfronts, display windows and benches establish the concourse.
 			for side in [-1.0, 1.0]:
-				var x := side * 8.05
+				var x: float = float(side) * 8.05
 				_add_static_box(root, "StorefrontHeader", Vector3(x, 3.0, 0), Vector3(0.25, 0.42, 12.5), trim_material)
 				for z in [-5.6, -1.9, 1.9, 5.6]:
 					if _is_objective_bay(cell, side, z, 2.4):
