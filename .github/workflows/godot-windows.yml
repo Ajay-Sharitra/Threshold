@@ -70,14 +70,18 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "godot-import.log"
-          & $env:GODOT_EXE --headless --editor --path "$env:GITHUB_WORKSPACE" --import --quit --verbose --log-file $log
-          $godotExit = $LASTEXITCODE
-          if (Test-Path $log) {
-            Write-Host "========== GODOT IMPORT LOG =========="
-            Get-Content $log -Tail 500
+          $stdout = Join-Path $env:RUNNER_TEMP "godot-import-stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "godot-import-stderr.log"
+          $arguments = '--headless --editor --path "' + $env:GITHUB_WORKSPACE + '" --import --quit --verbose --log-file "' + $log + '"'
+          $process = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $arguments -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Write-Host "Godot import process exit code: $($process.ExitCode)"
+          foreach ($file in @($stdout, $stderr, $log)) {
+            if (Test-Path $file) {
+              Write-Host "========== $file =========="
+              Get-Content $file -Tail 500
+            }
           }
-          if ($godotExit -ne 0) { throw "Godot import or script parse failed with exit code $godotExit." }
-
+          if ($process.ExitCode -ne 0) { throw "Godot import or script parse failed with exit code $($process.ExitCode)." }
       - name: Run native gameplay validation
         shell: pwsh
         run: |
