@@ -242,6 +242,8 @@ func _process(_delta: float) -> void:
 	if _game_active and not get_tree().paused and hud:
 		var chapter: Dictionary = CampaignData.get_chapter(CampaignState.current_chapter)
 		hud.set_metrics(player.noise_value, player.stamina, CampaignState.completed_count(), chapter.objectives.size())
+		hud.set_mission_tracker(chapter, CampaignState.completed_objectives)
+		hud.set_navigation_hint(player.global_transform.basis, player.global_position, world.get_next_objective_target(player.global_position))
 	if Input.is_action_just_pressed("pause"):
 		if _pause_menu_open:
 			_resume_game()
