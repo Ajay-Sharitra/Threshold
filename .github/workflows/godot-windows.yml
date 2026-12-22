@@ -69,8 +69,14 @@ jobs:
       - name: Import project and parse all GDScript resources
         shell: pwsh
         run: |
-          & $env:GODOT_EXE --headless --editor --path "$env:GITHUB_WORKSPACE" --import --quit
-          if ($LASTEXITCODE -ne 0) { throw "Godot import or script parse failed." }
+          $log = Join-Path $env:GITHUB_WORKSPACE "godot-import.log"
+          & $env:GODOT_EXE --headless --editor --path "$env:GITHUB_WORKSPACE" --import --quit --verbose --log-file $log
+          $godotExit = $LASTEXITCODE
+          if (Test-Path $log) {
+            Write-Host "========== GODOT IMPORT LOG =========="
+            Get-Content $log -Tail 500
+          }
+          if ($godotExit -ne 0) { throw "Godot import or script parse failed with exit code $godotExit." }
 
       - name: Run native gameplay validation
         shell: pwsh
