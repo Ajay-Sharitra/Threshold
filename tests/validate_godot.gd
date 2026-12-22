@@ -36,7 +36,7 @@ func _run_validation() -> void:
 		_check(failures, World.edge_is_open(cell, "east") == World.edge_is_open(cell + Vector2i(1, 0), "west"), "East/west doors match between adjacent cells")
 
 	var objective := Objective.new()
-	objective.configure("test_water", "water_purification", "TEST ROOM")
+	objective.configure("test_water", "water_purification", "TEST ROOM", false)
 	root.add_child(objective)
 	_check(failures, objective.try_input("interact"), "Water pump accepts the filter replacement action")
 	_check(failures, objective.try_input("forward"), "Water pump accepts repeated priming action")
