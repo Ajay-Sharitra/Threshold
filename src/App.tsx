@@ -121,6 +121,9 @@ function loadPersistedSettings(saveData: PersistentSaveData): EngineSettings {
       normalized.graphicsQuality = 'medium';
       normalized.shadowsEnabled = false;
       normalized.renderScalePct = Math.min(normalized.renderScalePct || 85, 85);
+      const { autoWalk: _omitAutoWalk, ...migratedSettings } = normalized;
+      void _omitAutoWalk;
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(migratedSettings));
       window.localStorage.setItem(PERFORMANCE_SETTINGS_MIGRATION_KEY, '1');
     }
 
