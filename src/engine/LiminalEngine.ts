@@ -3372,7 +3372,7 @@ export class LiminalEngine {
         const inWater = this.inSubmergedHazard || this.envSim.waterFlooded;
         const movement = this.lastSprinting ? 'sprint' : crouchActive ? 'crouch' : 'walk';
         const footstepProfile = getFootstepAcousticProfile(biome, inWater, movement, moveSpeed);
-        this.audio.playFootstep(biome, this.lastSprinting, crouchActive, inWater);
+        this.audio.playFootstep(biome, this.lastSprinting, crouchActive, inWater, footstepProfile.surface);
         const ep = this.anomalies.getEntityWorldPos();
         this.anomalies.intelligence.emitAcousticEvent(
           footstepProfile.eventKind,
