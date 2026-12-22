@@ -2133,11 +2133,37 @@ export class LiminalEngine {
       return;
     }
 
-    // 1. Campaign Objective Relay Activation (Circuit Breakers, Valves, PA Switches, Memory Tapes, Neural Anchors)
+    // 1. Chapter-specific objective interactions. Each campaign objective now
+    // has a short, authored multi-step operation instead of one generic press.
     if (item.kind === 'objective_relay' && item.objectiveId) {
+      const ch = this.world.getCurrentChapter();
+      const objectiveSlot = ch.objectives.find((objective) => objective.id === item.objectiveId);
+      const mechanic = objectiveSlot?.mechanic ?? 'circuit_breaker';
+      const steps = CAMPAIGN_OBJECTIVE_STEPS[mechanic];
+      const completedSteps = Math.max(0, item.objectiveStep ?? 0);
+
+      if (completedSteps < steps.length - 1) {
+        const completedAction = steps[completedSteps];
+        item.objectiveStep = completedSteps + 1;
+        this.world.advanceObjectiveMechanism(
+          item.objectiveId,
+          mechanic,
+          item.objectiveStep,
+          steps.length,
+        );
+        this.audio.playSpatialStinger(item.position, 'flicker');
+        this.showInspectMessage(
+          `${completedAction.toUpperCase()} · ${item.objectiveStep}/${steps.length}. NEXT: ${steps[item.objectiveStep]}.`,
+          5.0,
+          false,
+        );
+        this.emitHud();
+        return;
+      }
+
       const res = this.world.activateObjective(item.objectiveId);
       if (!res.newlyActivated) return;
-      const ch = this.world.getCurrentChapter();
+      item.objectiveStep = 0;
       this.audio.playSpatialStinger(item.position, 'flicker');
       this.composure = Math.min(100, this.composure + 18);
       this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
