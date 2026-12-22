@@ -425,6 +425,8 @@ export type PlayerArchetype =
   | 'FLASHLIGHT_RELIANT'
   | 'AVOIDANT';
 
+export type AcousticSurface = 'carpet' | 'tile' | 'metal' | 'concrete' | 'stone' | 'water';
+
 export interface AcousticEvent {
   id: number;
   kind:
@@ -466,6 +468,8 @@ export interface AcousticEvent {
   timeSec: number;
   investigated: boolean;
   suspiciousDecoy?: boolean;
+  /** Floor material used to derive the footstep's acoustic signature. */
+  surface?: AcousticSurface;
 }
 
 export interface EnvironmentalDisturbance {
@@ -1019,6 +1023,10 @@ export interface InteractableItem {
   portalLookPos?: THREE.Vector3;
   doorKey?: string;
   objectiveId?: string;
+  /** Number of completed steps in a multi-stage campaign objective interaction. */
+  objectiveStep?: number;
+  /** Progress within a physical interaction step that requires repeated controls. */
+  objectiveActionProgress?: number;
   missionNodeId?: string;
   supplyId?: string;
   /** Optional biome association for comfort props whose dialogue dynamically shifts 4:1 into trauma */

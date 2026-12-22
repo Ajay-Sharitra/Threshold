@@ -2,9 +2,8 @@ import * as THREE from 'three';
 
 /**
  * High-FPS Alien: Isolation Filmic + God-Mode Reality Fracture + Crimson Lockdown + 1996 VHS Shader.
- * Consolidates ACES Filmic tone mapping, linear->sRGB encoding, soft emissive halation,
- * reality-tear chromatic fracture, emergency crimson dread grade, and VHS optical grain
- * into ONE fast fullscreen pass.
+ * PSX-oriented output conversion: virtual pixel grid, ordered dithering and palette
+ * quantization, with optional anomaly-only signal damage for explicit horror events.
  */
 export const VhsCamcorderShader = {
   uniforms: {
@@ -71,15 +70,6 @@ export const VhsCamcorderShader = {
       float r2 = dot(centered, centered);
       centered *= 1.0 + k * r2;
       return centered * 0.5 + 0.5;
-    }
-
-    vec3 acesFilmic(vec3 x) {
-      const float a = 2.51;
-      const float b = 0.03;
-      const float c = 2.43;
-      const float d = 0.59;
-      const float e = 0.14;
-      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
     }
 
     float orderedDither4x4(vec2 pixel) {
@@ -181,7 +171,9 @@ export const VhsCamcorderShader = {
       vec3 detail = clamp(hdr - avgNbr, vec3(-0.18), vec3(0.18));
       hdr += detail * (0.22 * (1.0 - 0.4 * vhsAmt));
 
-      vec3 col = acesFilmic(max(hdr, vec3(0.0)) * uExposure);
+      // PSX palette conversion: preserve the scene's restrained values instead of
+      // applying a modern filmic highlight roll-off before colour quantization.
+      vec3 col = clamp(max(hdr, vec3(0.0)) * uExposure, 0.0, 1.0);
 
       // Alien: Isolation cinematic shadow/highlight split grade
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));

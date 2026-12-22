@@ -2,9 +2,9 @@
 
 @layer base {
   :root {
-    --font-display: 'Archivo', system-ui, -apple-system, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --font-display: 'Cascadia Mono', Consolas, 'Lucida Console', monospace;
+    --font-sans: 'Cascadia Mono', Consolas, 'Lucida Console', monospace;
+    --font-mono: 'Cascadia Mono', Consolas, 'Lucida Console', monospace;
 
     --surface-void: #07080a;
     --surface-panel: #0d0f13;
@@ -33,11 +33,16 @@
     color: var(--text-primary);
     font-family: var(--font-sans);
     font-size: calc(16px * var(--text-scale));
+    -webkit-font-smoothing: none;
+    font-smooth: never;
   }
 }
 
 .font-display {
   font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .font-mono-tech {

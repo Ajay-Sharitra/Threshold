@@ -107,9 +107,12 @@ import {
 } from './props';
 import {
   CAMPAIGN_CHAPTERS,
+  CHAPTER_OBJECTIVE_PRESENTATION,
+  CHAPTER_OBJECTIVE_STEPS,
   ChapterDefinition,
   getZoneLabelForOffset,
 } from './gameCampaign';
+import type { ChapterObjectiveMechanic } from './gameCampaign';
 
 export const CELL_SIZE = 8;
 export const HOUSE_HEIGHT = 2.8;
@@ -283,6 +286,16 @@ export class InfiniteLiminalWorld {
   private readonly poolReflector: Reflector | null;
 
   private readonly cells = new Map<string, CellRecord>();
+  private readonly pendingCellBuilds: Array<{ cx: number; cz: number; key: string }> = [];
+  private readonly pendingCellKeys = new Set<string>();
+  private readonly wantedCellKeys = new Set<string>();
+  private poolReflectorDirty = false;
+  private readonly streamedCellBuildBudget = 1;
+  private staticWorldCachesDirty = true;
+  private cachedStaticColliders: WallCollider[] = [];
+  private cachedAllLights: LightAnchor[] = [];
+  private readonly mannequinWorldPos = new THREE.Vector3();
+  private mannequinLookAccumSec = 0;
   private readonly edgeOpen = new Map<string, boolean>();
   private readonly cellEpochs = new Map<string, number>();
   private readonly visitCounts = new Map<string, number>();
@@ -401,6 +414,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -413,6 +427,61 @@ export class InfiniteLiminalWorld {
     this.lastCenterZ = Number.NaN;
     this.updateAround(dest, true);
     return { dest, chapter };
+  }
+
+  public advanceObjectiveMechanism(
+    objectiveId: string,
+    mechanic: ChapterObjectiveMechanic,
+    completedSteps: number,
+    totalSteps: number,
+  ): void {
+    const mesh = this.objectiveMeshes.get(objectiveId);
+    const pivot = mesh?.userData.leverPivot as THREE.Group | undefined;
+    if (!pivot) return;
+
+    const progress = THREE.MathUtils.clamp(
+      completedSteps / Math.max(1, totalSteps),
+      0,
+      1,
+    );
+    const basePosition = pivot.userData.basePosition as THREE.Vector3 | undefined;
+    const baseScale = pivot.userData.baseScale as THREE.Vector3 | undefined;
+    if (basePosition) pivot.position.copy(basePosition);
+    if (baseScale) pivot.scale.copy(baseScale);
+    pivot.rotation.set(0, 0, 0);
+
+    switch (mechanic) {
+      case 'circuit_breaker':
+        pivot.rotation.x = THREE.MathUtils.lerp(0.65, -0.55, progress);
+        break;
+      case 'pressure_valve':
+        pivot.rotation.z = progress * Math.PI * 2;
+        break;
+      case 'pa_override':
+        pivot.rotation.y = progress * 0.42;
+        pivot.position.y += progress * 0.025;
+        break;
+      case 'memory_tape':
+        pivot.rotation.y = progress * Math.PI * 0.5;
+        pivot.position.y += progress * 0.08;
+        break;
+      case 'shutter_panel':
+        pivot.rotation.x = progress * -0.18;
+        pivot.position.y += progress * 0.16;
+        break;
+      case 'neural_anchor':
+        pivot.rotation.y = progress * Math.PI * 0.35;
+        pivot.scale.multiplyScalar(1 + progress * 0.14);
+        break;
+      case 'water_purification':
+        pivot.rotation.z = progress * Math.PI * 2;
+        pivot.position.y += progress * 0.045;
+        break;
+      case 'mirror_alignment':
+        pivot.rotation.y = THREE.MathUtils.lerp(-0.42, 0.42, progress);
+        pivot.rotation.x = Math.sin(progress * Math.PI) * 0.16;
+        break;
+    }
   }
 
   public activateObjective(objectiveId: string): {
@@ -442,8 +511,12 @@ export class InfiniteLiminalWorld {
         ledMat.emissive.setHex(0x10b981);
         ledMat.emissiveIntensity = 3.4;
       }
-      const lever = relayMesh.userData.leverPivot as THREE.Group | undefined;
-      if (lever) lever.rotation.x = -0.55;
+      this.advanceObjectiveMechanism(
+        objectiveId,
+        relayMesh.userData.objectiveMechanic as ChapterObjectiveMechanic,
+        1,
+        1,
+      );
     }
 
     // Mark interactable as completed so its prompt disappears cleanly
@@ -532,6 +605,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -641,15 +715,16 @@ export class InfiniteLiminalWorld {
     let best: { worldX: number; worldZ: number; distM: number; label: string } | null = null;
     for (const obj of chapter.objectives) {
       if (this.completedObjectives.has(obj.id)) continue;
-      const ox = (this.originCellX + obj.dx) * CELL_SIZE;
-      const oz = (this.originCellZ + obj.dz) * CELL_SIZE;
+      const sideOffset = obj.dx < 0 ? -2.15 : obj.dx > 0 ? 2.15 : 0;
+      const ox = (this.originCellX + obj.dx) * CELL_SIZE + sideOffset;
+      const oz = (this.originCellZ + obj.dz) * CELL_SIZE - 1.95;
       const d = Math.hypot(ox - playerPos.x, oz - playerPos.z);
       if (!best || d < best.distM) {
         best = {
           worldX: ox,
           worldZ: oz,
           distM: d,
-          label: `${chapter.objectiveNoun} · ${obj.wingLabel}`,
+          label: `${CHAPTER_OBJECTIVE_PRESENTATION[obj.mechanic].noun} · ${obj.wingLabel}`,
         };
       }
     }
@@ -704,6 +779,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(cell);
       const fresh = this.buildCell(cell.cx, cell.cz, false, false);
       this.cells.set(key, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       if (fresh.biome !== cell.biome || phase >= 2) {
         this.markCellMutated(cell.cx, cell.cz, reason);
@@ -969,14 +1045,26 @@ export class InfiniteLiminalWorld {
     return cell?.qualityScore?.overall ?? null;
   }
 
-  public getActiveStaticColliders(): WallCollider[] {
-    const out: WallCollider[] = [];
+  private rebuildStaticWorldCaches(): void {
+    const colliders: WallCollider[] = [];
+    const lights: LightAnchor[] = [];
     for (const cell of this.cells.values()) {
-      for (let i = 0; i < cell.colliders.length; i++) {
-        out.push(cell.colliders[i]);
-      }
+      for (let i = 0; i < cell.colliders.length; i++) colliders.push(cell.colliders[i]);
+      for (let i = 0; i < cell.lights.length; i++) lights.push(cell.lights[i]);
     }
-    return out;
+    this.cachedStaticColliders = colliders;
+    this.cachedAllLights = lights;
+    this.staticWorldCachesDirty = false;
+  }
+
+  public getActiveStaticColliders(): WallCollider[] {
+    // During incremental room streaming, keep the previous collision index stable.
+    // Publish one rebuilt index after the current room queue drains, rather than
+    // rebuilding the entire static broadphase once per generated room.
+    if (this.staticWorldCachesDirty && this.pendingCellBuilds.length === 0) {
+      this.rebuildStaticWorldCaches();
+    }
+    return this.cachedStaticColliders;
   }
 
   /**
@@ -998,6 +1086,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -1192,6 +1281,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -1277,6 +1367,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(oldCell);
       const fresh = this.buildCell(oldCell.cx, oldCell.cz, dotForward > 0.25, true);
       this.cells.set(k, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       this.markCellMutated(oldCell.cx, oldCell.cz, 'RNN Predicted Path Sabotage');
     }
@@ -1347,6 +1438,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(oldCell);
       const fresh = this.buildCell(oldCell.cx, oldCell.cz, true, true);
       this.cells.set(k, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       this.markCellMutated(oldCell.cx, oldCell.cz, reason);
     }
@@ -1604,6 +1696,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -1670,6 +1763,7 @@ export class InfiniteLiminalWorld {
     this.disposeCell(existing);
     const fresh = this.buildCell(cx, cz, false, true);
     this.cells.set(key, fresh);
+    this.staticWorldCachesDirty = true;
     this.root.add(fresh.group);
     this.markCellMutated(cx, cz, reason);
     this.rebuildPoolReflectorGeometry();
@@ -2048,45 +2142,97 @@ export class InfiniteLiminalWorld {
     this.poolReflector.visible = true;
   }
 
+  private buildPendingStreamCells(playerPos: THREE.Vector3, budget: number): number {
+    let built = 0;
+    while (built < budget && this.pendingCellBuilds.length > 0) {
+      const request = this.pendingCellBuilds.shift()!;
+      this.pendingCellKeys.delete(request.key);
+      if (!this.wantedCellKeys.has(request.key) || this.cells.has(request.key)) continue;
+
+      const visits = this.visitCounts.get(request.key) ?? 0;
+      const cell = this.buildCell(request.cx, request.cz, false, visits >= 2);
+      this.cells.set(request.key, cell);
+      this.staticWorldCachesDirty = true;
+      this.root.add(cell.group);
+      this.poolReflectorDirty = true;
+      built++;
+    }
+
+    // Pool reflection geometry is expensive to rebuild because it spans every streamed water
+    // cell. Rebuild once after the current streaming batch, not once for every generated room.
+    if (this.poolReflectorDirty && this.pendingCellBuilds.length === 0) {
+      this.rebuildPoolReflectorGeometry();
+      this.poolReflectorDirty = false;
+    }
+    return built;
+  }
+
   public updateAround(playerPos: THREE.Vector3, forceRebuild = false): void {
     const centerX = Math.round(playerPos.x / CELL_SIZE);
     const centerZ = Math.round(playerPos.z / CELL_SIZE);
 
     if (!forceRebuild && centerX === this.lastCenterX && centerZ === this.lastCenterZ) {
+      this.buildPendingStreamCells(playerPos, this.streamedCellBuildBudget);
       return;
     }
 
     this.lastCenterX = centerX;
     this.lastCenterZ = centerZ;
+    this.wantedCellKeys.clear();
 
-    const needed = new Set<string>();
-    let changed = false;
     for (let dx = -ACTIVE_RADIUS; dx <= ACTIVE_RADIUS; dx++) {
       for (let dz = -ACTIVE_RADIUS; dz <= ACTIVE_RADIUS; dz++) {
         const cx = centerX + dx;
         const cz = centerZ + dz;
         const key = this.cellKey(cx, cz);
-        needed.add(key);
-        if (!this.cells.has(key)) {
-          const visits = this.visitCounts.get(key) ?? 0;
-          const cell = this.buildCell(cx, cz, false, visits >= 2);
-          this.cells.set(key, cell);
-          this.root.add(cell.group);
-          changed = true;
-        }
+        this.wantedCellKeys.add(key);
       }
     }
 
+    let removedAny = false;
     for (const [key, cell] of this.cells.entries()) {
-      if (!needed.has(key)) {
+      if (!this.wantedCellKeys.has(key)) {
         this.disposeCell(cell);
         this.cells.delete(key);
-        changed = true;
+        this.staticWorldCachesDirty = true;
+        removedAny = true;
+      }
+    }
+    if (removedAny) this.poolReflectorDirty = true;
+
+    if (forceRebuild) {
+      this.pendingCellBuilds.length = 0;
+      this.pendingCellKeys.clear();
+    }
+
+    const missing: Array<{ cx: number; cz: number; key: string; distanceSq: number }> = [];
+    for (let dx = -ACTIVE_RADIUS; dx <= ACTIVE_RADIUS; dx++) {
+      for (let dz = -ACTIVE_RADIUS; dz <= ACTIVE_RADIUS; dz++) {
+        const cx = centerX + dx;
+        const cz = centerZ + dz;
+        const key = this.cellKey(cx, cz);
+        if (this.cells.has(key) || this.pendingCellKeys.has(key)) continue;
+        missing.push({
+          cx,
+          cz,
+          key,
+          distanceSq: dx * dx + dz * dz,
+        });
       }
     }
 
-    if (changed || forceRebuild) {
-      this.rebuildPoolReflectorGeometry();
+    // Build the centre and the cells immediately around the player first. This prevents
+    // navigation, collisions and interaction prompts from running into unloaded near-field cells.
+    missing.sort((a, b) => a.distanceSq - b.distanceSq);
+    for (const request of missing) {
+      this.pendingCellBuilds.push({ cx: request.cx, cz: request.cz, key: request.key });
+      this.pendingCellKeys.add(request.key);
+    }
+
+    if (forceRebuild) {
+      this.buildPendingStreamCells(playerPos, Number.MAX_SAFE_INTEGER);
+    } else {
+      this.buildPendingStreamCells(playerPos, this.streamedCellBuildBudget);
     }
   }
 
@@ -2097,7 +2243,11 @@ export class InfiniteLiminalWorld {
     cameraForward: THREE.Vector3,
   ): void {
     this.worldClockSec = elapsed;
-    const toMannequin = new THREE.Vector3();
+    this.mannequinLookAccumSec += dt;
+    const updateMannequinGaze = this.mannequinLookAccumSec >= 1 / 12;
+    const mannequinGazeDt = updateMannequinGaze ? this.mannequinLookAccumSec : 0;
+    if (updateMannequinGaze) this.mannequinLookAccumSec = 0;
+    const toMannequin = this.mannequinWorldPos;
 
     if (this.mats.poolWaterRippleOverlay.normalMap) {
       this.mats.poolWaterRippleOverlay.normalMap.offset.x =
@@ -2124,6 +2274,7 @@ export class InfiniteLiminalWorld {
         cell.group.scale.x = THREE.MathUtils.damp(cell.group.scale.x, targetSx, 3.4, dt);
       }
 
+      if (!updateMannequinGaze) continue;
       for (const m of cell.mannequins) {
         const headPivot = m.userData.headPivot as THREE.Group | undefined;
         if (!headPivot) continue;
@@ -2140,7 +2291,7 @@ export class InfiniteLiminalWorld {
         if (lookingAtMannequin < 0.72) {
           const desiredWorldYaw = Math.atan2(dx, dz);
           const localYaw = desiredWorldYaw - m.rotation.y;
-          headPivot.rotation.y = THREE.MathUtils.damp(headPivot.rotation.y, localYaw, 4.5, dt);
+          headPivot.rotation.y = THREE.MathUtils.damp(headPivot.rotation.y, localYaw, 4.5, mannequinGazeDt);
         }
       }
     }
@@ -2162,6 +2313,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
 
     this.originCellX = Math.round(playerPos.x / CELL_SIZE);
@@ -2246,6 +2398,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(oldCell);
       const fresh = this.buildCell(cx, cz, visibleMode, corrupted || this.globalDread > 0.55);
       this.cells.set(key, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       this.markCellMutated(cx, cz, visibleMode ? 'Spatial Collapse Rewrite' : 'Non-Euclidean Shift');
       rebuilt++;
@@ -2383,11 +2536,10 @@ export class InfiniteLiminalWorld {
   }
 
   public getAllLights(): LightAnchor[] {
-    const list: LightAnchor[] = [];
-    for (const cell of this.cells.values()) {
-      for (const l of cell.lights) list.push(l);
+    if (this.staticWorldCachesDirty && this.pendingCellBuilds.length === 0) {
+      this.rebuildStaticWorldCaches();
     }
-    return list;
+    return this.cachedAllLights;
   }
 
   public getOpenNeighbors(
@@ -4443,23 +4595,57 @@ export class InfiniteLiminalWorld {
       const objSlot = ch.objectives.find((o) => o.dx === relDx && o.dz === relDz);
       if (objSlot) {
         const done = this.completedObjectives.has(objSlot.id);
-        const relay = buildObjectiveRelayProp(this.mats, this.geo, done);
-        const rx = relDx < 0 ? -1.45 : relDx > 0 ? 1.45 : 0;
-        const rz = -1.65;
-        relay.position.set(rx, isPool && isPoolCathedral ? 0.24 : 0, rz);
+        const presentation = CHAPTER_OBJECTIVE_PRESENTATION[objSlot.mechanic];
+        const relay = buildObjectiveRelayProp(this.mats, this.geo, done, objSlot.mechanic);
+        // Keep objective equipment against a side/rear wall, away from the room's
+        // circulation spine. The three floor chevrons remain visible from the doorway.
+        const rx = relDx < 0 ? -2.15 : relDx > 0 ? 2.15 : 0;
+        const rz = -1.95;
+        const objectiveFloorY = isPool && isPoolCathedral ? 0.24 : 0;
+        relay.position.set(rx, objectiveFloorY, rz);
         relay.rotation.y = relDx < 0 ? Math.PI * 0.25 : relDx > 0 ? -Math.PI * 0.25 : 0;
         trackDisposable(relay);
         group.add(relay);
-        this.objectiveMeshes.set(objSlot.id, relay);
-        addColliderLocal(rx, rz, 0.85, 0.55, 0, 1.8);
 
+        // A bright floor ring marks the interaction footprint without filling the
+        // approach lane or competing with the relay's unique silhouette.
+        const locatorMaterial = relay.userData.ledMat as THREE.Material | undefined;
+        if (locatorMaterial) {
+          const objectiveRing = new THREE.Mesh(this.geo.torus, locatorMaterial);
+          objectiveRing.rotation.x = Math.PI * 0.5;
+          objectiveRing.scale.set(0.78, 0.78, 0.16);
+          objectiveRing.position.set(rx, objectiveFloorY + 0.045, rz);
+          objectiveRing.renderOrder = 2;
+          group.add(objectiveRing);
+
+          for (let i = 0; i < 3; i++) {
+            const chevron = new THREE.Mesh(this.geo.cone, locatorMaterial);
+            chevron.scale.set(0.11, 0.22, 0.08);
+            chevron.rotation.x = -Math.PI * 0.5;
+            chevron.position.set(rx, objectiveFloorY + 0.045, rz + 0.9 + i * 0.34);
+            chevron.renderOrder = 2;
+            group.add(chevron);
+          }
+        }
+        this.objectiveMeshes.set(objSlot.id, relay);
+        const objectiveWidth =
+          objSlot.mechanic === 'mirror_alignment' ? 1.28 :
+            objSlot.mechanic === 'water_purification' ? 1.08 : 0.85;
+        const objectiveDepth =
+          objSlot.mechanic === 'water_purification' ? 0.86 :
+            objSlot.mechanic === 'mirror_alignment' ? 0.72 : 0.55;
+        addColliderLocal(rx, rz, objectiveWidth, objectiveDepth, 0, 1.8);
+
+        const objectiveInteractHeight =
+          objSlot.mechanic === 'mirror_alignment' ? 0.92 :
+            objSlot.mechanic === 'water_purification' ? 1.05 : 1.25;
         const objItem = addInteractableLocal(
           rx,
-          1.25,
+          objectiveInteractHeight,
           rz + 0.55,
           'objective_relay',
-          `[SPACE] ${ch.actionVerb} ${ch.objectiveNoun} (${objSlot.wingLabel})`,
-          `${ch.objectiveNoun} restored in ${objSlot.wingLabel}.`,
+          `${CHAPTER_OBJECTIVE_STEPS[objSlot.mechanic][0].label} · ${objSlot.wingLabel}`,
+          `${presentation.description} Located in ${objSlot.wingLabel}.`,
           undefined,
           undefined,
           undefined,
@@ -4473,8 +4659,8 @@ export class InfiniteLiminalWorld {
         lights.push({
           position: new THREE.Vector3(wx + rx, 2.05, wz + rz),
           baseColor: new THREE.Color(done ? 0x34d399 : 0xfbbf24),
-          baseIntensity: 13,
-          distance: 11,
+          baseIntensity: 18,
+          distance: 14,
           flickerSeed: 0,
           flickerRate: 0.6,
           isBroken: false,
@@ -5315,6 +5501,7 @@ export class InfiniteLiminalWorld {
     this.clearAllDynamicPhysics();
     for (const cell of this.cells.values()) this.disposeCell(cell);
     this.cells.clear();
+    this.staticWorldCachesDirty = true;
     this.neuralMats?.dispose();
     this.neuralMats = null;
     if (this.poolReflector) {

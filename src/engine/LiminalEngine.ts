@@ -37,7 +37,8 @@ import {
   ViewportRect,
 } from './types';
 import { DynamicNavObstacle } from './navigationMesh';
-import { CAMPAIGN_CHAPTERS } from './gameCampaign';
+import { CAMPAIGN_CHAPTERS, CHAPTER_OBJECTIVE_PRESENTATION, CHAPTER_OBJECTIVE_STEPS } from './gameCampaign';
+import type { CampaignObjectiveInput } from './gameCampaign';
 import {
   DEFAULT_CUSTOM_NIGHTMARE,
   DESCENT_BIOME_SEQUENCE,
@@ -61,12 +62,13 @@ import {
 import { getFloorSurfaceForBiome, RigidBodyState } from './physicsWorld';
 import { SectorBlueprint } from './sectorBlueprint';
 import { PlayerPushArmsRig, ShoppingCartController } from './shoppingCartSystem';
-import { createMaterialLibrary, MaterialLibrary } from './textures';
+import { applyPSXObject3D, createMaterialLibrary, MaterialLibrary, setPSXRenderResolution } from './textures';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
 import { AtmosphericLightingRig } from './lighting';
 import { VhsCamcorderShader } from './vhsShader';
 import { LiminalSpatialAudio } from './spatialAudio';
 import { AnomalyDirector } from './anomalySystem';
+import { getFootstepAcousticProfile, getStealthNoiseTargetPct } from './stealthAcoustics';
 import {
   requestAutonomousDirectorDecision,
   requestGeminiSynthesizedLevel,
@@ -118,16 +120,18 @@ function qualityToMaxDpr(quality: GraphicsQuality): number {
   const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   switch (quality) {
     case 'low':
-      return 0.85;
+      return Math.min(nativeDpr, 0.85);
     case 'medium':
-      return Math.min(nativeDpr, 1.1);
+      return Math.min(nativeDpr, 1.0);
+    case 'high':
+      return Math.min(nativeDpr, 1.15);
     case 'cinematic':
     case 'ultra':
-      return Math.min(nativeDpr, 1.75);
+      return Math.min(nativeDpr, 1.35);
     case 'custom':
-      return Math.min(nativeDpr, 1.5);
+      return Math.min(nativeDpr, 1.05);
     default:
-      return Math.min(nativeDpr, 1.4);
+      return Math.min(nativeDpr, 1.0);
   }
 }
 
@@ -228,6 +232,11 @@ export class LiminalEngine {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly aiPovCamera: THREE.PerspectiveCamera;
+  private readonly consoleViewScene: THREE.Scene;
+  private readonly consoleViewCamera: THREE.OrthographicCamera;
+  private readonly consoleViewMaterial: THREE.ShaderMaterial;
+  private readonly consoleViewQuad: THREE.Mesh;
+  private readonly consoleViewTarget: THREE.WebGLRenderTarget;
   private aiPovMode: AiPovCameraMode = 'entity_eyes';
   private aiPovRect: ViewportRect | null = null;
   private subjectCamRect: ViewportRect | null = null;
@@ -310,6 +319,11 @@ export class LiminalEngine {
 
   // Input state
   private readonly keys = new Set<string>();
+  private readonly dynamicObstacleScratch: DynamicNavObstacle[] = [];
+  private readonly barricadedDoorScratch = new Set<string>();
+  private readonly physicsEventPosition = new THREE.Vector3();
+  private readonly manipulationPosition = new THREE.Vector3();
+  private readonly directorCuePosition = new THREE.Vector3();
   private pointerLocked = false;
   private isDragging = false;
   private lastDragX = 0;
@@ -370,11 +384,40 @@ export class LiminalEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
+    setPSXRenderResolution(width, height);
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, width / Math.max(1, height), 0.12, 95);
     this.camera.position.copy(this.playerPos);
     this.camera.add(this.pushArms.root);
     this.scene.add(this.camera);
     this.aiPovCamera = new THREE.PerspectiveCamera(66, 16 / 9, 0.12, 85);
+
+    // Secondary surveillance cameras use their own low-resolution target and
+    // the same palette/dither shader as the main game. This prevents the AI
+    // console from switching back to a modern full-resolution renderer.
+    this.consoleViewTarget = new THREE.WebGLRenderTarget(426, 240, {
+      type: THREE.UnsignedByteType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    this.consoleViewScene = new THREE.Scene();
+    this.consoleViewCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    this.consoleViewCamera.position.z = 1;
+    this.consoleViewMaterial = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.clone(VhsCamcorderShader.uniforms),
+      vertexShader: VhsCamcorderShader.vertexShader,
+      fragmentShader: VhsCamcorderShader.fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.consoleViewQuad = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      this.consoleViewMaterial,
+    );
+    this.consoleViewQuad.frustumCulled = false;
+    this.consoleViewScene.add(this.consoleViewQuad);
 
     this.mats = createMaterialLibrary(this.renderer, this.isSoftwareGl);
     this.world = new InfiniteLiminalWorld(this.mats, this.isSoftwareGl);
@@ -388,6 +431,9 @@ export class LiminalEngine {
     this.audio.setVolume(initialSettings.audioVolume);
 
     this.anomalies = new AnomalyDirector(this.scene, this.mats);
+    // Hook the live scene graph once. All future chunks, props, anomaly meshes,
+    // cart cargo and lighting objects are converted as they are attached.
+    applyPSXObject3D(this.scene);
     this.anomalies.voice.setEnabled(initialSettings.audioEnabled);
     this.anomalies.voice.setVolume(initialSettings.audioVolume);
     this.anomalies.voice.onWhisperAudioBed = (earSide, dur, harsh) => {
@@ -466,11 +512,11 @@ export class LiminalEngine {
     // Every run opens cleanly from the beginning in quiet humming Level 0 Backrooms
     // (the AI silently carries over learned neural weights & movement patterns until Phase 1+ awakening).
 
-    if (!this.isSoftwareGl) {
-      // Ultra-fast 2-pass HDR pipeline (RenderPass -> unified ACES Filmic + Emissive Halation + VHS ShaderPass)
-      // Eliminates the heavy multi-pass GTAO/UnrealBloom/OutputPass GPU bottleneck for rock-solid 60 FPS!
+    {
+      // Every renderer, including software WebGL, uses the same 240-line PSX frame.
+      // Software renderers use an 8-bit target for broader compatibility and lower memory use.
       const rt = new THREE.WebGLRenderTarget(width, height, {
-        type: THREE.HalfFloatType,
+        type: this.isSoftwareGl ? THREE.UnsignedByteType : THREE.HalfFloatType,
         samples: 0,
       });
       this.composer = new EffectComposer(this.renderer, rt);
@@ -504,15 +550,87 @@ export class LiminalEngine {
       this.composer.addPass(this.vhsPass);
 
       this.renderer.compile(this.scene, this.camera);
-    } else {
-      this.composer = null;
-      this.vhsPass = null;
     }
 
     this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
     this.bindEvents();
     this.emitHud();
     this.startLoop();
+  }
+
+  private computePSXComposerPixelRatio(): number {
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    // Keep the 3D scene render target at 240 virtual scanlines. The final shader
+    // pass upscales that buffer to the native Electron/browser drawing buffer.
+    const drsRatio = this.maxRenderScale > 0.001
+      ? THREE.MathUtils.clamp(this.currentRenderScale / this.maxRenderScale, 0.55, 1.0)
+      : 1.0;
+    return THREE.MathUtils.clamp((240 / height) * drsRatio, 0.16, 1.0);
+  }
+
+  /**
+   * Render a secondary 3D camera to a 240-line target, then upscale it through
+   * the same PSX palette and ordered-dither pass used by the primary camera.
+   * The scissor rectangle confines the final quad to its monitor viewport.
+   */
+  private renderPSXConsoleFeed(
+    camera: THREE.PerspectiveCamera,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): void {
+    const targetHeight = 240;
+    const targetWidth = Math.max(
+      160,
+      Math.round(targetHeight * (Math.max(1, width) / Math.max(1, height))),
+    );
+    if (
+      this.consoleViewTarget.width !== targetWidth ||
+      this.consoleViewTarget.height !== targetHeight
+    ) {
+      this.consoleViewTarget.setSize(targetWidth, targetHeight);
+    }
+
+    const previousTarget = this.renderer.getRenderTarget();
+    const pixelRatio = Math.max(0.1, this.renderer.getPixelRatio());
+
+    this.renderer.setRenderTarget(this.consoleViewTarget);
+    this.renderer.setViewport(
+      0,
+      0,
+      targetWidth / pixelRatio,
+      targetHeight / pixelRatio,
+    );
+    this.renderer.setScissorTest(false);
+    this.renderer.clear(true, true, true);
+    this.renderer.render(this.scene, camera);
+
+    this.renderer.setRenderTarget(previousTarget);
+    this.renderer.setViewport(x, y, width, height);
+    this.renderer.setScissor(x, y, width, height);
+    this.renderer.setScissorTest(true);
+
+    const uniforms = this.consoleViewMaterial.uniforms;
+    uniforms.tDiffuse.value = this.consoleViewTarget.texture;
+    uniforms.uTime.value = this.elapsed;
+    uniforms.uIntensity.value = 0;
+    uniforms.uGlitch.value = 0;
+    uniforms.uFracture.value = 0;
+    uniforms.uCrimson.value = 0;
+    uniforms.uExposure.value = 1.0;
+    (uniforms.uResolution.value as THREE.Vector2).set(targetWidth, targetHeight);
+    (uniforms.uPixelResolution.value as THREE.Vector2).set(targetWidth, targetHeight);
+    uniforms.uColorLevels.value = 32;
+    uniforms.uDitherStrength.value = 0.72;
+    uniforms.uGrainScale.value = 0;
+    uniforms.uChromaticScale.value = 0;
+    uniforms.uVignetteScale.value = 0.18;
+    uniforms.uBloomScale.value = 0;
+    uniforms.uDistortionScale.value = 0;
+
+    this.renderer.render(this.consoleViewScene, this.consoleViewCamera);
+    this.renderer.setScissorTest(false);
   }
 
   private computeTargetRenderScale(s: EngineSettings): number {
@@ -551,7 +669,7 @@ export class LiminalEngine {
     this.currentRenderScale = this.maxRenderScale;
     this.renderer.setPixelRatio(this.currentRenderScale);
     if (this.composer) {
-      this.composer.setPixelRatio(this.currentRenderScale);
+      this.composer.setPixelRatio(this.computePSXComposerPixelRatio());
     }
 
     // 3. FOV immediate sync
@@ -2009,7 +2127,128 @@ export class LiminalEngine {
     this.audio.updateCartRollingAudio(false, 0, 1, 0, this.elapsed);
   }
 
-  public interact(): void {
+  private handleObjectiveInput(code: string): boolean {
+    const item = this.currentInteractable;
+    if (this.gameState !== 'playing' || !item || item.kind !== 'objective_relay' || !item.objectiveId) {
+      return false;
+    }
+
+    let input: 'left' | 'right' | 'forward' | null = null;
+    switch (code) {
+      case 'KeyA':
+      case 'ArrowLeft':
+        input = 'left';
+        break;
+      case 'KeyD':
+      case 'ArrowRight':
+        input = 'right';
+        break;
+      case 'KeyW':
+      case 'ArrowUp':
+        input = 'forward';
+        break;
+      default:
+        return false;
+    }
+
+    const chapter = this.world.getCurrentChapter();
+    const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
+    const mechanic = slot?.mechanic ?? 'circuit_breaker';
+    const step = CHAPTER_OBJECTIVE_STEPS[mechanic][Math.max(0, item.objectiveStep ?? 0)];
+    if (!step) return false;
+
+    // Keep directional controls captured while a machine is focused. A wrong
+    // direction is reported by performCampaignObjectiveAction instead of moving
+    // the player away from the objective and dropping interaction focus.
+    this.performCampaignObjectiveAction(item, input);
+    return true;
+  }
+
+  private performCampaignObjectiveAction(
+    item: InteractableItem,
+    input: CampaignObjectiveInput,
+  ): void {
+    if (!item.objectiveId) return;
+    const chapter = this.world.getCurrentChapter();
+    const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
+    const mechanic = slot?.mechanic ?? 'circuit_breaker';
+    const steps = CHAPTER_OBJECTIVE_STEPS[mechanic];
+    const stepIndex = Math.max(0, item.objectiveStep ?? 0);
+    const step = steps[stepIndex];
+    if (!step) return;
+
+    if (step.input !== input) {
+      this.showInspectMessage(`CONTROL REQUIRED · ${step.label}`, 2.6, false);
+      this.emitHud();
+      return;
+    }
+
+    const required = Math.max(1, step.repetitions ?? 1);
+    const progress = Math.min(required, (item.objectiveActionProgress ?? 0) + 1);
+    if (progress < required) {
+      item.objectiveActionProgress = progress;
+      item.prompt = `${step.label} · ${progress}/${required}`;
+      this.world.advanceObjectiveMechanism(
+        item.objectiveId,
+        mechanic,
+        stepIndex + progress / required,
+        steps.length,
+      );
+      this.audio.playObjectiveMechanic(item.position, mechanic, stepIndex + progress / required, steps.length, false);
+      this.showInspectMessage(`${step.label.toUpperCase()} · ${progress}/${required}`, 3.0, false);
+      this.emitHud();
+      return;
+    }
+
+    item.objectiveActionProgress = 0;
+    const nextStep = stepIndex + 1;
+    item.objectiveStep = nextStep;
+    this.world.advanceObjectiveMechanism(item.objectiveId, mechanic, nextStep, steps.length);
+    this.audio.playObjectiveMechanic(item.position, mechanic, nextStep, steps.length, false);
+
+    if (nextStep < steps.length) {
+      item.prompt = steps[nextStep].label;
+      this.showInspectMessage(`${step.label.toUpperCase()} · NEXT: ${steps[nextStep].label}.`, 5.0, false);
+      this.emitHud();
+      return;
+    }
+
+    const result = this.world.activateObjective(item.objectiveId);
+    if (!result.newlyActivated) return;
+    item.objectiveStep = 0;
+    item.objectiveActionProgress = 0;
+    this.audio.playObjectiveMechanic(item.position, mechanic, steps.length, steps.length, true);
+    this.composure = Math.min(100, this.composure + 18);
+    this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
+    this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
+
+    if (result.justUnlockedExit) {
+      this.audio.playDoorOpen(item.position);
+      this.showInspectMessage(
+        `ALL ${chapter.objectivePlural.toUpperCase()} COMPLETE · ${chapter.exitDoorName.toUpperCase()} IS NOW UNSEALED!`,
+        7.0,
+        false,
+      );
+      if (this.anomalies.aiPhase >= 1) {
+        this.anomalies.voice.speakWhisper(
+          'The exit is open. Let us see if you reach it before I do.',
+          this.elapsed,
+          { harsh: true, forceInterrupt: true },
+        );
+      }
+    } else {
+      const remaining = result.requiredCount - result.completedCount;
+      this.showInspectMessage(
+        `${chapter.objectiveNoun} complete (${result.completedCount}/${result.requiredCount}) · ${remaining} remaining.`,
+        5.0,
+        false,
+      );
+    }
+    this.currentInteractable = null;
+    this.emitHud();
+  }
+
+  public interact(action: CampaignObjectiveInput = 'interact'): void {
     this.unlockAudio();
     if (this.gameState !== 'playing' || this.activeDoorTransition) return;
 
@@ -2115,40 +2354,9 @@ export class LiminalEngine {
       return;
     }
 
-    // 1. Campaign Objective Relay Activation (Circuit Breakers, Valves, PA Switches, Memory Tapes, Neural Anchors)
+    // Campaign tasks use distinct mechanical controls and step sequences.
     if (item.kind === 'objective_relay' && item.objectiveId) {
-      const res = this.world.activateObjective(item.objectiveId);
-      if (!res.newlyActivated) return;
-      const ch = this.world.getCurrentChapter();
-      this.audio.playSpatialStinger(item.position, 'flicker');
-      this.composure = Math.min(100, this.composure + 18);
-      this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
-      this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
-
-      if (res.justUnlockedExit) {
-        this.audio.playDoorOpen(item.position);
-        this.showInspectMessage(
-          `ALL ${ch.objectivePlural.toUpperCase()} RESTORED · ${ch.exitDoorName.toUpperCase()} IS NOW UNSEALED!`,
-          7.0,
-          false,
-        );
-        if (this.anomalies.aiPhase >= 1) {
-          this.anomalies.voice.speakWhisper(
-            'The exit is open. Let us see if you reach it before I do.',
-            this.elapsed,
-            { harsh: true, forceInterrupt: true },
-          );
-        }
-      } else {
-        const left = res.requiredCount - res.completedCount;
-        this.showInspectMessage(
-          `${ch.objectiveNoun} activated (${res.completedCount}/${res.requiredCount}) · ${left} remaining.`,
-          5.0,
-          false,
-        );
-      }
-      this.currentInteractable = null;
-      this.emitHud();
+      this.performCampaignObjectiveAction(item, action);
       return;
     }
 
@@ -2870,6 +3078,7 @@ export class LiminalEngine {
     if (this.disposed) return;
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
+    setPSXRenderResolution(width, height);
 
     this.camera.aspect = width / Math.max(1, height);
     this.camera.updateProjectionMatrix();
@@ -2895,6 +3104,13 @@ export class LiminalEngine {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
     const code = e.code;
+
+    // Objective controls are consumed before movement so A/D/W manipulate the
+    // highlighted machine rather than walking the player away from it.
+    if (this.handleObjectiveInput(code)) {
+      e.preventDefault();
+      return;
+    }
 
     // Part 1/3 Stealth, Physics, Remappable Keybinds & Debug hotkeys (single-trigger on non-repeat)
     const kb = this.settings.keybinds ?? DEFAULT_KEYBINDS;
@@ -3191,15 +3407,17 @@ export class LiminalEngine {
     this.lastSprinting = sprinting && moveSpeed > 3.8;
 
     // Live Stealth Noise & Visibility Exposure Calculation
-    const targetNoise = this.isHiding
-      ? 2
-      : sprinting && moveSpeed > 2.5
-        ? 88
-        : moveSpeed > 0.4
-          ? crouchActive
-            ? 14
-            : 44
-          : 5;
+    const submerged = this.inSubmergedHazard || this.envSim.waterFlooded;
+    const noiseState = this.isHiding
+      ? 'hidden'
+      : moveSpeed <= 0.4
+        ? 'idle'
+        : this.lastSprinting
+          ? 'sprint'
+          : crouchActive
+            ? 'crouch'
+            : 'walk';
+    const targetNoise = getStealthNoiseTargetPct(biome, submerged, noiseState, moveSpeed);
     this.noiseLevelPct = THREE.MathUtils.damp(this.noiseLevelPct, targetNoise, 6, dt);
 
     const lightFactor = this.envSim.powerOnline ? 28 : 10;
@@ -3217,23 +3435,18 @@ export class LiminalEngine {
       const curSin = Math.sin(this.bobPhase);
       if (this.lastBobSin >= -0.7 && curSin < -0.7) {
         const inWater = this.inSubmergedHazard || this.envSim.waterFlooded;
-        this.audio.playFootstep(biome, sprinting, crouchActive, inWater);
+        const movement = this.lastSprinting ? 'sprint' : crouchActive ? 'crouch' : 'walk';
+        const footstepProfile = getFootstepAcousticProfile(biome, inWater, movement, moveSpeed);
+        this.audio.playFootstep(biome, this.lastSprinting, crouchActive, inWater, footstepProfile.surface);
         const ep = this.anomalies.getEntityWorldPos();
-        const stepKind = inWater
-          ? 'water_splash'
-          : sprinting
-            ? 'footstep_sprint'
-            : crouchActive
-              ? 'footstep_crouch'
-              : 'footstep_walk';
         this.anomalies.intelligence.emitAcousticEvent(
-          stepKind,
+          footstepProfile.eventKind,
           this.playerPos.x,
           this.playerPos.y,
           this.playerPos.z,
           CELL_SIZE,
-          inWater ? (sprinting ? 0.85 : 0.45) : sprinting ? 0.72 : crouchActive ? 0.08 : 0.24,
-          inWater ? (sprinting ? 30 : 18) : sprinting ? 26 : crouchActive ? 4 : 11,
+          footstepProfile.loudness,
+          footstepProfile.radiusM,
           this.elapsed,
           ep.x,
           ep.z,
@@ -3241,6 +3454,7 @@ export class LiminalEngine {
             occludingWalls: this.world.countWallsBetween(this.playerPos.x, this.playerPos.z, ep.x, ep.z),
             floor: this.footY > 2.0 ? 2 : 1,
             entityFloor: this.anomalies.getEntityFloor() + 1,
+            surface: footstepProfile.surface,
           },
         );
       }
@@ -3309,6 +3523,21 @@ export class LiminalEngine {
       : this.world.exitUnlocked
         ? `Exit Unsealed · Reach ${ch.exitDoorName}`
         : `${ch.actionVerb} ${ch.objectives.length} ${ch.objectivePlural} (${this.world.completedObjectives.size}/${ch.objectives.length})`;
+
+    // When the player is in front of a task, make the HUD describe the actual
+    // machine and the next control rather than repeating the chapter's generic task count.
+    if (!this.activeMission && this.currentInteractable?.kind === 'objective_relay' && this.currentInteractable.objectiveId) {
+      const slot = ch.objectives.find((objective) => objective.id === this.currentInteractable?.objectiveId);
+      if (slot) {
+        const steps = CHAPTER_OBJECTIVE_STEPS[slot.mechanic];
+        const stepIndex = Math.min(steps.length - 1, Math.max(0, this.currentInteractable.objectiveStep ?? 0));
+        const step = steps[stepIndex];
+        const presentation = CHAPTER_OBJECTIVE_PRESENTATION[slot.mechanic];
+        const repetition = this.currentInteractable.objectiveActionProgress ?? 0;
+        const required = Math.max(1, step.repetitions ?? 1);
+        objectiveLabel = `${presentation.noun} · ${slot.wingLabel} — ${step.label}${required > 1 ? ` (${repetition}/${required})` : ''}`;
+      }
+    }
 
     let objectivesCompleted = this.world.completedObjectives.size;
     let objectivesRequired = ch.objectives.length;
@@ -3551,23 +3780,9 @@ export class LiminalEngine {
   }
 
   private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    const poll = () => {
-      if (this.disposed) {
-        if (sync) gl.deleteSync(sync);
-        return;
-      }
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
-      }
-    };
-    this.frameId = window.setTimeout(poll, 5);
+    // Software WebGL executes synchronously on the CPU. Polling a GPU fence every 5 ms
+    // adds timer wakeups and frame jitter without freeing useful GPU work.
+    if (!this.disposed) this.frameId = requestAnimationFrame(cb);
   }
 
   private startLoop(): void {
@@ -3603,7 +3818,7 @@ export class LiminalEngine {
             this.currentRenderScale = nextScale;
             this.renderer.setPixelRatio(nextScale);
             if (this.composer) {
-              this.composer.setPixelRatio(nextScale);
+              this.composer.setPixelRatio(this.computePSXComposerPixelRatio());
             }
           }
         }
@@ -3811,7 +4026,7 @@ export class LiminalEngine {
           for (let i = 0; i < physEvents.length; i++) {
             const ev = physEvents[i];
             if (ev.impactSpeed > 0.65) {
-              const evPos = new THREE.Vector3(ev.pos.x, ev.pos.y, ev.pos.z);
+              const evPos = this.physicsEventPosition.set(ev.pos.x, ev.pos.y, ev.pos.z);
               const isCartBody = ev.bodyId.startsWith('phys_');
               if (isCartBody) {
                 this.audio.playCartImpact(evPos, Math.min(1, ev.impactSpeed / 3.2));
@@ -4095,7 +4310,8 @@ export class LiminalEngine {
           const lookDot = (_forward.x * toEntityX + _forward.z * toEntityZ) / toLen;
           const crouchNow = this.isCrouching || this.keys.has('ControlLeft');
           const envSnap = this.envSim.getSnapshot();
-          const barricadedCellSet = new Set<string>();
+          const barricadedCellSet = this.barricadedDoorScratch;
+          barricadedCellSet.clear();
           for (const bId of this.envSim.barricadedDoors) {
             barricadedCellSet.add(bId);
           }
@@ -4144,7 +4360,8 @@ export class LiminalEngine {
           }
 
           // Collect Part 1 physical carts as live dynamic obstacles for Predator Multi-Floor NavMesh!
-          const dynamicObstacles: DynamicNavObstacle[] = [];
+          const dynamicObstacles = this.dynamicObstacleScratch;
+          dynamicObstacles.length = 0;
           for (const cart of this.world.carts.values()) {
             dynamicObstacles.push({
               id: cart.id,
@@ -4224,7 +4441,7 @@ export class LiminalEngine {
           // Execute Constrained Predator Environmental Manipulation Actions
           const manip = aiTick.manipulation;
           if (manip.kind !== 'none' && !isObserver) {
-            const mPos = new THREE.Vector3(manip.cellX * CELL_SIZE, this.footY + 1.2, manip.cellZ * CELL_SIZE);
+            const mPos = this.manipulationPosition.set(manip.cellX * CELL_SIZE, this.footY + 1.2, manip.cellZ * CELL_SIZE);
             const mWalls = this.world.countWallsBetween(this.playerPos.x, this.playerPos.z, mPos.x, mPos.z);
             if (manip.kind === 'localized_blackout') {
               this.lighting.triggerLocalizedBlackout(this.elapsed, 4.8);
@@ -4253,7 +4470,7 @@ export class LiminalEngine {
           // Execute Contextual Autonomous World Director Events (Visual / Audio / Architectural / Entity)
           const dirCmd = aiTick.directorCommand;
           if (dirCmd.kind !== 'none' && !isObserver) {
-            const cuePos = new THREE.Vector3(
+            const cuePos = this.directorCuePosition.set(
               dirCmd.targetCellX * CELL_SIZE,
               this.footY + 1.4,
               dirCmd.targetCellZ * CELL_SIZE,
@@ -4424,12 +4641,10 @@ export class LiminalEngine {
           this.aiPovCamera.lookAt(povPose.lookAt);
           this.aiPovCamera.updateProjectionMatrix();
 
-          this.renderer.setViewport(povX, povY, povW, povH);
-          this.renderer.setScissor(povX, povY, povW, povH);
           if (this.aiPovMode === 'entity_eyes') {
             this.anomalies.setStalkerMeshVisibleForPov(true);
           }
-          this.renderer.render(this.scene, this.aiPovCamera);
+          this.renderPSXConsoleFeed(this.aiPovCamera, povX, povY, povW, povH);
           if (this.aiPovMode === 'entity_eyes') {
             this.anomalies.setStalkerMeshVisibleForPov(false);
           }
@@ -4449,9 +4664,7 @@ export class LiminalEngine {
             const prevAspect = this.camera.aspect;
             this.camera.aspect = subW / subH;
             this.camera.updateProjectionMatrix();
-            this.renderer.setViewport(subX, subY, subW, subH);
-            this.renderer.setScissor(subX, subY, subW, subH);
-            this.renderer.render(this.scene, this.camera);
+            this.renderPSXConsoleFeed(this.camera, subX, subY, subW, subH);
             this.camera.aspect = prevAspect;
             this.camera.updateProjectionMatrix();
           }
@@ -4486,11 +4699,7 @@ export class LiminalEngine {
       }
     };
 
-    if (this.isSoftwareGl) {
-      this.frameId = window.setTimeout(tick, 16);
-    } else {
-      this.frameId = requestAnimationFrame(tick);
-    }
+    this.frameId = requestAnimationFrame(tick);
   }
 
   public dispose(): void {
@@ -4518,6 +4727,9 @@ export class LiminalEngine {
     this.mats.dispose();
     this.audio.dispose();
     this.composer?.dispose();
+    this.consoleViewTarget.dispose();
+    this.consoleViewQuad.geometry.dispose();
+    this.consoleViewMaterial.dispose();
     this.renderer.dispose();
 
     if (canvas.parentElement === this.container) {

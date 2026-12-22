@@ -287,7 +287,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 RENDERING PRESET
               </span>
               <span className="font-mono-tech text-[10px] text-[#d6b87a] uppercase">
-                ACES FILMIC · PMREM IBL
+                PSX PIXEL GRID · VERTEX SNAP
               </span>
             </div>
             <div className="grid grid-cols-5 gap-1.5">
@@ -314,14 +314,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {/* Optical / Post-Processing Preset */}
             <div className="border border-[#22262f] bg-[#07080a] p-4 space-y-3">
               <div className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#989b9f]">
-                OPTICAL SIGNAL PROFILE
+                PSX OUTPUT PROFILE
               </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    { id: 'cinematic', label: 'CLEAN FILM' },
-                    { id: '1996', label: 'ANALOG 1996' },
-                    { id: 'degraded', label: 'DEGRADED' },
+                    { id: 'cinematic', label: 'CLEAN PSX' },
+                    { id: '1996', label: 'PSX 1996' },
+                    { id: 'degraded', label: 'SIGNAL DAMAGE' },
                   ] as Array<{ id: VhsPreset; label: string }>
                 ).map((p) => (
                   <button
@@ -339,7 +339,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 ))}
               </div>
               <label className="flex items-center justify-between border border-[#22262f] px-3 py-2 cursor-pointer">
-                <span className="font-mono-tech text-[11px]">REAL-TIME DYNAMIC SHADOWS</span>
+                <span className="font-mono-tech text-[11px]">LEGACY DYNAMIC SHADOWS</span>
                 <input
                   type="checkbox"
                   checked={settings.shadowsEnabled}
@@ -382,10 +382,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <div className="border border-[#22262f] bg-[#07080a] p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
             {(
               [
-                { key: 'filmGrain', label: 'Film Grain' },
-                { key: 'bloom', label: 'Atmospheric Halation' },
-                { key: 'vignette', label: 'Lens Vignette' },
-                { key: 'chromaticAberration', label: 'Chromatic Fringe' },
+                { key: 'filmGrain', label: 'Signal Grain' },
+                { key: 'bloom', label: 'Highlight Glow' },
+                { key: 'vignette', label: 'Screen Vignette' },
+                { key: 'chromaticAberration', label: 'RGB Separation' },
               ] as const
             ).map((opt) => (
               <div key={opt.key} className="space-y-1">

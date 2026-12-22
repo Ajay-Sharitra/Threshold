@@ -13,14 +13,17 @@
     "target": [
       {
         "target": "nsis",
-        "arch": ["x64"]
+        "arch": [
+          "x64"
+        ]
       },
       {
         "target": "portable",
-        "arch": ["x64"]
+        "arch": [
+          "x64"
+        ]
       }
-    ],
-    "artifactName": "THRESHOLD-${version}-${arch}-${target}.exe"
+    ]
   },
   "nsis": {
     "oneClick": false,

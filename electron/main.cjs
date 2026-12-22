@@ -2,8 +2,8 @@
  * THRESHOLD — Native Hardware-Accelerated Windows Desktop (.EXE) Shell
  *
  * Performance & 60 FPS Graphics Architecture:
- * - Forces hardware GPU rasterization, zero-copy texture uploads, and ignores software GPU blocklists
- *   so Three.js ACES Filmic PBR lighting & shadows stay locked at a silky 60 FPS without reducing visuals.
+ * - Enables hardware GPU rasterization and zero-copy texture uploads for the PSX low-resolution
+ *   framebuffer, point-sampled textures, palette quantization and projected-vertex snapping.
  * - Provides an opt-in native Folder Dialog (`threshold:pick-memory-folder`) that reads ONLY the folder
  *   explicitly chosen by the player (never covertly scans C:\ or system drives), streaming local
  *   image/audio/text artifacts directly to RAM with zero external uploads.
@@ -12,6 +12,8 @@ const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+
+const SMOKE_TEST = process.argv.includes('--threshold-smoke-test');
 
 // Force full GPU acceleration for stable 60 FPS at full graphics fidelity
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -135,6 +137,20 @@ function startStaticDistServer(distDir) {
         return;
       }
 
+      if (req.method === 'POST' && reqUrl.startsWith('/api/ai/')) {
+        // The desktop build intentionally runs the autonomous Predator locally.
+        // Cloud Gemini routes are hosted by server.ts and are not bundled into the
+        // offline installer, so return a typed response instead of the SPA HTML.
+        res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            error: 'Cloud AI is unavailable in the standalone desktop build. THRESHOLD local Predator intelligence remains active.',
+            mode: 'local-autonomous-ai',
+          }),
+        );
+        return;
+      }
+
       if (reqUrl === '/api/telemetry') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
@@ -188,6 +204,7 @@ async function createWindow() {
     width: 1600,
     height: 900,
     minWidth: 1024,
+    show: !SMOKE_TEST,
     minHeight: 640,
     backgroundColor: '#050608',
     title: 'THRESHOLD · Liminal Survival Horror',
@@ -212,6 +229,53 @@ async function createWindow() {
     const started = await startStaticDistServer(distDir);
     staticServer = started.server;
     await win.loadURL(`http://127.0.0.1:${started.port}/`);
+  }
+
+  if (SMOKE_TEST) {
+    try {
+      const result = await win.webContents.executeJavaScript(`(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        const root = document.getElementById('root');
+        const title = document.title;
+        const telemetryResponse = await fetch('/api/telemetry');
+        const telemetry = await telemetryResponse.json();
+        const aiResponse = await fetch('/api/ai/director', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const aiFallback = await aiResponse.json();
+        return {
+          title,
+          rootChildren: root ? root.childElementCount : 0,
+          telemetryStatus: telemetryResponse.status,
+          telemetryHost: telemetry.server?.host ?? null,
+          aiStatus: aiResponse.status,
+          aiMode: aiFallback.mode ?? null,
+        };
+      })()`, true);
+
+      if (!result.title.toUpperCase().includes('THRESHOLD')) {
+        throw new Error('Document title did not identify THRESHOLD.');
+      }
+      if (result.rootChildren < 1) {
+        throw new Error('React root did not render any application UI.');
+      }
+      if (result.telemetryStatus !== 200 || result.telemetryHost !== 'THRESHOLD.exe (Local)') {
+        throw new Error('Local desktop telemetry endpoint failed.');
+      }
+      if (result.aiStatus !== 503 || result.aiMode !== 'local-autonomous-ai') {
+        throw new Error('Offline AI fallback endpoint failed.');
+      }
+
+      console.log('[THRESHOLD SMOKE TEST] PASS', JSON.stringify(result));
+      if (staticServer) staticServer.close();
+      app.exit(0);
+    } catch (error) {
+      console.error('[THRESHOLD SMOKE TEST] FAIL', error);
+      if (staticServer) staticServer.close();
+      app.exit(1);
+    }
   }
 }
 
@@ -258,7 +322,10 @@ ipcMain.handle('threshold:pick-memory-folder', async () => {
 });
 
 app.whenReady().then(() => {
-  void createWindow();
+  void createWindow().catch((error) => {
+    console.error('[THRESHOLD] Window startup failed:', error);
+    if (SMOKE_TEST) app.exit(1);
+  });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow();
   });

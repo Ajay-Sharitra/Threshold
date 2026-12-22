@@ -1,0 +1,109 @@
+name: THRESHOLD Windows Build
+
+on:
+  push:
+    branches:
+      - main
+      - "release-candidate/**"
+      - "voice-performance/**"
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - "release-candidate/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: threshold-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build:
+    name: Typecheck, production build and Windows installers
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npm run lint
+
+      - name: Stealth acoustics gameplay validation
+        run: npm run validate:stealth
+
+      - name: Campaign objective variety validation
+        run: npm run validate:campaign
+
+      - name: Physics broadphase performance validation
+        run: npm run validate:performance
+
+      - name: Vite production build
+        run: npm run build
+
+      - name: Package Windows x64 installer and portable executable
+        run: npm run package:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Packaged Electron startup smoke test
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "release/win-unpacked/THRESHOLD.exe").Path
+          $process = Start-Process -FilePath $exe -ArgumentList @("--threshold-smoke-test", "--disable-gpu") -WindowStyle Hidden -PassThru
+          $deadline = (Get-Date).AddSeconds(35)
+          while (-not $process.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+            $process.Refresh()
+          }
+          if (-not $process.HasExited) {
+            Stop-Process -Id $process.Id -Force
+            throw "Packaged Electron smoke test timed out after 35 seconds."
+          }
+          if ($process.ExitCode -ne 0) {
+            throw "Packaged Electron smoke test failed with exit code $($process.ExitCode)."
+          }
+
+      - name: Verify release outputs
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path release -Filter *.exe -File
+          if ($files.Count -lt 2) {
+            Write-Error "Expected both NSIS installer and portable EXE in release/. Found $($files.Count)."
+            Get-ChildItem -Path release -Force | Format-Table Name, Length
+            exit 1
+          }
+          $files | Format-Table Name, Length
+
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: THRESHOLD-Windows-x64
+          path: |
+            release/*.exe
+            release/*.blockmap
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release for version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: THRESHOLD ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release/*.exe
+            release/*.blockmap

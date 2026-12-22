@@ -13,7 +13,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-const ELECTRON_VERSION = 'v35.0.0';
+const ELECTRON_VERSION = 'v45.8.2';
 const ELECTRON_ZIP_NAME = `electron-${ELECTRON_VERSION}-win32-x64.zip`;
 const ELECTRON_URL = `https://github.com/electron/electron/releases/download/${ELECTRON_VERSION}/${ELECTRON_ZIP_NAME}`;
 
