@@ -23,7 +23,7 @@ func _ready() -> void:
 	add_child(world)
 	world.objective_spawned.connect(_on_objective_spawned)
 	world.exit_spawned.connect(_on_exit_spawned)
-	world.configure(player, CampaignState.current_chapter)
+	world.configure(player, CampaignState.current_chapter, 94127, CampaignState)
 	player.world_ref = world
 
 	audio_director = AudioDirector.new()
