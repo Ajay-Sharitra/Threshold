@@ -45,6 +45,9 @@ jobs:
       - name: Stealth acoustics gameplay validation
         run: npm run validate:stealth
 
+      - name: Campaign objective variety validation
+        run: npm run validate:campaign
+
       - name: Vite production build
         run: npm run build
 
