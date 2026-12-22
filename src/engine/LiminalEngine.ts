@@ -2144,16 +2144,17 @@ export class LiminalEngine {
 
       if (completedSteps < steps.length - 1) {
         const completedAction = steps[completedSteps];
-        item.objectiveStep = completedSteps + 1;
+        const nextStep = completedSteps + 1;
+        item.objectiveStep = nextStep;
         this.world.advanceObjectiveMechanism(
           item.objectiveId,
           mechanic,
-          item.objectiveStep,
+          nextStep,
           steps.length,
         );
         this.audio.playSpatialStinger(item.position, 'flicker');
         this.showInspectMessage(
-          `${completedAction.toUpperCase()} · ${item.objectiveStep}/${steps.length}. NEXT: ${steps[item.objectiveStep]}.`,
+          `${completedAction.toUpperCase()} · ${nextStep}/${steps.length}. NEXT: ${steps[nextStep]}.`,
           5.0,
           false,
         );
