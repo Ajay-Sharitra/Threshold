@@ -108,6 +108,7 @@ import {
 import {
   CAMPAIGN_CHAPTERS,
   CHAPTER_OBJECTIVE_PRESENTATION,
+  CHAPTER_OBJECTIVE_STEPS,
   ChapterDefinition,
   getZoneLabelForOffset,
 } from './gameCampaign';
@@ -4553,7 +4554,7 @@ export class InfiniteLiminalWorld {
           1.25,
           rz + 0.55,
           'objective_relay',
-          `[E] ${presentation.verb} ${presentation.noun} · ${objSlot.wingLabel}`,
+          `${CHAPTER_OBJECTIVE_STEPS[objSlot.mechanic][0].label} · ${objSlot.wingLabel}`,
           `${presentation.description} Located in ${objSlot.wingLabel}.`,
           undefined,
           undefined,
