@@ -1029,17 +1029,20 @@ export class InfiniteLiminalWorld {
     return cell?.qualityScore?.overall ?? null;
   }
 
-  public getActiveStaticColliders(): WallCollider[] {
-    if (this.staticWorldCachesDirty) {
-      const next: WallCollider[] = [];
-      for (const cell of this.cells.values()) {
-        for (let i = 0; i < cell.colliders.length; i++) {
-          next.push(cell.colliders[i]);
-        }
-      }
-      this.cachedStaticColliders = next;
-      this.staticWorldCachesDirty = false;
+  private rebuildStaticWorldCaches(): void {
+    const colliders: WallCollider[] = [];
+    const lights: LightAnchor[] = [];
+    for (const cell of this.cells.values()) {
+      for (let i = 0; i < cell.colliders.length; i++) colliders.push(cell.colliders[i]);
+      for (let i = 0; i < cell.lights.length; i++) lights.push(cell.lights[i]);
     }
+    this.cachedStaticColliders = colliders;
+    this.cachedAllLights = lights;
+    this.staticWorldCachesDirty = false;
+  }
+
+  public getActiveStaticColliders(): WallCollider[] {
+    if (this.staticWorldCachesDirty) this.rebuildStaticWorldCaches();
     return this.cachedStaticColliders;
   }
 
@@ -2462,17 +2465,7 @@ export class InfiniteLiminalWorld {
   }
 
   public getAllLights(): LightAnchor[] {
-    if (this.staticWorldCachesDirty) {
-      const colliders: WallCollider[] = [];
-      const lights: LightAnchor[] = [];
-      for (const cell of this.cells.values()) {
-        for (let i = 0; i < cell.colliders.length; i++) colliders.push(cell.colliders[i]);
-        for (let i = 0; i < cell.lights.length; i++) lights.push(cell.lights[i]);
-      }
-      this.cachedStaticColliders = colliders;
-      this.cachedAllLights = lights;
-      this.staticWorldCachesDirty = false;
-    }
+    if (this.staticWorldCachesDirty) this.rebuildStaticWorldCaches();
     return this.cachedAllLights;
   }
 
