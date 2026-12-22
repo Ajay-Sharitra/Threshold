@@ -128,6 +128,58 @@ static func edge_is_open(cell: Vector2i, side: String, seed_value: int = 94127) 
 		"east": token = "v:%d:%d" % [cell.x + 1, cell.y]
 	return absi(hash(token) + seed_value) % 5 != 0
 
+static func find_cell_path(start_cell: Vector2i, goal_cell: Vector2i, seed_value: int = 94127, max_visited: int = 1200) -> Array[Vector2i]:
+	if start_cell == goal_cell:
+		return [start_cell]
+
+	var queue: Array[Vector2i] = [start_cell]
+	var queue_head := 0
+	var came_from: Dictionary = {start_cell: start_cell}
+	var directions: Array[Dictionary] = [
+		{"offset": Vector2i(0, -1), "side": "north"},
+		{"offset": Vector2i(1, 0), "side": "east"},
+		{"offset": Vector2i(0, 1), "side": "south"},
+		{"offset": Vector2i(-1, 0), "side": "west"}
+	]
+
+	while queue_head < queue.size() and came_from.size() < max_visited:
+		var current := queue[queue_head]
+		queue_head += 1
+		for direction in directions:
+			var side := String(direction.side)
+			if not edge_is_open(current, side, seed_value):
+				continue
+			var next_cell: Vector2i = current + direction.offset
+			if came_from.has(next_cell):
+				continue
+			came_from[next_cell] = current
+			if next_cell == goal_cell:
+				var reversed_path: Array[Vector2i] = [goal_cell]
+				var cursor := goal_cell
+				while cursor != start_cell:
+					cursor = came_from[cursor]
+					reversed_path.append(cursor)
+				reversed_path.reverse()
+				return reversed_path
+			queue.append(next_cell)
+
+	return []
+
+func get_navigation_path(from_world: Vector3, to_world: Vector3) -> Array[Vector3]:
+	var start_cell := Vector2i(floori(from_world.x / CELL_SIZE), floori(from_world.z / CELL_SIZE))
+	var goal_cell := Vector2i(floori(to_world.x / CELL_SIZE), floori(to_world.z / CELL_SIZE))
+	var cell_path := find_cell_path(start_cell, goal_cell, world_seed)
+	if cell_path.is_empty():
+		return [to_world]
+
+	var waypoints: Array[Vector3] = []
+	for i in range(1, cell_path.size()):
+		var cell: Vector2i = cell_path[i]
+		waypoints.append(Vector3((float(cell.x) + 0.5) * CELL_SIZE, 0.0, (float(cell.y) + 0.5) * CELL_SIZE))
+	if waypoints.is_empty() or waypoints.back().distance_to(to_world) > 1.0:
+		waypoints.append(to_world)
+	return waypoints
+
 func _add_wall_side(root: Node3D, side: String, has_door: bool) -> void:
 	var wall_y := ROOM_HEIGHT * 0.5
 	var wall_height := ROOM_HEIGHT
