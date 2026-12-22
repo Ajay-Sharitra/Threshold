@@ -4101,6 +4101,7 @@ export function buildObjectiveRelayProp(
     const grip = new THREE.Mesh(geo.sphere, ledMat);
     grip.scale.set(0.12, 0.12, 0.10);
     mechanismPivot.add(grip);
+    mechanismPivot.rotation.z = activated ? Math.PI * 1.5 : 0;
   } else if (mechanic === 'pa_override') {
     mechanismPivot.position.set(0, 1.0, 0.28);
 
@@ -4147,6 +4148,10 @@ export function buildObjectiveRelayProp(
     label.scale.set(0.25, 0.045, 0.02);
     label.position.set(0, -0.105, 0.055);
     mechanismPivot.add(label);
+    if (activated) {
+      mechanismPivot.rotation.y = Math.PI * 0.5;
+      mechanismPivot.position.y += 0.08;
+    }
   } else if (mechanic === 'shutter_panel') {
     mechanismPivot.position.set(0, 1.03, 0.28);
 
@@ -4167,6 +4172,7 @@ export function buildObjectiveRelayProp(
       status.position.set(x, -0.22, 0.04);
       mechanismPivot.add(status);
     }
+    mechanismPivot.rotation.x = activated ? -0.18 : 0;
   } else {
     // Neural anchor: a low-poly crystal structure with a pulsing containment core.
     mechanismPivot.position.set(0, 1.03, 0.25);
@@ -4188,6 +4194,7 @@ export function buildObjectiveRelayProp(
     containmentRing.rotation.x = Math.PI * 0.5;
     containmentRing.position.y = -0.05;
     mechanismPivot.add(containmentRing);
+    mechanismPivot.rotation.x = activated ? -0.55 : 0;
   }
 
   addContactShadow(group, mats, geo, 1.2, 0.95);
