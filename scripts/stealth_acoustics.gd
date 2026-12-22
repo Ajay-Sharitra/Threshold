@@ -1,6 +1,34 @@
 extends RefCounted
 class_name StealthAcoustics
 
+const BIOME_SURFACES: Dictionary = {
+	"backrooms": "carpet",
+	"poolrooms": "tile",
+	"school": "tile",
+	"arcade": "tile",
+	"library": "carpet",
+	"playrooms": "carpet",
+	"supermarket": "tile",
+	"mall": "tile",
+	"emerald": "stone",
+	"house": "carpet",
+	"neural": "stone",
+	"hospital": "tile",
+	"metro": "metal",
+	"industrial": "metal",
+	"hotel": "carpet",
+	"bunker": "metal",
+	"office": "carpet",
+	"cavern": "stone",
+	"apartments": "carpet",
+	"fracture": "stone",
+	"research": "metal",
+	"parking": "concrete",
+	"water_treatment": "metal",
+	"warehouse": "concrete",
+	"theme_park": "tile"
+}
+
 const PROFILES: Dictionary = {
 	"carpet": {
 		"crouch": {"loudness": 0.045, "radius": 3.5, "noise": 9},
@@ -52,3 +80,8 @@ static func get_noise_target(surface: String, movement: String, speed_factor: fl
 	if movement == "idle":
 		return 5
 	return int(get_profile(surface, movement, speed_factor).noise)
+
+static func get_surface(biome: String, submerged: bool = false) -> String:
+	if submerged:
+		return "water"
+	return String(BIOME_SURFACES.get(biome, "concrete"))
