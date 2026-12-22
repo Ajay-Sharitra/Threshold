@@ -1475,6 +1475,29 @@ export class LiminalSpatialAudio {
         noiseGain.gain.setValueAtTime(0.028 * intensity, t);
         noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.44);
         break;
+      case 'water_purification':
+        // Pump priming: low motor thrum with a pressurized water hiss.
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(complete ? 150 : 96, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 72 : 58, t + 0.48);
+        tone.type = 'lowpass';
+        tone.frequency.value = 720;
+        noiseFilter.frequency.value = 1800;
+        noiseGain.gain.setValueAtTime(0.095 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.39);
+        break;
+      case 'mirror_alignment':
+        // Mirror tuning: narrow high-pitched calibration sweep with a crystalline lock tone.
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(complete ? 1240 : 760 + step * 110, t);
+        osc.frequency.exponentialRampToValueAtTime(complete ? 1860 : 520 + step * 60, t + 0.31);
+        tone.type = 'bandpass';
+        tone.frequency.value = 1480;
+        tone.Q.value = 3.4;
+        noiseFilter.frequency.value = 3100;
+        noiseGain.gain.setValueAtTime(0.018 * intensity, t);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.20);
+        break;
     }
 
     osc.connect(tone);
