@@ -287,6 +287,11 @@ export class InfiniteLiminalWorld {
 
   private readonly cells = new Map<string, CellRecord>();
   private staticWorldCachesDirty = true;
+  private readonly pendingCellBuilds: Array<{ cx: number; cz: number; key: string; visits: number }> = [];
+  private readonly pendingCellRemovals: string[] = [];
+  private readonly pendingBuildKeys = new Set<string>();
+  private readonly pendingRemoveKeys = new Set<string>();
+  private poolReflectorNeedsRebuild = false;
   private cachedStaticColliders: WallCollider[] = [];
   private cachedAllLights: LightAnchor[] = [];
   private readonly mannequinWorldPos = new THREE.Vector3();
@@ -2135,7 +2140,7 @@ export class InfiniteLiminalWorld {
     this.lastCenterZ = centerZ;
 
     const needed = new Set<string>();
-    let changed = false;
+    const buildRequests: Array<{ cx: number; cz: number; key: string; visits: number; distanceSq: number }> = [];
     for (let dx = -ACTIVE_RADIUS; dx <= ACTIVE_RADIUS; dx++) {
       for (let dz = -ACTIVE_RADIUS; dz <= ACTIVE_RADIUS; dz++) {
         const cx = centerX + dx;
@@ -2143,27 +2148,114 @@ export class InfiniteLiminalWorld {
         const key = this.cellKey(cx, cz);
         needed.add(key);
         if (!this.cells.has(key)) {
-          const visits = this.visitCounts.get(key) ?? 0;
-          const cell = this.buildCell(cx, cz, false, visits >= 2);
-          this.cells.set(key, cell);
-          this.staticWorldCachesDirty = true;
-          this.root.add(cell.group);
-          changed = true;
+          buildRequests.push({
+            cx,
+            cz,
+            key,
+            visits: this.visitCounts.get(key) ?? 0,
+            distanceSq: dx * dx + dz * dz,
+          });
         }
       }
     }
 
-    for (const [key, cell] of this.cells.entries()) {
-      if (!needed.has(key)) {
-        this.disposeCell(cell);
-        this.cells.delete(key);
+    if (forceRebuild) {
+      this.pendingCellBuilds.length = 0;
+      this.pendingCellRemovals.length = 0;
+      this.pendingBuildKeys.clear();
+      this.pendingRemoveKeys.clear();
+      let changed = false;
+
+      for (const request of buildRequests) {
+        const cell = this.buildCell(request.cx, request.cz, false, request.visits >= 2);
+        this.cells.set(request.key, cell);
         this.staticWorldCachesDirty = true;
+        this.root.add(cell.group);
         changed = true;
       }
+
+      for (const [key, cell] of this.cells.entries()) {
+        if (!needed.has(key)) {
+          this.disposeCell(cell);
+          this.cells.delete(key);
+          this.staticWorldCachesDirty = true;
+          changed = true;
+        }
+      }
+
+      this.poolReflectorNeedsRebuild = false;
+      if (changed || forceRebuild) this.rebuildPoolReflectorGeometry();
+      return;
     }
 
-    if (changed || forceRebuild) {
+    // Cell creation can build hundreds of meshes. Queue edge cells and stream them in
+    // one build + one disposal per rendered frame rather than causing a single-frame burst.
+    this.pendingCellBuilds.length = 0;
+    this.pendingCellRemovals.length = 0;
+    this.pendingBuildKeys.clear();
+    this.pendingRemoveKeys.clear();
+
+    buildRequests.sort((a, b) => a.distanceSq - b.distanceSq);
+    for (const request of buildRequests) {
+      this.pendingCellBuilds.push(request);
+      this.pendingBuildKeys.add(request.key);
+    }
+    for (const key of this.cells.keys()) {
+      if (!needed.has(key)) {
+        this.pendingCellRemovals.push(key);
+        this.pendingRemoveKeys.add(key);
+      }
+    }
+  }
+
+  /** Process a bounded amount of streamed world work during each game frame. */
+  public processStreamingQueue(maxBuilds = 1, maxRemovals = 1): void {
+    let changed = false;
+    let builds = 0;
+    while (builds < maxBuilds && this.pendingCellBuilds.length > 0) {
+      const request = this.pendingCellBuilds.shift()!;
+      this.pendingBuildKeys.delete(request.key);
+      const dx = request.cx - this.lastCenterX;
+      const dz = request.cz - this.lastCenterZ;
+      if (Math.abs(dx) > ACTIVE_RADIUS || Math.abs(dz) > ACTIVE_RADIUS || this.cells.has(request.key)) {
+        continue;
+      }
+
+      const cell = this.buildCell(request.cx, request.cz, false, request.visits >= 2);
+      this.cells.set(request.key, cell);
+      this.staticWorldCachesDirty = true;
+      this.root.add(cell.group);
+      this.poolReflectorNeedsRebuild = true;
+      changed = true;
+      builds++;
+    }
+
+    let removals = 0;
+    while (removals < maxRemovals && this.pendingCellRemovals.length > 0) {
+      const key = this.pendingCellRemovals.shift()!;
+      this.pendingRemoveKeys.delete(key);
+      const cx = this.cellXFromKey(key);
+      const cz = this.cellZFromKey(key);
+      if (Math.abs(cx - this.lastCenterX) <= ACTIVE_RADIUS && Math.abs(cz - this.lastCenterZ) <= ACTIVE_RADIUS) {
+        continue;
+      }
+      const cell = this.cells.get(key);
+      if (!cell) continue;
+      this.disposeCell(cell);
+      this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
+      this.poolReflectorNeedsRebuild = true;
+      changed = true;
+      removals++;
+    }
+
+    if (
+      this.poolReflectorNeedsRebuild &&
+      this.pendingCellBuilds.length === 0 &&
+      this.pendingCellRemovals.length === 0
+    ) {
       this.rebuildPoolReflectorGeometry();
+      this.poolReflectorNeedsRebuild = false;
     }
   }
 
