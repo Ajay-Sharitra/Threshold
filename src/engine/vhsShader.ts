@@ -16,6 +16,10 @@ export const VhsCamcorderShader = {
     uCrimson: { value: 0.0 }, // 0..1 Emergency crimson lockdown wash
     uExposure: { value: 1.12 },
     uResolution: { value: new THREE.Vector2(1280, 720) },
+    // Fixed PSX-era pixel grid; 426x240 preserves a 16:9 presentation without stretching.
+    uPixelResolution: { value: new THREE.Vector2(426, 240) },
+    uColorLevels: { value: 32 },
+    uDitherStrength: { value: 0.72 },
     // Configurable Cinematic Optics (0..1+)
     uGrainScale: { value: 0.45 },
     uChromaticScale: { value: 0.45 },
@@ -39,6 +43,9 @@ export const VhsCamcorderShader = {
     uniform float uCrimson;
     uniform float uExposure;
     uniform vec2 uResolution;
+    uniform vec2 uPixelResolution;
+    uniform float uColorLevels;
+    uniform float uDitherStrength;
     uniform float uGrainScale;
     uniform float uChromaticScale;
     uniform float uVignetteScale;
@@ -75,7 +82,37 @@ export const VhsCamcorderShader = {
       return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
     }
 
+    float orderedDither4x4(vec2 pixel) {
+      float x = mod(pixel.x, 4.0);
+      float y = mod(pixel.y, 4.0);
+      if (y < 1.0) {
+        if (x < 1.0) return 0.5 / 16.0;
+        if (x < 2.0) return 8.5 / 16.0;
+        if (x < 3.0) return 2.5 / 16.0;
+        return 10.5 / 16.0;
+      }
+      if (y < 2.0) {
+        if (x < 1.0) return 12.5 / 16.0;
+        if (x < 2.0) return 4.5 / 16.0;
+        if (x < 3.0) return 14.5 / 16.0;
+        return 6.5 / 16.0;
+      }
+      if (y < 3.0) {
+        if (x < 1.0) return 3.5 / 16.0;
+        if (x < 2.0) return 11.5 / 16.0;
+        if (x < 3.0) return 1.5 / 16.0;
+        return 9.5 / 16.0;
+      }
+      if (x < 1.0) return 15.5 / 16.0;
+      if (x < 2.0) return 7.5 / 16.0;
+      if (x < 3.0) return 13.5 / 16.0;
+      return 5.5 / 16.0;
+    }
+
     void main() {
+      vec2 pixelGrid = max(uPixelResolution, vec2(160.0, 120.0));
+      vec2 pixelCoord = floor(vUv * pixelGrid);
+      vec2 pixelUv = (pixelCoord + 0.5) / pixelGrid;
       float fx = clamp(uIntensity, 0.0, 1.4);
       float vhsAmt = smoothstep(0.22, 1.1, fx);
       float glitch = clamp(uGlitch, 0.0, 1.0);
@@ -83,7 +120,8 @@ export const VhsCamcorderShader = {
       float crimson = clamp(uCrimson, 0.0, 1.0);
 
       float distortAmt = (0.042 * clamp(uDistortionScale, 0.0, 1.2) * min(fx + 0.35, 1.2)) + 0.028 * glitch + 0.055 * fracture;
-      vec2 uv = barrelDistort(vUv, distortAmt);
+      // Sample once per virtual PSX pixel, then let the output scaler replicate it.
+      vec2 uv = barrelDistort(pixelUv, distortAmt);
 
       if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         gl_FragColor = vec4(0.008, 0.009, 0.011, 1.0);
@@ -185,6 +223,12 @@ export const VhsCamcorderShader = {
       float vig = smoothstep(1.04, 0.28, radial * (1.06 + 0.16 * crimson));
       float vigAmt = clamp(0.68 * clamp(uVignetteScale, 0.0, 1.4) + 0.12 * vhsAmt + 0.16 * crimson, 0.0, 0.92);
       col *= mix(1.0, vig, vigAmt);
+
+      // Quantize the final display palette to a restrained 5-bit-per-channel look.
+      // Ordered dithering breaks up banding without adding VHS-style random noise.
+      float levels = max(2.0, uColorLevels);
+      float dither = (orderedDither4x4(pixelCoord) - 0.5) * uDitherStrength;
+      col = floor(clamp(col + dither / (levels - 1.0), 0.0, 1.0) * (levels - 1.0) + 0.5) / (levels - 1.0);
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
