@@ -25,6 +25,7 @@ var bob_time: float = 0.0
 var head_height: float = 1.62
 var crouch_blend: float = 0.0
 var focused_objective: ObjectiveController
+var focused_interactable: Node3D
 var is_hidden: bool = false
 var current_hiding_spot: HidingSpot
 var flashlight_battery: float = 100.0
