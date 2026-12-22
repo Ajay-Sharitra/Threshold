@@ -391,6 +391,7 @@ func _add_ceiling_fixture(root: Node3D, position: Vector3) -> void:
 
 func _build_light(root: Node3D) -> void:
 	var light := OmniLight3D.new()
+	light.set_script(preload("res://scripts/flicker_light.gd"))
 	light.position = Vector3(0, 3.85, 0)
 	light.light_color = Color("f2edcf")
 	light.light_energy = 1.5
