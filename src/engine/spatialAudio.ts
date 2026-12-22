@@ -1,7 +1,29 @@
 import * as THREE from 'three';
-import { AudioBusVolumes, BiomeType } from './types';
+import { AcousticSurface, AudioBusVolumes, BiomeType } from './types';
+import { BIOME_FOOTSTEP_SURFACE } from './stealthAcoustics';
 import type { ChapterObjectiveMechanic } from './gameCampaign';
+
 import { DEFAULT_AUDIO_BUSES } from './saveManager';
+
+interface FootstepSurfaceTimbre {
+  duration: number;
+  frequency: number;
+  spread: number;
+  q: number;
+  peak: number;
+  reverb: boolean;
+}
+
+/** Immutable DSP presets reused by every footstep; never allocate a material table per step. */
+const FOOTSTEP_SURFACE_TIMBRE: Record<AcousticSurface, FootstepSurfaceTimbre> = {
+  carpet: { duration: 0.065, frequency: 220, spread: 45, q: 0.85, peak: 0.095, reverb: false },
+  tile: { duration: 0.078, frequency: 1080, spread: 230, q: 2.2, peak: 0.14, reverb: true },
+  metal: { duration: 0.115, frequency: 1960, spread: 300, q: 3.1, peak: 0.15, reverb: true },
+  concrete: { duration: 0.082, frequency: 610, spread: 125, q: 1.7, peak: 0.12, reverb: true },
+  stone: { duration: 0.09, frequency: 760, spread: 160, q: 1.9, peak: 0.125, reverb: true },
+  water: { duration: 0.17, frequency: 1450, spread: 420, q: 1.2, peak: 0.18, reverb: true },
+};
+
 
 /**
  * Zero-Lag, High-Impact Cinematic Psychological Horror 3D Audio Engine.
@@ -1127,12 +1149,13 @@ export class LiminalSpatialAudio {
     this.scheduleDisconnect(panner, 300);
   }
 
-  /** Zero-allocation biome/surface-aware footsteps with stealth crouch & flooded water support */
+  /** Surface-accurate PSX-era footsteps with material timbre, stealth posture & water override. */
   public playFootstep(
     biome: BiomeType,
     sprinting: boolean,
     crouching = false,
     inWater = false,
+    surfaceOverride?: AcousticSurface,
   ): void {
     if (!this.initialized || !this.ctx || !this.masterMixBus || !this.reverbSend || !this.whiteNoiseBuf || !this.enabled) return;
     if (this.ctx.state !== 'running') return;
@@ -1142,49 +1165,53 @@ export class LiminalSpatialAudio {
     if (now - this.lastStepTime < minInterval) return;
     this.lastStepTime = now;
 
-    const isWater = inWater || biome === 'poolrooms' || biome === 'cavern' || biome === 'water_treatment';
-    const isHard =
-      biome === 'mall' ||
-      biome === 'school' ||
-      biome === 'supermarket' ||
-      biome === 'emerald' ||
-      biome === 'hospital' ||
-      biome === 'metro' ||
-      biome === 'airport' ||
-      biome === 'industrial' ||
-      biome === 'bunker' ||
-      biome === 'fracture' ||
-      biome === 'research' ||
-      biome === 'parking' ||
-      biome === 'warehouse';
-    const isWood = biome === 'house' || biome === 'apartments' || biome === 'hotel';
-    const dur = isWater ? 0.17 : isWood ? 0.1 : 0.075;
+    // The engine resolves the biome's surface once and passes it through the same acoustic
+    // profile used by stealth telemetry and Predator perception. Never infer water from a biome
+    // name: cavern stone and water-treatment metal are not automatically underwater.
+    const surface: AcousticSurface = inWater
+      ? 'water'
+      : surfaceOverride ?? BIOME_FOOTSTEP_SURFACE[biome];
+    const timbre = FOOTSTEP_SURFACE_TIMBRE[surface];
+    const duration = timbre.duration;
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuf;
 
     const filter = this.ctx.createBiquadFilter();
-    filter.type = isWater || isHard ? 'bandpass' : 'lowpass';
-    filter.frequency.value = isWater
-      ? 1450 + Math.random() * 420
-      : isHard
-        ? 880 + Math.random() * 240
-        : isWood
-          ? 320 + Math.random() * 100
-          : 190 + Math.random() * 55;
-    filter.Q.value = isWater ? 1.2 : isHard ? 2.0 : 1.0;
+    filter.type = surface === 'carpet' || surface === 'concrete' ? 'lowpass' : 'bandpass';
+    filter.frequency.setValueAtTime(
+      Math.max(80, timbre.frequency + (Math.random() - 0.5) * timbre.spread),
+      now,
+    );
+    filter.Q.setValueAtTime(timbre.q, now);
 
     const gain = this.ctx.createGain();
     const crouchMul = crouching ? 0.42 : 1.0;
-    const peak = (isWater ? 0.18 : 0.14) * (sprinting ? 1.32 : 1.0) * crouchMul;
-    gain.gain.setValueAtTime(peak, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    const sprintMul = sprinting ? 1.32 : 1.0;
+    gain.gain.setValueAtTime(timbre.peak * sprintMul * crouchMul, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.playerBus ?? this.masterMixBus);
-    if ((isWater || isHard) && !crouching) gain.connect(this.reverbSend);
-    src.start(now, Math.random() * 1.4, dur + 0.02);
+    if (timbre.reverb && !crouching) gain.connect(this.reverbSend);
+    src.start(now, Math.random() * 1.4, duration + 0.02);
+
+    // Exposed metal has a short resonant ring that carpet/tile/concrete do not.
+    if (surface === 'metal') {
+      const ring = this.ctx.createOscillator();
+      ring.type = 'triangle';
+      ring.frequency.setValueAtTime(710 + Math.random() * 190, now);
+      const ringGain = this.ctx.createGain();
+      ringGain.gain.setValueAtTime(0.026 * sprintMul * crouchMul, now);
+      ringGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.105);
+      ring.connect(ringGain);
+      ringGain.connect(this.playerBus ?? this.masterMixBus);
+      ring.start(now);
+      ring.stop(now + 0.11);
+      this.scheduleDisconnect(ring, 150);
+      this.scheduleDisconnect(ringGain, 150);
+    }
   }
 
   /** Heavy 3D running footsteps from the Predator fleeing or stalking */

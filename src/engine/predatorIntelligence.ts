@@ -5,6 +5,7 @@ import { PredatorStrategicPlanner } from './predatorGoap';
 import { SectorBlueprint } from './sectorBlueprint';
 import {
   AcousticEvent,
+  AcousticSurface,
   AiDifficulty,
   AiPersonalityId,
   BiomeType,
@@ -686,6 +687,7 @@ export class PredatorIntelligenceCore {
       floor?: number;
       entityFloor?: number;
       suspiciousDecoy?: boolean;
+      surface?: AcousticSurface;
     },
   ): boolean {
     const cellX = Math.round(x / cellSize);
@@ -734,6 +736,7 @@ export class PredatorIntelligenceCore {
       timeSec,
       investigated: false,
       suspiciousDecoy: isDecoy,
+      surface: opts?.surface,
     };
     this.soundEvents.unshift(event);
     if (this.soundEvents.length > 16) this.soundEvents.length = 16;

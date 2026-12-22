@@ -68,6 +68,7 @@ import { AtmosphericLightingRig } from './lighting';
 import { VhsCamcorderShader } from './vhsShader';
 import { LiminalSpatialAudio } from './spatialAudio';
 import { AnomalyDirector } from './anomalySystem';
+import { getFootstepAcousticProfile, getStealthNoiseTargetPct } from './stealthAcoustics';
 import {
   requestAutonomousDirectorDecision,
   requestGeminiSynthesizedLevel,
@@ -3341,15 +3342,17 @@ export class LiminalEngine {
     this.lastSprinting = sprinting && moveSpeed > 3.8;
 
     // Live Stealth Noise & Visibility Exposure Calculation
-    const targetNoise = this.isHiding
-      ? 2
-      : sprinting && moveSpeed > 2.5
-        ? 88
-        : moveSpeed > 0.4
-          ? crouchActive
-            ? 14
-            : 44
-          : 5;
+    const submerged = this.inSubmergedHazard || this.envSim.waterFlooded;
+    const noiseState = this.isHiding
+      ? 'hidden'
+      : moveSpeed <= 0.4
+        ? 'idle'
+        : this.lastSprinting
+          ? 'sprint'
+          : crouchActive
+            ? 'crouch'
+            : 'walk';
+    const targetNoise = getStealthNoiseTargetPct(biome, submerged, noiseState, moveSpeed);
     this.noiseLevelPct = THREE.MathUtils.damp(this.noiseLevelPct, targetNoise, 6, dt);
 
     const lightFactor = this.envSim.powerOnline ? 28 : 10;
@@ -3367,23 +3370,18 @@ export class LiminalEngine {
       const curSin = Math.sin(this.bobPhase);
       if (this.lastBobSin >= -0.7 && curSin < -0.7) {
         const inWater = this.inSubmergedHazard || this.envSim.waterFlooded;
-        this.audio.playFootstep(biome, sprinting, crouchActive, inWater);
+        const movement = this.lastSprinting ? 'sprint' : crouchActive ? 'crouch' : 'walk';
+        const footstepProfile = getFootstepAcousticProfile(biome, inWater, movement, moveSpeed);
+        this.audio.playFootstep(biome, this.lastSprinting, crouchActive, inWater, footstepProfile.surface);
         const ep = this.anomalies.getEntityWorldPos();
-        const stepKind = inWater
-          ? 'water_splash'
-          : sprinting
-            ? 'footstep_sprint'
-            : crouchActive
-              ? 'footstep_crouch'
-              : 'footstep_walk';
         this.anomalies.intelligence.emitAcousticEvent(
-          stepKind,
+          footstepProfile.eventKind,
           this.playerPos.x,
           this.playerPos.y,
           this.playerPos.z,
           CELL_SIZE,
-          inWater ? (sprinting ? 0.85 : 0.45) : sprinting ? 0.72 : crouchActive ? 0.08 : 0.24,
-          inWater ? (sprinting ? 30 : 18) : sprinting ? 26 : crouchActive ? 4 : 11,
+          footstepProfile.loudness,
+          footstepProfile.radiusM,
           this.elapsed,
           ep.x,
           ep.z,
@@ -3391,6 +3389,7 @@ export class LiminalEngine {
             occludingWalls: this.world.countWallsBetween(this.playerPos.x, this.playerPos.z, ep.x, ep.z),
             floor: this.footY > 2.0 ? 2 : 1,
             entityFloor: this.anomalies.getEntityFloor() + 1,
+            surface: footstepProfile.surface,
           },
         );
       }
