@@ -110,6 +110,7 @@ import {
   ChapterDefinition,
   getZoneLabelForOffset,
 } from './gameCampaign';
+import type { ChapterObjectiveMechanic } from './gameCampaign';
 
 export const CELL_SIZE = 8;
 export const HOUSE_HEIGHT = 2.8;
@@ -415,6 +416,53 @@ export class InfiniteLiminalWorld {
     return { dest, chapter };
   }
 
+  public advanceObjectiveMechanism(
+    objectiveId: string,
+    mechanic: ChapterObjectiveMechanic,
+    completedSteps: number,
+    totalSteps: number,
+  ): void {
+    const mesh = this.objectiveMeshes.get(objectiveId);
+    const pivot = mesh?.userData.leverPivot as THREE.Group | undefined;
+    if (!pivot) return;
+
+    const progress = THREE.MathUtils.clamp(
+      completedSteps / Math.max(1, totalSteps),
+      0,
+      1,
+    );
+    const basePosition = pivot.userData.basePosition as THREE.Vector3 | undefined;
+    const baseScale = pivot.userData.baseScale as THREE.Vector3 | undefined;
+    if (basePosition) pivot.position.copy(basePosition);
+    if (baseScale) pivot.scale.copy(baseScale);
+    pivot.rotation.set(0, 0, 0);
+
+    switch (mechanic) {
+      case 'circuit_breaker':
+        pivot.rotation.x = THREE.MathUtils.lerp(0.65, -0.55, progress);
+        break;
+      case 'pressure_valve':
+        pivot.rotation.z = progress * Math.PI * 2;
+        break;
+      case 'pa_override':
+        pivot.rotation.y = progress * 0.42;
+        pivot.position.y += progress * 0.025;
+        break;
+      case 'memory_tape':
+        pivot.rotation.y = progress * Math.PI * 0.5;
+        pivot.position.y += progress * 0.08;
+        break;
+      case 'shutter_panel':
+        pivot.rotation.x = progress * -0.18;
+        pivot.position.y += progress * 0.16;
+        break;
+      case 'neural_anchor':
+        pivot.rotation.y = progress * Math.PI * 0.35;
+        pivot.scale.multiplyScalar(1 + progress * 0.14);
+        break;
+    }
+  }
+
   public activateObjective(objectiveId: string): {
     newlyActivated: boolean;
     completedCount: number;
@@ -442,20 +490,12 @@ export class InfiniteLiminalWorld {
         ledMat.emissive.setHex(0x10b981);
         ledMat.emissiveIntensity = 3.4;
       }
-      const mechanism = relayMesh.userData.leverPivot as THREE.Group | undefined;
-      const mechanic = relayMesh.userData.objectiveMechanic as string | undefined;
-      if (mechanism) {
-        if (mechanic === 'pressure_valve') {
-          mechanism.rotation.z = Math.PI * 1.5;
-        } else if (mechanic === 'memory_tape') {
-          mechanism.rotation.y = Math.PI * 0.5;
-          mechanism.position.y += 0.08;
-        } else if (mechanic === 'shutter_panel') {
-          mechanism.rotation.x = -0.18;
-        } else {
-          mechanism.rotation.x = -0.55;
-        }
-      }
+      this.advanceObjectiveMechanism(
+        objectiveId,
+        relayMesh.userData.objectiveMechanic as ChapterObjectiveMechanic,
+        1,
+        1,
+      );
     }
 
     // Mark interactable as completed so its prompt disappears cleanly
