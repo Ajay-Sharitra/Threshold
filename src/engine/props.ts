@@ -4023,6 +4023,8 @@ export function buildObjectiveRelayProp(
     memory_tape: 0xe5e7eb,
     shutter_panel: 0xfb923c,
     neural_anchor: 0xa78bfa,
+    water_purification: 0x22d3ee,
+    mirror_alignment: 0x60a5fa,
   };
   const liveColor = activated ? 0x10b981 : variantColors[mechanic];
   const ledMat = new THREE.MeshStandardMaterial({
@@ -4093,6 +4095,69 @@ export function buildObjectiveRelayProp(
     indicator.scale.set(0.22, 0.10, 0.04);
     indicator.position.set(0, 0.86, 0.18);
     group.add(indicator);
+  } else if (mechanic === 'water_purification') {
+    // Floor-mounted filtration skid: a vertical cartridge, pipe manifold and pressure gauge.
+    const base = new THREE.Mesh(geo.box, mats.darkSteel);
+    base.scale.set(0.92, 0.34, 0.72);
+    base.position.set(0, 0.17, 0);
+    base.castShadow = true;
+    group.add(base);
+
+    const filterHousing = new THREE.Mesh(geo.cyl12, mats.brushedAluminum);
+    filterHousing.scale.set(0.25, 0.86, 0.25);
+    filterHousing.position.set(-0.16, 0.78, -0.02);
+    group.add(filterHousing);
+
+    const filterWindow = new THREE.Mesh(geo.cyl8, accentMat);
+    filterWindow.scale.set(0.17, 0.54, 0.17);
+    filterWindow.position.set(-0.16, 0.78, -0.02);
+    group.add(filterWindow);
+
+    const topCap = new THREE.Mesh(geo.cyl12, mats.darkSteel);
+    topCap.scale.set(0.30, 0.10, 0.30);
+    topCap.position.set(-0.16, 1.24, -0.02);
+    group.add(topCap);
+
+    const pipe = new THREE.Mesh(geo.cyl12, mats.darkSteel);
+    pipe.scale.set(0.10, 0.76, 0.10);
+    pipe.rotation.z = Math.PI * 0.5;
+    pipe.position.set(0.27, 0.46, 0.02);
+    group.add(pipe);
+
+    const gauge = new THREE.Mesh(geo.cyl12, darkInsetMat);
+    gauge.scale.set(0.20, 0.07, 0.20);
+    gauge.rotation.x = Math.PI * 0.5;
+    gauge.position.set(0.34, 0.92, 0.20);
+    group.add(gauge);
+
+    const gaugeNeedle = new THREE.Mesh(geo.box, ledMat);
+    gaugeNeedle.scale.set(0.035, 0.17, 0.025);
+    gaugeNeedle.position.set(0.34, 0.93, 0.25);
+    group.add(gaugeNeedle);
+  } else if (mechanic === 'mirror_alignment') {
+    // A floor-standing optical rig with two separate reflector plates and a central emitter.
+    const tripodBase = new THREE.Mesh(geo.box, mats.darkSteel);
+    tripodBase.scale.set(1.08, 0.16, 0.58);
+    tripodBase.position.set(0, 0.08, 0);
+    tripodBase.castShadow = true;
+    group.add(tripodBase);
+
+    for (const x of [-0.36, 0.36]) {
+      const support = new THREE.Mesh(geo.box, mats.brushedAluminum);
+      support.scale.set(0.09, 0.70, 0.09);
+      support.position.set(x, 0.44, 0);
+      group.add(support);
+    }
+
+    const emitter = new THREE.Mesh(geo.cyl8, ledMat);
+    emitter.scale.set(0.16, 0.22, 0.16);
+    emitter.position.set(0, 0.36, 0.16);
+    group.add(emitter);
+
+    const beam = new THREE.Mesh(geo.box, accentMat);
+    beam.scale.set(0.76, 0.035, 0.045);
+    beam.position.set(0, 0.82, 0);
+    group.add(beam);
   } else if (mechanic === 'memory_tape') {
     // A waist-high retrieval table makes this a cassette pickup, not another panel.
     const top = new THREE.Mesh(geo.box, mats.warmWood);
@@ -4201,6 +4266,48 @@ export function buildObjectiveRelayProp(
       button.position.set((i - 1) * 0.2, -0.22, 0.055);
       mechanismPivot.add(button);
     }
+  } else if (mechanic === 'water_purification') {
+    mechanismPivot.position.set(0.34, 0.95, 0.27);
+    const bypassWheel = new THREE.Mesh(geo.torus, accentMat);
+    bypassWheel.scale.set(0.27, 0.27, 0.7);
+    mechanismPivot.add(bypassWheel);
+    for (const angle of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+      const spoke = new THREE.Mesh(geo.box, mats.brushedAluminum);
+      spoke.scale.set(0.035, 0.24, 0.04);
+      spoke.rotation.z = angle;
+      mechanismPivot.add(spoke);
+    }
+    const filterLock = new THREE.Mesh(geo.box, ledMat);
+    filterLock.scale.set(0.12, 0.08, 0.06);
+    filterLock.position.set(-0.40, -0.17, 0);
+    mechanismPivot.add(filterLock);
+  } else if (mechanic === 'mirror_alignment') {
+    mechanismPivot.position.set(0, 1.12, 0.10);
+    for (const [index, x] of [-0.34, 0.34].entries()) {
+      const mirrorMount = new THREE.Group();
+      mirrorMount.position.x = x;
+      mechanismPivot.add(mirrorMount);
+
+      const mirror = new THREE.Mesh(geo.box, mats.skylightGlass);
+      mirror.scale.set(0.30, 0.42, 0.045);
+      mirror.castShadow = true;
+      mirrorMount.add(mirror);
+
+      const rim = new THREE.Mesh(geo.box, accentMat);
+      rim.scale.set(0.36, 0.48, 0.035);
+      rim.position.z = -0.035;
+      mirrorMount.add(rim);
+
+      const pivotRod = new THREE.Mesh(geo.cyl8, mats.darkSteel);
+      pivotRod.scale.set(0.045, 0.54, 0.045);
+      pivotRod.position.y = -0.48;
+      mirrorMount.add(pivotRod);
+      mirrorMount.rotation.y = index === 0 ? -0.48 : 0.48;
+    }
+    const beamCore = new THREE.Mesh(geo.box, ledMat);
+    beamCore.scale.set(0.10, 0.10, 0.42);
+    beamCore.position.set(0, 0.0, 0.22);
+    mechanismPivot.add(beamCore);
   } else if (mechanic === 'memory_tape') {
     mechanismPivot.position.set(0, 0.82, 0.12);
 
