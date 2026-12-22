@@ -91,19 +91,19 @@ func _physics_process(delta: float) -> void:
 	var direction_input := Vector2.ZERO
 	var captured_direction := false
 
-	if focused_objective != null and is_instance_valid(focused_objective):
-		if Input.is_action_just_pressed("interact"):
-			focused_objective.try_input("interact")
-		elif Input.is_action_just_pressed("confirm"):
-			focused_objective.try_input("confirm")
-		elif Input.is_action_just_pressed("move_left"):
-			focused_objective.try_input("left")
+	if focused_interactable != null and is_instance_valid(focused_interactable):
+		if Input.is_action_just_pressed("interact") and focused_interactable.has_method("try_input"):
+			focused_interactable.try_input("interact")
+		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("confirm"):
+			focused_interactable.try_input("confirm")
+		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("move_left"):
+			focused_interactable.try_input("left")
 			captured_direction = true
-		elif Input.is_action_just_pressed("move_right"):
-			focused_objective.try_input("right")
+		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("move_right"):
+			focused_interactable.try_input("right")
 			captured_direction = true
-		elif Input.is_action_just_pressed("move_forward"):
-			focused_objective.try_input("forward")
+		elif focused_interactable is ObjectiveController and Input.is_action_just_pressed("move_forward"):
+			focused_interactable.try_input("forward")
 			captured_direction = true
 
 	if not captured_direction:
@@ -138,23 +138,24 @@ func _physics_process(delta: float) -> void:
 
 	if Input.is_action_just_pressed("flashlight"):
 		flashlight.visible = not flashlight.visible
-	if focused_objective != null and Input.is_action_just_pressed("interact"):
-		interaction_feedback.emit(focused_objective.get_prompt())
+	if focused_interactable != null and Input.is_action_just_pressed("interact") and focused_interactable.has_method("get_prompt"):
+		interaction_feedback.emit(String(focused_interactable.get_prompt()))
 
 	move_and_slide()
 	stealth_changed.emit(noise_value, stamina)
 
 func _update_focus() -> void:
 	focused_objective = null
+	focused_interactable = null
 	raycast.force_raycast_update()
 	if not raycast.is_colliding():
 		objective_prompt_changed.emit("NO ACTIVE OBJECTIVE IN VIEW")
 		return
 	var collider := raycast.get_collider()
-	if collider is ObjectiveController:
-		focused_objective = collider as ObjectiveController
-		objective_prompt_changed.emit(focused_objective.get_prompt())
-	elif collider and collider.has_method("get_prompt"):
+	if collider is Node3D and collider.has_method("get_prompt"):
+		focused_interactable = collider as Node3D
+		if collider is ObjectiveController:
+			focused_objective = collider as ObjectiveController
 		objective_prompt_changed.emit(String(collider.get_prompt()))
 	else:
 		objective_prompt_changed.emit("")
