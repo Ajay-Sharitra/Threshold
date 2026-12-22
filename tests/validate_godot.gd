@@ -45,7 +45,7 @@ func _run_validation() -> void:
 	_check(failures, objective.try_input("right"), "Water pump accepts bypass action")
 	_check(failures, objective.try_input("confirm"), "Water pump accepts clean-flow verification")
 	_check(failures, objective.completed, "Water pump completes only after all procedure stages")
-	objective.queue_free()
+	objective.free()
 
 	if failures.is_empty():
 		print("[PASS] Godot THRESHOLD validation: six chapters, eight unique mechanics, six acoustic surfaces, symmetric room doors and multi-stage objective flow.")
