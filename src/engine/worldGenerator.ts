@@ -286,6 +286,11 @@ export class InfiniteLiminalWorld {
   private readonly poolReflector: Reflector | null;
 
   private readonly cells = new Map<string, CellRecord>();
+  private readonly pendingCellBuilds: Array<{ cx: number; cz: number; key: string }> = [];
+  private readonly pendingCellKeys = new Set<string>();
+  private readonly wantedCellKeys = new Set<string>();
+  private poolReflectorDirty = false;
+  private readonly streamedCellBuildBudget = 1;
   private staticWorldCachesDirty = true;
   private cachedStaticColliders: WallCollider[] = [];
   private cachedAllLights: LightAnchor[] = [];
@@ -2123,48 +2128,97 @@ export class InfiniteLiminalWorld {
     this.poolReflector.visible = true;
   }
 
+  private buildPendingStreamCells(playerPos: THREE.Vector3, budget: number): number {
+    let built = 0;
+    while (built < budget && this.pendingCellBuilds.length > 0) {
+      const request = this.pendingCellBuilds.shift()!;
+      this.pendingCellKeys.delete(request.key);
+      if (!this.wantedCellKeys.has(request.key) || this.cells.has(request.key)) continue;
+
+      const visits = this.visitCounts.get(request.key) ?? 0;
+      const cell = this.buildCell(request.cx, request.cz, false, visits >= 2);
+      this.cells.set(request.key, cell);
+      this.staticWorldCachesDirty = true;
+      this.root.add(cell.group);
+      this.poolReflectorDirty = true;
+      built++;
+    }
+
+    // Pool reflection geometry is expensive to rebuild because it spans every streamed water
+    // cell. Rebuild once after the current streaming batch, not once for every generated room.
+    if (this.poolReflectorDirty && this.pendingCellBuilds.length === 0) {
+      this.rebuildPoolReflectorGeometry();
+      this.poolReflectorDirty = false;
+    }
+    return built;
+  }
+
   public updateAround(playerPos: THREE.Vector3, forceRebuild = false): void {
     const centerX = Math.round(playerPos.x / CELL_SIZE);
     const centerZ = Math.round(playerPos.z / CELL_SIZE);
 
     if (!forceRebuild && centerX === this.lastCenterX && centerZ === this.lastCenterZ) {
+      this.buildPendingStreamCells(playerPos, this.streamedCellBuildBudget);
       return;
     }
 
     this.lastCenterX = centerX;
     this.lastCenterZ = centerZ;
+    this.wantedCellKeys.clear();
 
-    const needed = new Set<string>();
-    let changed = false;
     for (let dx = -ACTIVE_RADIUS; dx <= ACTIVE_RADIUS; dx++) {
       for (let dz = -ACTIVE_RADIUS; dz <= ACTIVE_RADIUS; dz++) {
         const cx = centerX + dx;
         const cz = centerZ + dz;
         const key = this.cellKey(cx, cz);
-        needed.add(key);
-        if (!this.cells.has(key)) {
-          const visits = this.visitCounts.get(key) ?? 0;
-          const cell = this.buildCell(cx, cz, false, visits >= 2);
-          this.cells.set(key, cell);
-          this.staticWorldCachesDirty = true;
-          this.root.add(cell.group);
-          changed = true;
-        }
+        this.wantedCellKeys.add(key);
       }
     }
 
+    let removedAny = false;
     for (const [key, cell] of this.cells.entries()) {
-      if (!needed.has(key)) {
+      if (!this.wantedCellKeys.has(key)) {
         this.disposeCell(cell);
         this.cells.delete(key);
         this.staticWorldCachesDirty = true;
-      this.staticWorldCachesDirty = true;
-        changed = true;
+        removedAny = true;
+      }
+    }
+    if (removedAny) this.poolReflectorDirty = true;
+
+    if (forceRebuild) {
+      this.pendingCellBuilds.length = 0;
+      this.pendingCellKeys.clear();
+    }
+
+    const missing: Array<{ cx: number; cz: number; key: string; distanceSq: number }> = [];
+    for (let dx = -ACTIVE_RADIUS; dx <= ACTIVE_RADIUS; dx++) {
+      for (let dz = -ACTIVE_RADIUS; dz <= ACTIVE_RADIUS; dz++) {
+        const cx = centerX + dx;
+        const cz = centerZ + dz;
+        const key = this.cellKey(cx, cz);
+        if (this.cells.has(key) || this.pendingCellKeys.has(key)) continue;
+        missing.push({
+          cx,
+          cz,
+          key,
+          distanceSq: dx * dx + dz * dz,
+        });
       }
     }
 
-    if (changed || forceRebuild) {
-      this.rebuildPoolReflectorGeometry();
+    // Build the centre and the cells immediately around the player first. This prevents
+    // navigation, collisions and interaction prompts from running into unloaded near-field cells.
+    missing.sort((a, b) => a.distanceSq - b.distanceSq);
+    for (const request of missing) {
+      this.pendingCellBuilds.push({ cx: request.cx, cz: request.cz, key: request.key });
+      this.pendingCellKeys.add(request.key);
+    }
+
+    if (forceRebuild) {
+      this.buildPendingStreamCells(playerPos, Number.MAX_SAFE_INTEGER);
+    } else {
+      this.buildPendingStreamCells(playerPos, this.streamedCellBuildBudget);
     }
   }
 
