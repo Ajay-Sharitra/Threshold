@@ -6,6 +6,7 @@ var predator: PredatorController
 var hud: HUDController
 var audio_director: AudioDirector
 var menu: MenuController
+var water_overlay: ColorRect
 var _game_active: bool = false
 var _pause_menu_open: bool = false
 var _mouse_sensitivity: float = 0.0021
@@ -58,16 +59,37 @@ func _ready() -> void:
 	player.interaction_feedback.connect(hud.set_status)
 	player.stealth_changed.connect(_on_stealth_changed)
 	player.inventory_changed.connect(hud.set_inventory)
+	player.water_state_changed.connect(_on_water_state_changed)
 	predator.state_changed.connect(hud.set_predator_state)
 	predator.player_caught.connect(_on_player_caught)
 	hud.set_status(String(CampaignData.get_chapter(CampaignState.current_chapter).briefing), 8.0)
 
 	_add_psx_post_process()
+	_add_water_overlay()
 	_load_settings()
 	_setup_menu()
 	get_tree().paused = true
 	hud.visible = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _add_water_overlay() -> void:
+	var overlay_layer := CanvasLayer.new()
+	overlay_layer.name = "WaterDepthOverlay"
+	overlay_layer.layer = 4
+	var rect := ColorRect.new()
+	rect.name = "WaterColorGrade"
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.color = Color(0.025, 0.20, 0.25, 0.0)
+	overlay_layer.add_child(rect)
+	add_child(overlay_layer)
+	water_overlay = rect
+
+func _on_water_state_changed(in_water: bool) -> void:
+	if water_overlay:
+		var tint := Color(0.02, 0.22, 0.29, 0.20) if in_water else Color(0.02, 0.22, 0.29, 0.0)
+		var tween := create_tween()
+		tween.tween_property(water_overlay, "color", tint, 0.28)
 
 func _setup_menu() -> void:
 	menu = MenuController.new()
