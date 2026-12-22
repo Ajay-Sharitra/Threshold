@@ -1744,6 +1744,7 @@ export class InfiniteLiminalWorld {
     this.disposeCell(existing);
     const fresh = this.buildCell(cx, cz, false, true);
     this.cells.set(key, fresh);
+    this.staticWorldCachesDirty = true;
     this.root.add(fresh.group);
     this.markCellMutated(cx, cz, reason);
     this.rebuildPoolReflectorGeometry();
