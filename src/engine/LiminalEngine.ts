@@ -85,13 +85,43 @@ const _holdPos = new THREE.Vector3();
 const EYE_HEIGHT = 1.66;
 const BASE_FOV = 72;
 
-const CAMPAIGN_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly string[]> = {
-  circuit_breaker: ['Seat the backup fuse', 'Pull the breaker handle'],
-  pressure_valve: ['Crack the bypass valve', 'Turn the pressure wheel', 'Settle the gauge at the green mark'],
-  pa_override: ['Tune the carrier frequency', 'Route the classroom circuit', 'Confirm the PA broadcast'],
-  memory_tape: ['Release the cassette latch', 'Recover the memory tape'],
-  shutter_panel: ['Unlock the shutter rail', 'Raise the shutter gate', 'Lock the service access'],
-  neural_anchor: ['Expose the containment core', 'Sever the neural tether'],
+type CampaignObjectiveInput = 'interact' | 'confirm' | 'left' | 'right' | 'forward';
+
+interface CampaignObjectiveStep {
+  label: string;
+  input: CampaignObjectiveInput;
+  repetitions?: number;
+}
+
+const CAMPAIGN_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly CampaignObjectiveStep[]> = {
+  circuit_breaker: [
+    { label: 'Seat the replacement fuse [E]', input: 'interact' },
+    { label: 'Pull the breaker handle [SPACE]', input: 'confirm' },
+  ],
+  pressure_valve: [
+    { label: 'Unlock the bypass wheel [E]', input: 'interact' },
+    { label: 'Turn the wheel clockwise [D]', input: 'right', repetitions: 3 },
+    { label: 'Seat the pressure lock [E]', input: 'interact' },
+  ],
+  pa_override: [
+    { label: 'Power the PA tuner [E]', input: 'interact' },
+    { label: 'Tune the carrier frequency left [A]', input: 'left' },
+    { label: 'Tune the carrier frequency right [D]', input: 'right' },
+    { label: 'Confirm the broadcast [SPACE]', input: 'confirm' },
+  ],
+  memory_tape: [
+    { label: 'Release the cassette latch [E]', input: 'interact' },
+    { label: 'Retrieve the memory tape [SPACE]', input: 'confirm' },
+  ],
+  shutter_panel: [
+    { label: 'Unlock the service rail [E]', input: 'interact' },
+    { label: 'Crank the shutter upward [W]', input: 'forward', repetitions: 3 },
+    { label: 'Lock the service access [SPACE]', input: 'confirm' },
+  ],
+  neural_anchor: [
+    { label: 'Expose the containment core [E]', input: 'interact' },
+    { label: 'Sever the neural tether [SPACE]', input: 'confirm', repetitions: 2 },
+  ],
 };
 
 function detectSoftwareWebGL(): boolean {
@@ -2136,7 +2166,119 @@ export class LiminalEngine {
     this.audio.updateCartRollingAudio(false, 0, 1, 0, this.elapsed);
   }
 
-  public interact(): void {
+  private handleObjectiveInput(code: string): boolean {
+    const item = this.currentInteractable;
+    if (this.gameState !== 'playing' || !item || item.kind !== 'objective_relay' || !item.objectiveId) {
+      return false;
+    }
+
+    let input: 'left' | 'right' | 'forward' | null = null;
+    switch (code) {
+      case 'KeyA':
+      case 'ArrowLeft':
+        input = 'left';
+        break;
+      case 'KeyD':
+      case 'ArrowRight':
+        input = 'right';
+        break;
+      case 'KeyW':
+      case 'ArrowUp':
+        input = 'forward';
+        break;
+      default:
+        return false;
+    }
+
+    const chapter = this.world.getCurrentChapter();
+    const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
+    const mechanic = slot?.mechanic ?? 'circuit_breaker';
+    const step = CAMPAIGN_OBJECTIVE_STEPS[mechanic][Math.max(0, item.objectiveStep ?? 0)];
+    if (!step || step.input !== input) return false;
+
+    this.performCampaignObjectiveAction(item, input);
+    return true;
+  }
+
+  private performCampaignObjectiveAction(
+    item: InteractableItem,
+    input: CampaignObjectiveInput,
+  ): void {
+    if (!item.objectiveId) return;
+    const chapter = this.world.getCurrentChapter();
+    const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
+    const mechanic = slot?.mechanic ?? 'circuit_breaker';
+    const steps = CAMPAIGN_OBJECTIVE_STEPS[mechanic];
+    const stepIndex = Math.max(0, item.objectiveStep ?? 0);
+    const step = steps[stepIndex];
+    if (!step) return;
+
+    if (step.input !== input) {
+      this.showInspectMessage(`CONTROL REQUIRED · ${step.label}`, 2.6, false);
+      this.emitHud();
+      return;
+    }
+
+    const required = Math.max(1, step.repetitions ?? 1);
+    const progress = Math.min(required, (item.objectiveActionProgress ?? 0) + 1);
+    if (progress < required) {
+      item.objectiveActionProgress = progress;
+      item.prompt = `${step.label} · ${progress}/${required}`;
+      this.audio.playObjectiveMechanic(item.position, mechanic, stepIndex + progress / required, steps.length, false);
+      this.showInspectMessage(`${step.label.toUpperCase()} · ${progress}/${required}`, 3.0, false);
+      this.emitHud();
+      return;
+    }
+
+    item.objectiveActionProgress = 0;
+    const nextStep = stepIndex + 1;
+    item.objectiveStep = nextStep;
+    this.world.advanceObjectiveMechanism(item.objectiveId, mechanic, nextStep, steps.length);
+    this.audio.playObjectiveMechanic(item.position, mechanic, nextStep, steps.length, false);
+
+    if (nextStep < steps.length) {
+      item.prompt = steps[nextStep].label;
+      this.showInspectMessage(`${step.label.toUpperCase()} · NEXT: ${steps[nextStep].label}.`, 5.0, false);
+      this.emitHud();
+      return;
+    }
+
+    const result = this.world.activateObjective(item.objectiveId);
+    if (!result.newlyActivated) return;
+    item.objectiveStep = 0;
+    item.objectiveActionProgress = 0;
+    this.audio.playObjectiveMechanic(item.position, mechanic, steps.length, steps.length, true);
+    this.composure = Math.min(100, this.composure + 18);
+    this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
+    this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
+
+    if (result.justUnlockedExit) {
+      this.audio.playDoorOpen(item.position);
+      this.showInspectMessage(
+        `ALL ${chapter.objectivePlural.toUpperCase()} COMPLETE · ${chapter.exitDoorName.toUpperCase()} IS NOW UNSEALED!`,
+        7.0,
+        false,
+      );
+      if (this.anomalies.aiPhase >= 1) {
+        this.anomalies.voice.speakWhisper(
+          'The exit is open. Let us see if you reach it before I do.',
+          this.elapsed,
+          { harsh: true, forceInterrupt: true },
+        );
+      }
+    } else {
+      const remaining = result.requiredCount - result.completedCount;
+      this.showInspectMessage(
+        `${chapter.objectiveNoun} complete (${result.completedCount}/${result.requiredCount}) · ${remaining} remaining.`,
+        5.0,
+        false,
+      );
+    }
+    this.currentInteractable = null;
+    this.emitHud();
+  }
+
+  public interact(action: CampaignObjectiveInput = 'interact'): void {
     this.unlockAudio();
     if (this.gameState !== 'playing' || this.activeDoorTransition) return;
 
@@ -2242,73 +2384,9 @@ export class LiminalEngine {
       return;
     }
 
-    // 1. Chapter-specific objective interactions. Each campaign objective now
-    // has a short, authored multi-step operation instead of one generic press.
+    // Campaign tasks use distinct mechanical controls and step sequences.
     if (item.kind === 'objective_relay' && item.objectiveId) {
-      const ch = this.world.getCurrentChapter();
-      const objectiveSlot = ch.objectives.find((objective) => objective.id === item.objectiveId);
-      const mechanic = objectiveSlot?.mechanic ?? 'circuit_breaker';
-      const steps = CAMPAIGN_OBJECTIVE_STEPS[mechanic];
-      const completedSteps = Math.max(0, item.objectiveStep ?? 0);
-
-      if (completedSteps < steps.length - 1) {
-        const completedAction = steps[completedSteps];
-        const nextStep = completedSteps + 1;
-        item.objectiveStep = nextStep;
-        this.world.advanceObjectiveMechanism(
-          item.objectiveId,
-          mechanic,
-          nextStep,
-          steps.length,
-        );
-        this.audio.playObjectiveMechanic(
-          item.position,
-          mechanic,
-          nextStep,
-          steps.length,
-          false,
-        );
-        this.showInspectMessage(
-          `${completedAction.toUpperCase()} · ${nextStep}/${steps.length}. NEXT: ${steps[nextStep]}.`,
-          5.0,
-          false,
-        );
-        this.emitHud();
-        return;
-      }
-
-      const res = this.world.activateObjective(item.objectiveId);
-      if (!res.newlyActivated) return;
-      item.objectiveStep = 0;
-      this.audio.playObjectiveMechanic(item.position, mechanic, steps.length, steps.length, true);
-      this.composure = Math.min(100, this.composure + 18);
-      this.anomalies.glitchPulse = Math.max(this.anomalies.glitchPulse, 0.24);
-      this.anomalies.dread01 = Math.min(1, this.anomalies.dread01 + 0.08);
-
-      if (res.justUnlockedExit) {
-        this.audio.playDoorOpen(item.position);
-        this.showInspectMessage(
-          `ALL ${ch.objectivePlural.toUpperCase()} RESTORED · ${ch.exitDoorName.toUpperCase()} IS NOW UNSEALED!`,
-          7.0,
-          false,
-        );
-        if (this.anomalies.aiPhase >= 1) {
-          this.anomalies.voice.speakWhisper(
-            'The exit is open. Let us see if you reach it before I do.',
-            this.elapsed,
-            { harsh: true, forceInterrupt: true },
-          );
-        }
-      } else {
-        const left = res.requiredCount - res.completedCount;
-        this.showInspectMessage(
-          `${ch.objectiveNoun} activated (${res.completedCount}/${res.requiredCount}) · ${left} remaining.`,
-          5.0,
-          false,
-        );
-      }
-      this.currentInteractable = null;
-      this.emitHud();
+      this.performCampaignObjectiveAction(item, action);
       return;
     }
 
@@ -3056,6 +3134,13 @@ export class LiminalEngine {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
     const code = e.code;
+
+    // Objective controls are consumed before movement so A/D/W manipulate the
+    // highlighted machine rather than walking the player away from it.
+    if (this.handleObjectiveInput(code)) {
+      e.preventDefault();
+      return;
+    }
 
     // Part 1/3 Stealth, Physics, Remappable Keybinds & Debug hotkeys (single-trigger on non-repeat)
     const kb = this.settings.keybinds ?? DEFAULT_KEYBINDS;
