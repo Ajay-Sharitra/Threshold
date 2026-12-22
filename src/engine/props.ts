@@ -4198,6 +4198,8 @@ export function buildObjectiveRelayProp(
   }
 
   addContactShadow(group, mats, geo, 1.2, 0.95);
+  mechanismPivot.userData.basePosition = mechanismPivot.position.clone();
+  mechanismPivot.userData.baseScale = mechanismPivot.scale.clone();
   group.userData.disposableMats = [ledMat, accentMat, darkInsetMat];
   group.userData.ledMat = ledMat;
   group.userData.leverPivot = mechanismPivot;
