@@ -33,8 +33,8 @@ func _ready() -> void:
 	predator = PredatorController.new()
 	predator.name = "ThePredator"
 	predator.position = Vector3(12.0, 0.0, -18.0)
-	predator.configure(player, world, CampaignState.current_chapter)
 	add_child(predator)
+	predator.configure(player, world, CampaignState.current_chapter)
 
 	hud = HUDController.new()
 	hud.name = "HUD"
