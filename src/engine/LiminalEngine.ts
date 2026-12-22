@@ -479,7 +479,12 @@ export class LiminalEngine {
       this.vhsPass = new ShaderPass(VhsCamcorderShader);
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(initialSettings.vhsPreset);
       this.vhsPass.uniforms.uResolution.value.set(width, height);
-      this.vhsPass.uniforms.uPixelResolution.value.set(426, 240);
+      const psxPixelHeight = 240;
+      const psxPixelWidth = Math.max(
+        160,
+        Math.round(psxPixelHeight * (width / Math.max(1, height))),
+      );
+      this.vhsPass.uniforms.uPixelResolution.value.set(psxPixelWidth, psxPixelHeight);
       this.vhsPass.uniforms.uColorLevels.value = 32;
       this.vhsPass.uniforms.uDitherStrength.value = 0.72;
       if (initialSettings.vhsPreset === 'degraded' && initialSettings.optics) {
@@ -2875,6 +2880,12 @@ export class LiminalEngine {
     }
     if (this.vhsPass) {
       this.vhsPass.uniforms.uResolution.value.set(width, height);
+      const psxPixelHeight = 240;
+      const psxPixelWidth = Math.max(
+        160,
+        Math.round(psxPixelHeight * (width / Math.max(1, height))),
+      );
+      this.vhsPass.uniforms.uPixelResolution.value.set(psxPixelWidth, psxPixelHeight);
     }
     this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
   };
