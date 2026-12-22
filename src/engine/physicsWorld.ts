@@ -172,6 +172,7 @@ export interface PhysicsWorldStats {
   sleepingBodies: number;
   subStepsLastFrame: number;
   lastStepMs: number;
+  staticColliderChecksLastFrame: number;
 }
 
 const GRAVITY = -18.5;
@@ -197,6 +198,7 @@ export class UnifiedPhysicsWorld {
   private accumulator = 0;
   private lastSubSteps = 0;
   private lastStepMs = 0;
+  private staticColliderChecksLastFrame = 0;
   private spatialGrid = new Map<string, RigidBodyState[]>();
   private readonly spatialBucketPool: RigidBodyState[][] = [];
   private readonly gridCellSize = 4.0;
@@ -340,6 +342,7 @@ export class UnifiedPhysicsWorld {
       sleepingBodies: sleeping,
       subStepsLastFrame: this.lastSubSteps,
       lastStepMs: this.lastStepMs,
+      staticColliderChecksLastFrame: this.staticColliderChecksLastFrame,
     };
   }
 
@@ -356,6 +359,7 @@ export class UnifiedPhysicsWorld {
     if (staticColliders !== this.staticColliderSource) {
       this.rebuildStaticColliderIndex(staticColliders);
     }
+    this.staticColliderChecksLastFrame = 0;
     const clampedDt = Math.min(0.1, Math.max(0, frameDt));
     this.accumulator += clampedDt;
 
@@ -503,6 +507,7 @@ export class UnifiedPhysicsWorld {
           }
         }
         for (const c of this.staticColliderCandidates) {
+          this.staticColliderChecksLastFrame++;
           if (c.minY !== undefined && body.position.y + body.halfExtents.y * 2 < c.minY) continue;
           if (c.maxY !== undefined && body.position.y > c.maxY) continue;
 
