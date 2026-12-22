@@ -2155,8 +2155,10 @@ export class LiminalEngine {
     const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
     const mechanic = slot?.mechanic ?? 'circuit_breaker';
     const step = CHAPTER_OBJECTIVE_STEPS[mechanic][Math.max(0, item.objectiveStep ?? 0)];
-    if (!step || step.input !== input) return false;
+    if (!step) return false;
 
+    // While a machine is focused, A/D/W are interaction controls—not player movement.
+    // Wrong input is still consumed and produces an explicit "CONTROL REQUIRED" prompt.
     this.performCampaignObjectiveAction(item, input);
     return true;
   }
