@@ -14,6 +14,107 @@ export function setPSXRenderResolution(width: number, height: number): void {
   PSX_VERTEX_RESOLUTION.set(virtualWidth, virtualHeight);
 }
 
+ 
+const PSX_PATCHED_MATERIALS = new WeakSet<THREE.Material>();
+const PSX_HOOKED_OBJECTS = new WeakSet<THREE.Object3D>();
+
+function setPointSampled(texture: THREE.Texture | null | undefined): void {
+  if (!texture) return;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.anisotropy = 1;
+  texture.needsUpdate = true;
+}
+
+/** Apply the shared PSX material contract to authored and dynamically spawned meshes. */
+export function applyPSXMaterial(material: THREE.Material): void {
+  if (PSX_PATCHED_MATERIALS.has(material)) return;
+
+  const textureSlots = material as unknown as {
+    map?: THREE.Texture | null;
+    alphaMap?: THREE.Texture | null;
+    emissiveMap?: THREE.Texture | null;
+    lightMap?: THREE.Texture | null;
+    aoMap?: THREE.Texture | null;
+    bumpMap?: THREE.Texture | null;
+    displacementMap?: THREE.Texture | null;
+    normalMap?: THREE.Texture | null;
+    roughnessMap?: THREE.Texture | null;
+    metalnessMap?: THREE.Texture | null;
+  };
+  for (const texture of [
+    textureSlots.map, textureSlots.alphaMap, textureSlots.emissiveMap,
+    textureSlots.lightMap, textureSlots.aoMap, textureSlots.bumpMap,
+    textureSlots.displacementMap, textureSlots.normalMap, textureSlots.roughnessMap,
+    textureSlots.metalnessMap,
+  ]) setPointSampled(texture);
+
+  const standard = material as unknown as THREE.MeshStandardMaterial;
+  if (standard.isMeshStandardMaterial) {
+    // Transparent water and glass retain their optical response, but use the
+    // same point-sampled textures and snapped polygon positions as opaque meshes.
+    if (!standard.transparent) {
+      standard.flatShading = true;
+      standard.roughness = 1;
+      standard.metalness = 0;
+      standard.envMapIntensity = 0;
+      standard.normalMap = null;
+      standard.roughnessMap = null;
+      standard.metalnessMap = null;
+    }
+
+    const previousOnBeforeCompile = standard.onBeforeCompile.bind(standard);
+    standard.onBeforeCompile = (shader, renderer) => {
+      previousOnBeforeCompile(shader, renderer);
+      if (shader.vertexShader.includes('uThresholdPSXResolution')) return;
+      shader.uniforms.uThresholdPSXResolution = { value: PSX_VERTEX_RESOLUTION };
+      shader.vertexShader = 'uniform vec2 uThresholdPSXResolution;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>',
+        [
+          '#include <project_vertex>',
+          'vec2 thresholdNdc = gl_Position.xy / max(abs(gl_Position.w), 0.00001) * sign(gl_Position.w);',
+          'vec2 thresholdGrid = max(uThresholdPSXResolution, vec2(160.0, 120.0));',
+          'thresholdNdc = floor(thresholdNdc * thresholdGrid * 0.5 + 0.5) / (thresholdGrid * 0.5);',
+          'gl_Position.xy = thresholdNdc * gl_Position.w;',
+        ].join('\n'),
+      );
+    };
+    const previousProgramCacheKey = standard.customProgramCacheKey.bind(standard);
+    standard.customProgramCacheKey = () =>
+      previousProgramCacheKey() + '|threshold-psx-vertex-snap-v1';
+    standard.needsUpdate = true;
+  }
+
+  PSX_PATCHED_MATERIALS.add(material);
+}
+
+/**
+ * Installs add-hooks through the live scene graph. Newly generated cells, props,
+ * anomalies, cart cargo and lighting objects receive PSX treatment at insertion
+ * time instead of requiring an expensive full-scene scan every frame.
+ */
+export function applyPSXObject3D(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    if (!PSX_HOOKED_OBJECTS.has(node)) {
+      PSX_HOOKED_OBJECTS.add(node);
+      const originalAdd = node.add;
+      node.add = function (...objects: THREE.Object3D[]) {
+        const result = originalAdd.apply(this, objects);
+        for (const child of objects) applyPSXObject3D(child);
+        return result;
+      } as typeof node.add;
+    }
+
+    const mesh = node as THREE.Mesh;
+    if (mesh.isMesh) {
+      const assigned = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of assigned) applyPSXMaterial(material);
+    }
+  });
+}
+
 export interface SynthesizedMaterialPack {
   wall: THREE.MeshStandardMaterial;
   floor: THREE.MeshStandardMaterial;
@@ -1441,38 +1542,7 @@ export function createMaterialLibrary(
   const track = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
 
-    // THRESHOLD PSX conversion: authored library surfaces use flat, matte lighting.
-    // Keep base-colour/emissive maps and transparency, but remove modern PBR reflections.
-    const standard = m as unknown as THREE.MeshStandardMaterial;
-    if (standard.isMeshStandardMaterial && !standard.transparent) {
-      standard.flatShading = true;
-
-      // Snap projected polygon vertices to the same virtual pixel grid as the
-      // PSX framebuffer. This creates low-precision polygon motion as the camera
-      // moves, rather than faking the effect with a screen-space shake.
-      standard.onBeforeCompile = (shader) => {
-        shader.uniforms.uThresholdPSXResolution = { value: PSX_VERTEX_RESOLUTION };
-        shader.vertexShader = `uniform vec2 uThresholdPSXResolution;\n${shader.vertexShader}`;
-        shader.vertexShader = shader.vertexShader.replace(
-          '#include <project_vertex>',
-          `#include <project_vertex>
-            vec2 thresholdNdc = gl_Position.xy / max(abs(gl_Position.w), 0.00001) * sign(gl_Position.w);
-            vec2 thresholdGrid = max(uThresholdPSXResolution, vec2(160.0, 120.0));
-            thresholdNdc = floor(thresholdNdc * thresholdGrid * 0.5 + 0.5) / (thresholdGrid * 0.5);
-            gl_Position.xy = thresholdNdc * gl_Position.w;
-          `,
-        );
-      };
-      standard.customProgramCacheKey = () => 'threshold-psx-vertex-snap-v1';
-
-      standard.roughness = 1;
-      standard.metalness = 0;
-      standard.envMapIntensity = 0;
-      standard.normalMap = null;
-      standard.roughnessMap = null;
-      standard.metalnessMap = null;
-      standard.needsUpdate = true;
-    }
+    applyPSXMaterial(m);
     return m;
   };
 
