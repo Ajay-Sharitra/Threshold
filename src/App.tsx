@@ -1042,7 +1042,7 @@ export default function App() {
         if (hudRef.current.activeLoreDoc) {
           engineRef.current?.dismissLoreOverlay();
         } else {
-          engineRef.current?.interact();
+          engineRef.current?.interact(e.code === 'Space' ? 'confirm' : 'interact');
         }
       } else if (e.code === kb.mission) {
         setMissionDebuggerOpen((prev) => !prev);
