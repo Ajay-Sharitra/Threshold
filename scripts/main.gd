@@ -284,6 +284,7 @@ func _on_chapter_exit_requested() -> void:
 	var advanced := CampaignState.advance_chapter()
 	if not advanced and previous_chapter == CampaignData.CHAPTERS.size() - 1:
 		hud.set_status("ALL SIX LEVELS CLEARED - YOU ESCAPED THE THRESHOLD", 20.0)
+		_return_to_title()
 		return
 	player.global_position = Vector3(0, 0.1, 0)
 	player.velocity = Vector3.ZERO
