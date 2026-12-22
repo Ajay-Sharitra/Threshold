@@ -2185,6 +2185,12 @@ export class LiminalEngine {
     if (progress < required) {
       item.objectiveActionProgress = progress;
       item.prompt = `${step.label} · ${progress}/${required}`;
+      this.world.advanceObjectiveMechanism(
+        item.objectiveId,
+        mechanic,
+        stepIndex + progress / required,
+        steps.length,
+      );
       this.audio.playObjectiveMechanic(item.position, mechanic, stepIndex + progress / required, steps.length, false);
       this.showInspectMessage(`${step.label.toUpperCase()} · ${progress}/${required}`, 3.0, false);
       this.emitHud();
