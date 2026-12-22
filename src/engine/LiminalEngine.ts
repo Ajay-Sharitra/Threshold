@@ -37,7 +37,7 @@ import {
   ViewportRect,
 } from './types';
 import { DynamicNavObstacle } from './navigationMesh';
-import { CAMPAIGN_CHAPTERS, CHAPTER_OBJECTIVE_STEPS } from './gameCampaign';
+import { CAMPAIGN_CHAPTERS, CHAPTER_OBJECTIVE_PRESENTATION, CHAPTER_OBJECTIVE_STEPS } from './gameCampaign';
 import type { CampaignObjectiveInput } from './gameCampaign';
 import {
   DEFAULT_CUSTOM_NIGHTMARE,
