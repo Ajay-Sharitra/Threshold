@@ -1,5 +1,108 @@
 import * as THREE from 'three';
-import { BiomeType, NeuralMoveClass } from './types';
+import { AiPersonalityId, BiomeType, NeuralMoveClass } from './types';
+
+type VoicePerformanceProfile = {
+  pitchStart: number;
+  pitchEnd: number;
+  rateStart: number;
+  rateEnd: number;
+  pauseMinMs: number;
+  pauseMaxMs: number;
+  shardWordThreshold: number;
+  shardCutRatio: number;
+  volumeMultiplier: number;
+  alternateRegister: boolean;
+};
+
+const VOICE_PERFORMANCE_PROFILES: Record<AiPersonalityId, VoicePerformanceProfile> = {
+  watcher:     { pitchStart: 0.68, pitchEnd: 0.58, rateStart: 0.78, rateEnd: 0.70, pauseMinMs: 430, pauseMaxMs: 720, shardWordThreshold: 8, shardCutRatio: 0.58, volumeMultiplier: 0.68, alternateRegister: false },
+  hunter:      { pitchStart: 0.78, pitchEnd: 0.66, rateStart: 0.98, rateEnd: 0.86, pauseMinMs: 150, pauseMaxMs: 260, shardWordThreshold: 7, shardCutRatio: 0.48, volumeMultiplier: 0.82, alternateRegister: false },
+  manipulator: { pitchStart: 0.88, pitchEnd: 0.76, rateStart: 0.84, rateEnd: 0.78, pauseMinMs: 520, pauseMaxMs: 840, shardWordThreshold: 10, shardCutRatio: 0.62, volumeMultiplier: 0.62, alternateRegister: true },
+  trapper:     { pitchStart: 0.62, pitchEnd: 0.60, rateStart: 0.92, rateEnd: 0.82, pauseMinMs: 230, pauseMaxMs: 390, shardWordThreshold: 6, shardCutRatio: 0.42, volumeMultiplier: 0.76, alternateRegister: false },
+  mimic:       { pitchStart: 0.96, pitchEnd: 0.72, rateStart: 0.92, rateEnd: 0.76, pauseMinMs: 270, pauseMaxMs: 560, shardWordThreshold: 7, shardCutRatio: 0.54, volumeMultiplier: 0.70, alternateRegister: true },
+  architect:   { pitchStart: 0.70, pitchEnd: 0.64, rateStart: 0.88, rateEnd: 0.84, pauseMinMs: 320, pauseMaxMs: 520, shardWordThreshold: 9, shardCutRatio: 0.50, volumeMultiplier: 0.72, alternateRegister: false },
+  opportunist: { pitchStart: 0.80, pitchEnd: 0.70, rateStart: 1.02, rateEnd: 0.90, pauseMinMs: 180, pauseMaxMs: 330, shardWordThreshold: 8, shardCutRatio: 0.46, volumeMultiplier: 0.78, alternateRegister: true },
+  patient:     { pitchStart: 0.58, pitchEnd: 0.54, rateStart: 0.72, rateEnd: 0.66, pauseMinMs: 650, pauseMaxMs: 980, shardWordThreshold: 11, shardCutRatio: 0.60, volumeMultiplier: 0.62, alternateRegister: false },
+  territorial:{ pitchStart: 0.64, pitchEnd: 0.58, rateStart: 0.86, rateEnd: 0.76, pauseMinMs: 360, pauseMaxMs: 590, shardWordThreshold: 8, shardCutRatio: 0.52, volumeMultiplier: 0.82, alternateRegister: false },
+  stalker:     { pitchStart: 0.66, pitchEnd: 0.56, rateStart: 0.82, rateEnd: 0.68, pauseMinMs: 540, pauseMaxMs: 900, shardWordThreshold: 9, shardCutRatio: 0.64, volumeMultiplier: 0.64, alternateRegister: true },
+  adaptive:    { pitchStart: 0.76, pitchEnd: 0.60, rateStart: 0.88, rateEnd: 0.78, pauseMinMs: 260, pauseMaxMs: 610, shardWordThreshold: 8, shardCutRatio: 0.52, volumeMultiplier: 0.76, alternateRegister: true },
+  predator_prime:{ pitchStart: 0.72, pitchEnd: 0.52, rateStart: 0.92, rateEnd: 0.70, pauseMinMs: 220, pauseMaxMs: 760, shardWordThreshold: 7, shardCutRatio: 0.50, volumeMultiplier: 0.84, alternateRegister: true },
+};
+
+const PERSONALITY_DIALOGUE: Record<AiPersonalityId, string[]> = {
+  watcher: [
+    'Keep walking. I only need to know which room you choose next.',
+    'The light is steady. That is why you should be worried.',
+    'I have not moved. Check the reflection, not the corridor.',
+    'Stay quiet. Something in the ceiling is listening with me.',
+  ],
+  hunter: [
+    'I have your route. The next junction is already mine.',
+    'Run. I want to hear how far you get.',
+    'You made noise. Now I have a direction.',
+    'I am done observing. Keep your head down.',
+  ],
+  manipulator: [
+    'There is a safer door. You already know which one. You simply do not trust it.',
+    'I can make this room quiet. Would you prefer that?',
+    'You are free to choose. I arranged the choices first.',
+    'I did not move the exit. I moved everything you use to find it.',
+  ],
+  trapper: [
+    'Door sealed. Route denied. Choose again.',
+    'Three exits. Two are decoys. You have already spent one.',
+    'That latch has been tested. It will not open twice.',
+    'You are not surrounded. Not yet.',
+  ],
+  mimic: [
+    'Did you hear that? No. That was your own step.',
+    'I can repeat your footsteps more accurately than you can.',
+    'Someone called your name. Listen again. That was not me.',
+    'Your last breath came back from the wrong direction.',
+  ],
+  architect: [
+    'This corridor was measured for your stride. You are exactly where the plan placed you.',
+    'That doorway was not in the blueprint. It is now.',
+    'The room is not changing. Your reference points are.',
+    'You keep choosing the shortest route. I keep changing what shortest means.',
+  ],
+  opportunist: [
+    'Wrong turn. I would apologise, but it was useful.',
+    'You left the light on. That saved me some work.',
+    'A dropped item, a loud step, a dead battery. You keep giving me options.',
+    'I was waiting for a mistake. Thank you.',
+  ],
+  patient: [
+    'Take your time. I have nowhere else to be.',
+    'I can wait through another blackout.',
+    'You will move eventually. Everyone does.',
+    'The silence is yours. I am not going to interrupt it.',
+  ],
+  territorial: [
+    'You are inside my sector. Leave the doors alone.',
+    'That room is occupied. Find another route.',
+    'You crossed the warning line. I noticed.',
+    'This floor does not belong to you.',
+  ],
+  stalker: [
+    'Do not look back. I am still there.',
+    'I have been at the end of the hall for longer than you think.',
+    'You saw a shape. You were right. Do not go closer.',
+    'Keep the light on me. See how long I let you.',
+  ],
+  adaptive: [
+    'You changed your route. I changed my approach.',
+    'That worked once. I have recorded it.',
+    'Your habits are shifting. My response is already shifting with them.',
+    'Try something new. I need better data.',
+  ],
+  predator_prime: [
+    'I have learned the shape of every choice you make. I am done guessing.',
+    'You are not facing one instinct. You are facing all of them.',
+    'I no longer need to predict the next move. I can shape the room around it.',
+    'Every previous version of me was holding back.',
+  ],
+};
 
 export interface WhisperContext {
   biome: BiomeType;
@@ -253,6 +356,7 @@ const BIOME_NEGATIVE_WHISPERS: Record<BiomeType, string[]> = {
  * distorted, unnatural, and directly antagonistic!
  */
 export class NegativeWhisperVoice {
+  private personality: AiPersonalityId = 'watcher';
   private enabled = true;
   private volume = 0.85;
   private selectedVoice: SpeechSynthesisVoice | null = null;
@@ -308,6 +412,12 @@ export class NegativeWhisperVoice {
 
   public setVolume(vol: number): void {
     this.volume = THREE.MathUtils.clamp(vol, 0, 1);
+  }
+
+  public setPersonality(personality: AiPersonalityId): void {
+    if (this.personality === personality) return;
+    this.personality = personality;
+    this.recentLines = [];
   }
 
   public cancel(): void {
@@ -436,7 +546,7 @@ export class NegativeWhisperVoice {
     // Once the dramatic name reveal has fired, heavily prioritize brutal personalized insults & taunts!
     if (ctx.nameRevealed) {
       const personal = this.buildPersonalizedInsults(ctx);
-      if (Math.random() < 0.72) {
+      if (Math.random() < 0.42) {
         const freshPersonal = personal.filter((l) => !this.recentLines.includes(l));
         const pool = freshPersonal.length > 0 ? freshPersonal : personal;
         const chosen = pool[Math.floor(Math.random() * pool.length)];
@@ -450,6 +560,9 @@ export class NegativeWhisperVoice {
     if (ctx.visualizerOpen) {
       candidates.push(...VISUALIZER_FOURTH_WALL_LINES);
     }
+
+    // Voice identity changes the dialogue vocabulary, not just its pitch.
+    candidates.push(...PERSONALITY_DIALOGUE[this.personality]);
 
     // High-weight direct challenges confronting the player personally
     candidates.push(...DIRECT_CHALLENGE_LINES);
@@ -542,11 +655,12 @@ export class NegativeWhisperVoice {
       .filter(Boolean);
     const chosenText = critical ? rawClauses.slice(0, 3).join(' ') : rawClauses[0] ?? cleanText;
 
-    // Fracture into 2 eerie glitched radio-transmission shards (mid-sentence static dropout!)
+    // Each Predator personality has a different verbal cadence and interruption rhythm.
+    const profile = VOICE_PERFORMANCE_PROFILES[this.personality];
     const words = chosenText.split(/\s+/).filter(Boolean);
     const shards: string[] = [];
-    if (words.length >= 6 && !critical) {
-      const cut = Math.max(2, Math.floor(words.length * 0.52));
+    if (words.length >= profile.shardWordThreshold && !critical) {
+      const cut = Math.max(2, Math.min(words.length - 2, Math.floor(words.length * profile.shardCutRatio)));
       shards.push(words.slice(0, cut).join(' '), words.slice(cut).join(' '));
     } else if (critical && rawClauses.length > 1) {
       shards.push(...rawClauses.slice(0, 3));
@@ -571,23 +685,24 @@ export class NegativeWhisperVoice {
           if (this.disposed || !this.enabled || idx >= shards.length) return;
           const isFinal = idx === shards.length - 1;
           const utter = new SpeechSynthesisUtterance(shards[idx]);
-          // Alternate voice register on second shard for unsettling vocal-cord distortion!
-          utter.voice = idx % 2 === 1 && this.altVoice ? this.altVoice : this.selectedVoice ?? this.altVoice;
-          utter.lang = 'en-US';
+          // Register changes are chosen by Predator identity, not random generic pitch-crushing.
+          utter.voice =
+            profile.alternateRegister && idx % 2 === 1 && this.altVoice
+              ? this.altVoice
+              : this.selectedVoice ?? this.altVoice;
+          utter.lang = utter.voice?.lang ?? 'en-US';
 
-          // Unnatural warped pitch plunge + erratic slowed horror tape cadence
-          utter.pitch = isFinal
-            ? harsh
-              ? 0.05 + Math.random() * 0.06
-              : 0.12 + Math.random() * 0.07
-            : harsh
-              ? 0.24 + Math.random() * 0.14
-              : 0.18 + Math.random() * 0.09;
-          utter.rate = isFinal
-            ? 0.56 + Math.random() * 0.10
-            : 0.78 + Math.random() * 0.14;
-          // Kept slightly quieter so the ring-mod/static audio bed fuses right into the vocal timbre
-          utter.volume = THREE.MathUtils.clamp(this.volume * (harsh ? 0.72 : 0.62), 0.16, 0.85);
+          // Keep speech intelligible. The spatial radio bed adds distortion; extreme
+          // pitch values made many OS voices collapse into an unintelligible rumble.
+          const pitch = isFinal ? profile.pitchEnd : profile.pitchStart;
+          const rate = isFinal ? profile.rateEnd : profile.rateStart;
+          utter.pitch = THREE.MathUtils.clamp(pitch + (Math.random() - 0.5) * 0.055, 0.5, 1.08);
+          utter.rate = THREE.MathUtils.clamp(rate + (Math.random() - 0.5) * 0.07, 0.62, 1.12);
+          utter.volume = THREE.MathUtils.clamp(
+            this.volume * profile.volumeMultiplier * (harsh ? 1 : 0.9),
+            0.16,
+            0.88,
+          );
 
           if (!isFinal) {
             utter.onend = () => {
@@ -598,7 +713,7 @@ export class NegativeWhisperVoice {
                 this.earFlip = -this.earFlip;
                 this.onWhisperAudioBed?.(this.earFlip, 1.65, true);
                 speakShard(idx + 1);
-              }, 220 + Math.floor(Math.random() * 140));
+              }, profile.pauseMinMs + Math.floor(Math.random() * (profile.pauseMaxMs - profile.pauseMinMs + 1)));
               this.pendingTimers.push(tid);
             };
           }
