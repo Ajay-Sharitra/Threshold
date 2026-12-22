@@ -3802,14 +3802,14 @@ export class LiminalEngine {
 
       if (!this.isSoftwareGl && this.settings.adaptiveDrs) {
         this.drsCheckAccum += rawDt;
-        if (this.drsCheckAccum >= 1.25) {
+        if (this.drsCheckAccum >= 0.75) {
           this.drsCheckAccum = 0;
           let nextScale = this.currentRenderScale;
-          const minDrsScale = Math.max(0.55, Number((this.maxRenderScale * 0.72).toFixed(2)));
-          if (this.fpsEma < 53 && nextScale > minDrsScale) {
+          const minDrsScale = Math.max(0.55, Number((this.maxRenderScale * 0.62).toFixed(2)));
+          if (this.fpsEma < 57 && nextScale > minDrsScale) {
             nextScale = Math.max(minDrsScale, Number((nextScale - 0.08).toFixed(2)));
-          } else if (this.fpsEma >= 58.5 && nextScale < this.maxRenderScale) {
-            nextScale = Math.min(this.maxRenderScale, Number((nextScale + 0.06).toFixed(2)));
+          } else if (this.fpsEma >= 59.5 && nextScale < this.maxRenderScale) {
+            nextScale = Math.min(this.maxRenderScale, Number((nextScale + 0.035).toFixed(2)));
           }
           if (Math.abs(nextScale - this.currentRenderScale) >= 0.02) {
             this.currentRenderScale = nextScale;
