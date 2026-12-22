@@ -2,7 +2,7 @@
 
 ## Engine decision
 
-The primary runtime is migrating from the React/Three.js/Electron application to a native **Godot 4.8 Standard (GDScript)** project. The Godot 4.8 stable release was published on 10 December 2026. The project intentionally uses the Compatibility renderer and a 426×240 internal viewport for broad hardware support and the PSX presentation.
+The primary runtime is now a native **Godot 4.8 Standard (GDScript)** project. The React/Three.js/Electron application is retained as a legacy reference, not as the active game engine. The Godot 4.8 stable release was published on 10 December 2026. The project intentionally uses the Compatibility renderer and a 426×240 internal viewport for broad hardware support and the PSX presentation.
 
 Official engine information:
 - Godot 4.8 stable release: https://godotengine.org/download/archive/4.8-stable/
@@ -31,4 +31,4 @@ The Windows Desktop preset is defined in `export_presets.cfg`. CI downloads the 
 
 ## Acceptance boundary
 
-A successful headless parse/test and Windows export only proves that the Godot project loads, its deterministic gameplay tests pass, and the executable can be produced. Full feature parity with every legacy scene, all generated architecture/props, the former web AI integration, professional voice performance, and target-PC FPS still require successive porting and hands-on playtesting. The Godot project is the new engine foundation; the legacy engine is not silently claimed to have been translated line-for-line.
+The Godot project is the primary game runtime and the Windows release workflow. A successful headless parse/test and Windows export proves that the project loads, deterministic gameplay checks pass, the exported executable starts, and the setup installer compiles. It does not prove complete parity with every legacy scene, all GOAP/neural AI behavior, all environment and prop variants, recorded voice performance, sustained target-PC FPS, or a complete manual playthrough. Those remain further porting and QA work; the legacy engine is not silently claimed to have been translated line-for-line.
