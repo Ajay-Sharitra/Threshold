@@ -464,6 +464,12 @@ interface VolumetricConeSlot {
   mat: THREE.ShaderMaterial;
 }
 
+interface ScoredLightAnchor {
+  anchor: LightAnchor;
+  rawDist: number;
+  score: number;
+}
+
 export class AtmosphericLightingRig {
   private readonly scene: THREE.Scene;
   private readonly isSoftwareGl: boolean;
@@ -477,6 +483,21 @@ export class AtmosphericLightingRig {
   private readonly fillPoints: BoundFillSlot[] = [];
   private readonly volumetricCones: VolumetricConeSlot[] = [];
   private readonly volumetricConeGeo: THREE.CylinderGeometry;
+
+  // Fixture ranking is expensive (distance scoring + sorting + set construction).
+  // Cache its result and refresh at 8 Hz; animate the selected lights every frame.
+  private readonly anchorSetScratch = new Set<LightAnchor>();
+  private readonly activeShadowAnchorsScratch = new Set<LightAnchor>();
+  private readonly scoredAnchorsScratch: ScoredLightAnchor[] = [];
+  private readonly chosenShadowSet = new Set<LightAnchor>();
+  private readonly fillCandidatesScratch: LightAnchor[] = [];
+  private readonly fillSet = new Set<LightAnchor>();
+  private readonly unassignedShadowScratch: LightAnchor[] = [];
+  private readonly unassignedFillScratch: LightAnchor[] = [];
+  private readonly volumetricCandidatesScratch: ScoredLightAnchor[] = [];
+  private cachedAnchorSource: LightAnchor[] | null = null;
+  private lightSelectionAccumSec = 0;
+  private nearestLightAnchor: LightAnchor | null = null;
 
   private readonly fog: THREE.FogExp2;
   private readonly dustPoints: THREE.Points;
@@ -655,6 +676,100 @@ export class AtmosphericLightingRig {
     return { mod, flickering };
   }
 
+  private refreshFixtureSelection(
+    camera: THREE.PerspectiveCamera,
+    cameraForward: THREE.Vector3,
+    allAnchors: LightAnchor[],
+  ): void {
+    const anchorSet = this.anchorSetScratch;
+    anchorSet.clear();
+    for (const anchor of allAnchors) anchorSet.add(anchor);
+
+    const activeShadowAnchors = this.activeShadowAnchorsScratch;
+    activeShadowAnchors.clear();
+    for (const slot of this.shadowSpots) {
+      if (slot.boundAnchor && anchorSet.has(slot.boundAnchor)) {
+        activeShadowAnchors.add(slot.boundAnchor);
+      } else {
+        slot.boundAnchor = null;
+      }
+    }
+
+    const scored = this.scoredAnchorsScratch;
+    scored.length = 0;
+    for (const anchor of allAnchors) {
+      const dx = anchor.position.x - camera.position.x;
+      const dy = (anchor.position.y - camera.position.y) * 0.45;
+      const dz = anchor.position.z - camera.position.z;
+      const rawDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const forwardDot =
+        rawDist > 0.25 ? (dx * cameraForward.x + dz * cameraForward.z) / rawDist : 1.0;
+      const forwardBonus = forwardDot > 0.1 ? -1.1 * forwardDot : 0.7;
+      const hysteresisBonus = activeShadowAnchors.has(anchor) ? -2.2 : 0;
+      scored.push({ anchor, rawDist, score: rawDist + forwardBonus + hysteresisBonus });
+    }
+    scored.sort((a, b) => a.score - b.score);
+    this.nearestLightAnchor = scored.length > 0 ? scored[0].anchor : null;
+
+    const chosenShadowSet = this.chosenShadowSet;
+    chosenShadowSet.clear();
+    for (let i = 0; i < scored.length && i < SHADOW_SPOT_COUNT; i++) {
+      chosenShadowSet.add(scored[i].anchor);
+    }
+
+    const unassignedShadows = this.unassignedShadowScratch;
+    unassignedShadows.length = 0;
+    for (const entry of scored) {
+      if (unassignedShadows.length >= SHADOW_SPOT_COUNT) break;
+      if (chosenShadowSet.has(entry.anchor) &&
+          !this.shadowSpots.some((slot) => slot.boundAnchor === entry.anchor)) {
+        unassignedShadows.push(entry.anchor);
+      }
+    }
+
+    let shadowIndex = 0;
+    for (const slot of this.shadowSpots) {
+      if (slot.boundAnchor && !chosenShadowSet.has(slot.boundAnchor)) {
+        slot.boundAnchor = null;
+      }
+      if (!slot.boundAnchor && shadowIndex < unassignedShadows.length) {
+        slot.boundAnchor = unassignedShadows[shadowIndex++];
+        slot.currentIntensity = 0;
+      }
+    }
+
+    const fillCandidates = this.fillCandidatesScratch;
+    fillCandidates.length = 0;
+    for (const entry of scored) {
+      if (chosenShadowSet.has(entry.anchor)) continue;
+      fillCandidates.push(entry.anchor);
+      if (fillCandidates.length >= FILL_POINT_COUNT) break;
+    }
+
+    const fillSet = this.fillSet;
+    fillSet.clear();
+    for (const anchor of fillCandidates) fillSet.add(anchor);
+
+    const unassignedFills = this.unassignedFillScratch;
+    unassignedFills.length = 0;
+    for (const anchor of fillCandidates) {
+      if (!this.fillPoints.some((slot) => slot.boundAnchor === anchor)) {
+        unassignedFills.push(anchor);
+      }
+    }
+
+    let fillIndex = 0;
+    for (const slot of this.fillPoints) {
+      if (slot.boundAnchor && !fillSet.has(slot.boundAnchor)) {
+        slot.boundAnchor = null;
+      }
+      if (!slot.boundAnchor && fillIndex < unassignedFills.length) {
+        slot.boundAnchor = unassignedFills[fillIndex++];
+        slot.currentIntensity = 0;
+      }
+    }
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -788,56 +903,24 @@ export class AtmosphericLightingRig {
     (this.flashlightCone.material as THREE.MeshBasicMaterial).opacity =
       0.022 * brightRoomDuck * this.flashlightPower * chaseFlicker;
 
-    // 5. Hysteresis-Stabilized Fixture Scoring
-    const anchorSet = new Set(allAnchors);
-    const activeShadowAnchors = new Set<LightAnchor>();
-    for (const slot of this.shadowSpots) {
-      if (slot.boundAnchor && anchorSet.has(slot.boundAnchor)) {
-        activeShadowAnchors.add(slot.boundAnchor);
-      } else {
-        slot.boundAnchor = null;
-      }
+    // 5. Cached fixture selection: ranking/slot assignment is refreshed at 8 Hz,
+    // while each selected light continues to animate at the render rate.
+    this.lightSelectionAccumSec += dt;
+    if (
+      allAnchors !== this.cachedAnchorSource ||
+      this.lightSelectionAccumSec >= 0.125
+    ) {
+      this.lightSelectionAccumSec = 0;
+      this.cachedAnchorSource = allAnchors;
+      this.refreshFixtureSelection(camera, cameraForward, allAnchors);
     }
 
-    const scored = allAnchors
-      .map((anchor) => {
-        const dx = anchor.position.x - camera.position.x;
-        const dy = (anchor.position.y - camera.position.y) * 0.45;
-        const dz = anchor.position.z - camera.position.z;
-        const rawDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        const forwardDot =
-          rawDist > 0.25 ? (dx * cameraForward.x + dz * cameraForward.z) / rawDist : 1.0;
-        const forwardBonus = forwardDot > 0.1 ? -1.1 * forwardDot : 0.7;
-        const hysteresisBonus = activeShadowAnchors.has(anchor) ? -2.2 : 0;
-        return { anchor, rawDist, score: rawDist + forwardBonus + hysteresisBonus };
-      })
-      .sort((a, b) => a.score - b.score);
-
+    const scored = this.scoredAnchorsScratch;
     let nearestFlickeringPos: THREE.Vector3 | null = null;
-    const nearestLightPos = scored.length > 0 ? scored[0].anchor.position : null;
+    const nearestLightPos = this.nearestLightAnchor?.position ?? null;
 
     // Keep STRICT shadow budget <= 2: if Skylight Directional shadow is active, disable SpotLight shadow!
     const useSpotShadow = !this.isSoftwareGl && !this.keyLight.visible;
-
-    const chosenShadowAnchors: LightAnchor[] = [];
-    for (let i = 0; i < scored.length && chosenShadowAnchors.length < SHADOW_SPOT_COUNT; i++) {
-      chosenShadowAnchors.push(scored[i].anchor);
-    }
-    const chosenShadowSet = new Set(chosenShadowAnchors);
-
-    const unassignedShadows = chosenShadowAnchors.filter(
-      (a) => !this.shadowSpots.some((s) => s.boundAnchor === a),
-    );
-    let uaIdx = 0;
-    for (const slot of this.shadowSpots) {
-      if (slot.boundAnchor && !chosenShadowSet.has(slot.boundAnchor)) {
-        slot.boundAnchor = null;
-      }
-      if (!slot.boundAnchor && uaIdx < unassignedShadows.length) {
-        slot.boundAnchor = unassignedShadows[uaIdx++];
-        slot.currentIntensity = 0;
-      }
-    }
 
     // Update the primary Overhead Shadow-Casting SpotLight
     for (const slot of this.shadowSpots) {
@@ -908,27 +991,7 @@ export class AtmosphericLightingRig {
       }
     }
 
-    // 6. Tight Inverse-Square Fill PointLights for Fixtures #2..#6
-    const fillCandidates = scored
-      .map((s) => s.anchor)
-      .filter((a) => !chosenShadowSet.has(a))
-      .slice(0, FILL_POINT_COUNT);
-    const fillSet = new Set(fillCandidates);
-
-    const unassignedFills = fillCandidates.filter(
-      (a) => !this.fillPoints.some((s) => s.boundAnchor === a),
-    );
-    let ufIdx = 0;
-    for (const slot of this.fillPoints) {
-      if (slot.boundAnchor && !fillSet.has(slot.boundAnchor)) {
-        slot.boundAnchor = null;
-      }
-      if (!slot.boundAnchor && ufIdx < unassignedFills.length) {
-        slot.boundAnchor = unassignedFills[ufIdx++];
-        slot.currentIntensity = 0;
-      }
-    }
-
+    // 6. Tight Inverse-Square Fill PointLights use the cached fixture assignment.
     for (const slot of this.fillPoints) {
       const anchor = slot.boundAnchor;
       const pl = slot.light;
@@ -984,9 +1047,14 @@ export class AtmosphericLightingRig {
     }
 
     // 7. Pin Lightweight Volumetric Overhead Haze Cones to the 3 Nearest Working Ceiling Fixtures!
-    const volCandidates = scored
-      .filter((s) => !s.anchor.isBroken && s.anchor.position.y >= 2.2 && s.rawDist < 22)
-      .slice(0, VOLUMETRIC_CONE_COUNT);
+    const volCandidates = this.volumetricCandidatesScratch;
+    volCandidates.length = 0;
+    for (const entry of scored) {
+      if (!entry.anchor.isBroken && entry.anchor.position.y >= 2.2 && entry.rawDist < 22) {
+        volCandidates.push(entry);
+        if (volCandidates.length >= VOLUMETRIC_CONE_COUNT) break;
+      }
+    }
 
     for (let i = 0; i < this.volumetricCones.length; i++) {
       const vc = this.volumetricCones[i];

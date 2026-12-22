@@ -2167,12 +2167,17 @@ export class InfiniteLiminalWorld {
     return built;
   }
 
-  public updateAround(playerPos: THREE.Vector3, forceRebuild = false): void {
+  public updateAround(
+    playerPos: THREE.Vector3,
+    forceRebuild = false,
+    allowStreamingBuild = true,
+  ): void {
+    const streamBuildBudget = allowStreamingBuild ? this.streamedCellBuildBudget : 0;
     const centerX = Math.round(playerPos.x / CELL_SIZE);
     const centerZ = Math.round(playerPos.z / CELL_SIZE);
 
     if (!forceRebuild && centerX === this.lastCenterX && centerZ === this.lastCenterZ) {
-      this.buildPendingStreamCells(playerPos, this.streamedCellBuildBudget);
+      this.buildPendingStreamCells(playerPos, streamBuildBudget);
       return;
     }
 
@@ -2232,7 +2237,7 @@ export class InfiniteLiminalWorld {
     if (forceRebuild) {
       this.buildPendingStreamCells(playerPos, Number.MAX_SAFE_INTEGER);
     } else {
-      this.buildPendingStreamCells(playerPos, this.streamedCellBuildBudget);
+      this.buildPendingStreamCells(playerPos, streamBuildBudget);
     }
   }
 
