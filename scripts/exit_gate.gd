@@ -6,10 +6,12 @@ signal chapter_exit_requested
 var gate_name: String = "ESCAPE GATE"
 var chapter_index: int = 0
 var _opened: bool = false
+var campaign_state: Node
 
-func configure(name_text: String, index: int) -> void:
+func configure(name_text: String, index: int, state: Node = null) -> void:
 	gate_name = name_text
 	chapter_index = index
+	campaign_state = state
 	collision_layer = 2
 	collision_mask = 1
 	var shape := CollisionShape3D.new()
@@ -25,7 +27,7 @@ func _build_visual() -> void:
 	frame_material.albedo_color = Color("343a42")
 	frame_material.roughness = 1.0
 	var glow := StandardMaterial3D.new()
-	glow.albedo_color = Color("54e6a0") if CampaignState.chapter_is_complete() else Color("c39b42")
+	glow.albedo_color = Color("54e6a0") if _chapter_is_complete() else Color("c39b42")
 	glow.emission_enabled = true
 	glow.emission = glow.albedo_color * 0.45
 	var door := MeshInstance3D.new()
@@ -51,17 +53,23 @@ func _build_visual() -> void:
 	sign.position = Vector3(0, 2.65, -0.18)
 	add_child(sign)
 
+func _chapter_is_complete() -> bool:
+	return campaign_state != null and bool(campaign_state.call("chapter_is_complete"))
+
+func _completed_objective_count() -> int:
+	return int(campaign_state.call("completed_count")) if campaign_state != null else 0
+
 func get_prompt() -> String:
 	if _opened:
 		return "EXIT OPEN"
-	if CampaignState.chapter_is_complete():
+	if _chapter_is_complete():
 		return "%s - PRESS E TO EXIT" % gate_name
-	return "EXIT SEALED - COMPLETE %d/3 OBJECTIVES" % CampaignState.completed_count()
+	return "EXIT SEALED - COMPLETE %d/3 OBJECTIVES" % _completed_objective_count()
 
 func try_input(action: String) -> bool:
 	if action != "interact":
 		return false
-	if not CampaignState.chapter_is_complete():
+	if not _chapter_is_complete():
 		return true
 	_opened = true
 	chapter_exit_requested.emit()
