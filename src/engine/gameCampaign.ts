@@ -8,6 +8,46 @@ export type ChapterObjectiveMechanic =
   | 'shutter_panel'
   | 'neural_anchor';
 
+export interface ChapterObjectivePresentation {
+  noun: string;
+  verb: string;
+  description: string;
+}
+
+/** Short world-space labels: campaign slots are different physical tasks, not identical switches. */
+export const CHAPTER_OBJECTIVE_PRESENTATION: Record<ChapterObjectiveMechanic, ChapterObjectivePresentation> = {
+  circuit_breaker: {
+    noun: 'Emergency Fuse Rack',
+    verb: 'Restore',
+    description: 'Seat the replacement fuse, then pull the mechanical breaker handle.',
+  },
+  pressure_valve: {
+    noun: 'Pressure Bypass Wheel',
+    verb: 'Balance',
+    description: 'Unlock the bypass, rotate the wheel clockwise, and seat the pressure lock.',
+  },
+  pa_override: {
+    noun: 'Public Address Tuner',
+    verb: 'Tune',
+    description: 'Power the tuner, adjust the carrier frequency, and confirm the broadcast.',
+  },
+  memory_tape: {
+    noun: 'Microcassette Recovery',
+    verb: 'Recover',
+    description: 'Release the cassette latch and physically retrieve the memory tape.',
+  },
+  shutter_panel: {
+    noun: 'Service Shutter Crank',
+    verb: 'Raise',
+    description: 'Unlock the rail, crank the shutter upward, and latch the service access.',
+  },
+  neural_anchor: {
+    noun: 'Neural Containment Core',
+    verb: 'Sever',
+    description: 'Expose the containment core and sever its tether twice.',
+  },
+};
+
 export interface ChapterObjectiveSlot {
   id: string;
   dx: number;
@@ -53,10 +93,10 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Fluorescent Maintenance Labyrinth',
     biome: 'backrooms',
     briefing:
-      'Restore 3 emergency circuit breakers across the west, east, and north maintenance wings to unseal the Fire Exit.',
-    objectiveNoun: 'Circuit Breaker',
-    objectivePlural: 'Circuit Breakers',
-    actionVerb: 'Restore',
+      'Recover the spare fuse, balance the bypass wheel, and retrieve the maintenance cassette to unseal the Fire Exit.',
+    objectiveNoun: 'Critical Task',
+    objectivePlural: 'Critical Tasks',
+    actionVerb: 'Complete',
     exitDoorName: 'Sector 0 Fire Exit',
     minDx: -2,
     maxDx: 2,
@@ -66,8 +106,8 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDz: -4,
     objectives: [
       { id: 'ch0_obj0', dx: -2, dz: -1, wingLabel: 'West Maintenance Wing', mechanic: 'circuit_breaker' },
-      { id: 'ch0_obj1', dx: 2, dz: -2, wingLabel: 'East Partition Wing', mechanic: 'circuit_breaker' },
-      { id: 'ch0_obj2', dx: -1, dz: -3, wingLabel: 'North Utility Alcove', mechanic: 'circuit_breaker' },
+      { id: 'ch0_obj1', dx: 2, dz: -2, wingLabel: 'East Pressure Bypass', mechanic: 'pressure_valve' },
+      { id: 'ch0_obj2', dx: -1, dz: -3, wingLabel: 'North Archive Alcove', mechanic: 'memory_tape' },
     ],
     supplies: [
       { id: 'ch0_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -81,10 +121,10 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Submerged Cathedral Aqueducts',
     biome: 'poolrooms',
     briefing:
-      'Open 3 pressure valves stationed in the flooded east and west basins to unlock the Aqueduct Bulkhead.',
-    objectiveNoun: 'Pressure Valve',
-    objectivePlural: 'Pressure Valves',
-    actionVerb: 'Turn',
+      'Balance the flooded bypass wheel, raise the jammed service shutter, and recover the waterlogged maintenance tape to open the Aqueduct Bulkhead.',
+    objectiveNoun: 'Aqueduct Task',
+    objectivePlural: 'Aqueduct Tasks',
+    actionVerb: 'Complete',
     exitDoorName: 'Aqueduct Bulkhead Gate',
     minDx: -2,
     maxDx: 2,
@@ -94,8 +134,8 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDz: -4,
     objectives: [
       { id: 'ch1_obj0', dx: -2, dz: -1, wingLabel: 'West Basin Pier', mechanic: 'pressure_valve' },
-      { id: 'ch1_obj1', dx: 2, dz: -2, wingLabel: 'East Cathedral Pool', mechanic: 'pressure_valve' },
-      { id: 'ch1_obj2', dx: 1, dz: -3, wingLabel: 'North Overflow Gallery', mechanic: 'pressure_valve' },
+      { id: 'ch1_obj1', dx: 2, dz: -2, wingLabel: 'East Cathedral Pool', mechanic: 'shutter_panel' },
+      { id: 'ch1_obj2', dx: 1, dz: -3, wingLabel: 'North Overflow Gallery', mechanic: 'memory_tape' },
     ],
     supplies: [
       { id: 'ch1_sup0', dx: -1, dz: -2, kind: 'battery' },
@@ -109,10 +149,10 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Abandoned Institutional Wing',
     biome: 'school',
     briefing:
-      'Trigger 3 PA override switches inside the classrooms flanking the main locker hall to unlock the North Exit.',
-    objectiveNoun: 'PA Override Switch',
-    objectivePlural: 'PA Override Switches',
-    actionVerb: 'Activate',
+      'Tune the classroom PA carrier, recover the teacher's microcassette, and restore the west wing backup fuse to unlock the North Exit.',
+    objectiveNoun: 'School Task',
+    objectivePlural: 'School Tasks',
+    actionVerb: 'Complete',
     exitDoorName: 'North Corridor Fire Door',
     minDx: -1,
     maxDx: 1,
@@ -122,8 +162,8 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDz: -4,
     objectives: [
       { id: 'ch2_obj0', dx: -1, dz: -1, wingLabel: 'Classroom 101 (West)', mechanic: 'pa_override' },
-      { id: 'ch2_obj1', dx: 1, dz: -2, wingLabel: 'Classroom 104 (East)', mechanic: 'pa_override' },
-      { id: 'ch2_obj2', dx: -1, dz: -3, wingLabel: 'Science Room 105 (West)', mechanic: 'pa_override' },
+      { id: 'ch2_obj1', dx: 1, dz: -2, wingLabel: 'Classroom 104 (East)', mechanic: 'memory_tape' },
+      { id: 'ch2_obj2', dx: -1, dz: -3, wingLabel: 'Science Room 105 (West)', mechanic: 'circuit_breaker' },
     ],
     supplies: [
       { id: 'ch2_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -137,10 +177,10 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Recurring Domestic Floorplan',
     biome: 'house',
     briefing:
-      'Recover 3 memory tapes from the living room, kitchen, and upstairs bedroom wings to unseal the Front Threshold.',
-    objectiveNoun: 'Memory Tape',
-    objectivePlural: 'Memory Tapes',
-    actionVerb: 'Collect',
+      'Recover the living-room tape, balance the kitchen gas bypass, and tune the bedroom intercom to unseal the Front Threshold.',
+    objectiveNoun: 'House Task',
+    objectivePlural: 'House Tasks',
+    actionVerb: 'Complete',
     exitDoorName: 'Front Threshold Door',
     minDx: -1,
     maxDx: 1,
@@ -150,8 +190,8 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDz: -4,
     objectives: [
       { id: 'ch3_obj0', dx: -1, dz: -1, wingLabel: 'Living Room', mechanic: 'memory_tape' },
-      { id: 'ch3_obj1', dx: 1, dz: -2, wingLabel: 'Kitchen', mechanic: 'memory_tape' },
-      { id: 'ch3_obj2', dx: -1, dz: -3, wingLabel: 'Master Bedroom', mechanic: 'memory_tape' },
+      { id: 'ch3_obj1', dx: 1, dz: -2, wingLabel: 'Kitchen', mechanic: 'pressure_valve' },
+      { id: 'ch3_obj2', dx: -1, dz: -3, wingLabel: 'Master Bedroom', mechanic: 'pa_override' },
     ],
     supplies: [
       { id: 'ch3_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -165,10 +205,10 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Two-Story Abandoned Concourse',
     biome: 'mall',
     briefing:
-      'Reset 3 shutter override panels across the east and west retail concourses to power the Service Exit.',
-    objectiveNoun: 'Shutter Override',
-    objectivePlural: 'Shutter Overrides',
-    actionVerb: 'Reset',
+      'Raise the west fire shutter, restore the east escalator fuse rack, and tune the mall announcement system to power the Service Exit.',
+    objectiveNoun: 'Mall Task',
+    objectivePlural: 'Mall Tasks',
+    actionVerb: 'Complete',
     exitDoorName: 'Concourse Service Exit',
     minDx: -2,
     maxDx: 2,
@@ -178,8 +218,8 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDz: -4,
     objectives: [
       { id: 'ch4_obj0', dx: -2, dz: -1, wingLabel: 'West Retail Concourse', mechanic: 'shutter_panel' },
-      { id: 'ch4_obj1', dx: 2, dz: -2, wingLabel: 'East Fountain Atrium', mechanic: 'shutter_panel' },
-      { id: 'ch4_obj2', dx: -1, dz: -3, wingLabel: 'North Anchor Hall', mechanic: 'shutter_panel' },
+      { id: 'ch4_obj1', dx: 2, dz: -2, wingLabel: 'East Fountain Atrium', mechanic: 'circuit_breaker' },
+      { id: 'ch4_obj2', dx: -1, dz: -3, wingLabel: 'North Anchor Hall', mechanic: 'pa_override' },
     ],
     supplies: [
       { id: 'ch4_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -193,10 +233,10 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     subtitle: 'Counter-Engineered Neural Labyrinth',
     biome: 'neural',
     briefing:
-      'Sever 3 neural anchor relays inside the AI’s own synthesized maze to break its hold and escape.',
-    objectiveNoun: 'Neural Anchor',
-    objectivePlural: 'Neural Anchors',
-    actionVerb: 'Sever',
+      'Sever the central neural core tether, raise the containment shutter, and tune the corrupted PA command channel to break the AI's hold and escape.',
+    objectiveNoun: 'Containment Task',
+    objectivePlural: 'Containment Tasks',
+    actionVerb: 'Complete',
     exitDoorName: 'Final Escape Gate',
     minDx: -2,
     maxDx: 2,
@@ -206,8 +246,8 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDz: -4,
     objectives: [
       { id: 'ch5_obj0', dx: -2, dz: -1, wingLabel: 'West Synapse Hall', mechanic: 'neural_anchor' },
-      { id: 'ch5_obj1', dx: 2, dz: -2, wingLabel: 'East Folded Chamber', mechanic: 'neural_anchor' },
-      { id: 'ch5_obj2', dx: -1, dz: -3, wingLabel: 'Core Anchor Junction', mechanic: 'neural_anchor' },
+      { id: 'ch5_obj1', dx: 2, dz: -2, wingLabel: 'East Folded Chamber', mechanic: 'shutter_panel' },
+      { id: 'ch5_obj2', dx: -1, dz: -3, wingLabel: 'Core Anchor Junction', mechanic: 'pa_override' },
     ],
     supplies: [
       { id: 'ch5_sup0', dx: 1, dz: -1, kind: 'battery' },
