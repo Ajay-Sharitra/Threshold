@@ -1,10 +1,19 @@
 import { BiomeType } from './types';
 
+export type ChapterObjectiveMechanic =
+  | 'circuit_breaker'
+  | 'pressure_valve'
+  | 'pa_override'
+  | 'memory_tape'
+  | 'shutter_panel'
+  | 'neural_anchor';
+
 export interface ChapterObjectiveSlot {
   id: string;
   dx: number;
   dz: number;
   wingLabel: string;
+  mechanic: ChapterObjectiveMechanic;
 }
 
 export interface ChapterSupplySlot {
@@ -56,9 +65,9 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDx: 0,
     exitDz: -4,
     objectives: [
-      { id: 'ch0_obj0', dx: -2, dz: -1, wingLabel: 'West Maintenance Wing' },
-      { id: 'ch0_obj1', dx: 2, dz: -2, wingLabel: 'East Partition Wing' },
-      { id: 'ch0_obj2', dx: -1, dz: -3, wingLabel: 'North Utility Alcove' },
+      { id: 'ch0_obj0', dx: -2, dz: -1, wingLabel: 'West Maintenance Wing', mechanic: 'circuit_breaker' },
+      { id: 'ch0_obj1', dx: 2, dz: -2, wingLabel: 'East Partition Wing', mechanic: 'circuit_breaker' },
+      { id: 'ch0_obj2', dx: -1, dz: -3, wingLabel: 'North Utility Alcove', mechanic: 'circuit_breaker' },
     ],
     supplies: [
       { id: 'ch0_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -84,9 +93,9 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDx: 0,
     exitDz: -4,
     objectives: [
-      { id: 'ch1_obj0', dx: -2, dz: -1, wingLabel: 'West Basin Pier' },
-      { id: 'ch1_obj1', dx: 2, dz: -2, wingLabel: 'East Cathedral Pool' },
-      { id: 'ch1_obj2', dx: 1, dz: -3, wingLabel: 'North Overflow Gallery' },
+      { id: 'ch1_obj0', dx: -2, dz: -1, wingLabel: 'West Basin Pier', mechanic: 'pressure_valve' },
+      { id: 'ch1_obj1', dx: 2, dz: -2, wingLabel: 'East Cathedral Pool', mechanic: 'pressure_valve' },
+      { id: 'ch1_obj2', dx: 1, dz: -3, wingLabel: 'North Overflow Gallery', mechanic: 'pressure_valve' },
     ],
     supplies: [
       { id: 'ch1_sup0', dx: -1, dz: -2, kind: 'battery' },
@@ -112,9 +121,9 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDx: 0,
     exitDz: -4,
     objectives: [
-      { id: 'ch2_obj0', dx: -1, dz: -1, wingLabel: 'Classroom 101 (West)' },
-      { id: 'ch2_obj1', dx: 1, dz: -2, wingLabel: 'Classroom 104 (East)' },
-      { id: 'ch2_obj2', dx: -1, dz: -3, wingLabel: 'Science Room 105 (West)' },
+      { id: 'ch2_obj0', dx: -1, dz: -1, wingLabel: 'Classroom 101 (West)', mechanic: 'pa_override' },
+      { id: 'ch2_obj1', dx: 1, dz: -2, wingLabel: 'Classroom 104 (East)', mechanic: 'pa_override' },
+      { id: 'ch2_obj2', dx: -1, dz: -3, wingLabel: 'Science Room 105 (West)', mechanic: 'pa_override' },
     ],
     supplies: [
       { id: 'ch2_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -140,9 +149,9 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDx: 0,
     exitDz: -4,
     objectives: [
-      { id: 'ch3_obj0', dx: -1, dz: -1, wingLabel: 'Living Room' },
-      { id: 'ch3_obj1', dx: 1, dz: -2, wingLabel: 'Kitchen' },
-      { id: 'ch3_obj2', dx: -1, dz: -3, wingLabel: 'Master Bedroom' },
+      { id: 'ch3_obj0', dx: -1, dz: -1, wingLabel: 'Living Room', mechanic: 'memory_tape' },
+      { id: 'ch3_obj1', dx: 1, dz: -2, wingLabel: 'Kitchen', mechanic: 'memory_tape' },
+      { id: 'ch3_obj2', dx: -1, dz: -3, wingLabel: 'Master Bedroom', mechanic: 'memory_tape' },
     ],
     supplies: [
       { id: 'ch3_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -168,9 +177,9 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDx: 0,
     exitDz: -4,
     objectives: [
-      { id: 'ch4_obj0', dx: -2, dz: -1, wingLabel: 'West Retail Concourse' },
-      { id: 'ch4_obj1', dx: 2, dz: -2, wingLabel: 'East Fountain Atrium' },
-      { id: 'ch4_obj2', dx: -1, dz: -3, wingLabel: 'North Anchor Hall' },
+      { id: 'ch4_obj0', dx: -2, dz: -1, wingLabel: 'West Retail Concourse', mechanic: 'shutter_panel' },
+      { id: 'ch4_obj1', dx: 2, dz: -2, wingLabel: 'East Fountain Atrium', mechanic: 'shutter_panel' },
+      { id: 'ch4_obj2', dx: -1, dz: -3, wingLabel: 'North Anchor Hall', mechanic: 'shutter_panel' },
     ],
     supplies: [
       { id: 'ch4_sup0', dx: 1, dz: -1, kind: 'battery' },
@@ -196,9 +205,9 @@ export const CAMPAIGN_CHAPTERS: ChapterDefinition[] = [
     exitDx: 0,
     exitDz: -4,
     objectives: [
-      { id: 'ch5_obj0', dx: -2, dz: -1, wingLabel: 'West Synapse Hall' },
-      { id: 'ch5_obj1', dx: 2, dz: -2, wingLabel: 'East Folded Chamber' },
-      { id: 'ch5_obj2', dx: -1, dz: -3, wingLabel: 'Core Anchor Junction' },
+      { id: 'ch5_obj0', dx: -2, dz: -1, wingLabel: 'West Synapse Hall', mechanic: 'neural_anchor' },
+      { id: 'ch5_obj1', dx: 2, dz: -2, wingLabel: 'East Folded Chamber', mechanic: 'neural_anchor' },
+      { id: 'ch5_obj2', dx: -1, dz: -3, wingLabel: 'Core Anchor Junction', mechanic: 'neural_anchor' },
     ],
     supplies: [
       { id: 'ch5_sup0', dx: 1, dz: -1, kind: 'battery' },
