@@ -107,6 +107,8 @@ import {
 } from './props';
 import {
   CAMPAIGN_CHAPTERS,
+  CHAPTER_OBJECTIVE_PRESENTATION,
+  CHAPTER_OBJECTIVE_STEPS,
   ChapterDefinition,
   getZoneLabelForOffset,
 } from './gameCampaign';
@@ -284,6 +286,11 @@ export class InfiniteLiminalWorld {
   private readonly poolReflector: Reflector | null;
 
   private readonly cells = new Map<string, CellRecord>();
+  private staticWorldCachesDirty = true;
+  private cachedStaticColliders: WallCollider[] = [];
+  private cachedAllLights: LightAnchor[] = [];
+  private readonly mannequinWorldPos = new THREE.Vector3();
+  private mannequinLookAccumSec = 0;
   private readonly edgeOpen = new Map<string, boolean>();
   private readonly cellEpochs = new Map<string, number>();
   private readonly visitCounts = new Map<string, number>();
@@ -402,6 +409,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -584,6 +592,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -756,6 +765,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(cell);
       const fresh = this.buildCell(cell.cx, cell.cz, false, false);
       this.cells.set(key, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       if (fresh.biome !== cell.biome || phase >= 2) {
         this.markCellMutated(cell.cx, cell.cz, reason);
@@ -1021,14 +1031,21 @@ export class InfiniteLiminalWorld {
     return cell?.qualityScore?.overall ?? null;
   }
 
-  public getActiveStaticColliders(): WallCollider[] {
-    const out: WallCollider[] = [];
+  private rebuildStaticWorldCaches(): void {
+    const colliders: WallCollider[] = [];
+    const lights: LightAnchor[] = [];
     for (const cell of this.cells.values()) {
-      for (let i = 0; i < cell.colliders.length; i++) {
-        out.push(cell.colliders[i]);
-      }
+      for (let i = 0; i < cell.colliders.length; i++) colliders.push(cell.colliders[i]);
+      for (let i = 0; i < cell.lights.length; i++) lights.push(cell.lights[i]);
     }
-    return out;
+    this.cachedStaticColliders = colliders;
+    this.cachedAllLights = lights;
+    this.staticWorldCachesDirty = false;
+  }
+
+  public getActiveStaticColliders(): WallCollider[] {
+    if (this.staticWorldCachesDirty) this.rebuildStaticWorldCaches();
+    return this.cachedStaticColliders;
   }
 
   /**
@@ -1050,6 +1067,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -1244,6 +1262,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -1329,6 +1348,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(oldCell);
       const fresh = this.buildCell(oldCell.cx, oldCell.cz, dotForward > 0.25, true);
       this.cells.set(k, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       this.markCellMutated(oldCell.cx, oldCell.cz, 'RNN Predicted Path Sabotage');
     }
@@ -1399,6 +1419,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(oldCell);
       const fresh = this.buildCell(oldCell.cx, oldCell.cz, true, true);
       this.cells.set(k, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       this.markCellMutated(oldCell.cx, oldCell.cz, reason);
     }
@@ -1656,6 +1677,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
     this.edgeOpen.clear();
 
@@ -1722,6 +1744,7 @@ export class InfiniteLiminalWorld {
     this.disposeCell(existing);
     const fresh = this.buildCell(cx, cz, false, true);
     this.cells.set(key, fresh);
+    this.staticWorldCachesDirty = true;
     this.root.add(fresh.group);
     this.markCellMutated(cx, cz, reason);
     this.rebuildPoolReflectorGeometry();
@@ -2123,6 +2146,7 @@ export class InfiniteLiminalWorld {
           const visits = this.visitCounts.get(key) ?? 0;
           const cell = this.buildCell(cx, cz, false, visits >= 2);
           this.cells.set(key, cell);
+          this.staticWorldCachesDirty = true;
           this.root.add(cell.group);
           changed = true;
         }
@@ -2133,6 +2157,8 @@ export class InfiniteLiminalWorld {
       if (!needed.has(key)) {
         this.disposeCell(cell);
         this.cells.delete(key);
+        this.staticWorldCachesDirty = true;
+      this.staticWorldCachesDirty = true;
         changed = true;
       }
     }
@@ -2149,7 +2175,11 @@ export class InfiniteLiminalWorld {
     cameraForward: THREE.Vector3,
   ): void {
     this.worldClockSec = elapsed;
-    const toMannequin = new THREE.Vector3();
+    this.mannequinLookAccumSec += dt;
+    const updateMannequinGaze = this.mannequinLookAccumSec >= 1 / 12;
+    const mannequinGazeDt = updateMannequinGaze ? this.mannequinLookAccumSec : 0;
+    if (updateMannequinGaze) this.mannequinLookAccumSec = 0;
+    const toMannequin = this.mannequinWorldPos;
 
     if (this.mats.poolWaterRippleOverlay.normalMap) {
       this.mats.poolWaterRippleOverlay.normalMap.offset.x =
@@ -2176,6 +2206,7 @@ export class InfiniteLiminalWorld {
         cell.group.scale.x = THREE.MathUtils.damp(cell.group.scale.x, targetSx, 3.4, dt);
       }
 
+      if (!updateMannequinGaze) continue;
       for (const m of cell.mannequins) {
         const headPivot = m.userData.headPivot as THREE.Group | undefined;
         if (!headPivot) continue;
@@ -2192,7 +2223,7 @@ export class InfiniteLiminalWorld {
         if (lookingAtMannequin < 0.72) {
           const desiredWorldYaw = Math.atan2(dx, dz);
           const localYaw = desiredWorldYaw - m.rotation.y;
-          headPivot.rotation.y = THREE.MathUtils.damp(headPivot.rotation.y, localYaw, 4.5, dt);
+          headPivot.rotation.y = THREE.MathUtils.damp(headPivot.rotation.y, localYaw, 4.5, mannequinGazeDt);
         }
       }
     }
@@ -2214,6 +2245,7 @@ export class InfiniteLiminalWorld {
     for (const [key, cell] of this.cells.entries()) {
       this.disposeCell(cell);
       this.cells.delete(key);
+      this.staticWorldCachesDirty = true;
     }
 
     this.originCellX = Math.round(playerPos.x / CELL_SIZE);
@@ -2298,6 +2330,7 @@ export class InfiniteLiminalWorld {
       this.disposeCell(oldCell);
       const fresh = this.buildCell(cx, cz, visibleMode, corrupted || this.globalDread > 0.55);
       this.cells.set(key, fresh);
+      this.staticWorldCachesDirty = true;
       this.root.add(fresh.group);
       this.markCellMutated(cx, cz, visibleMode ? 'Spatial Collapse Rewrite' : 'Non-Euclidean Shift');
       rebuilt++;
@@ -2435,11 +2468,8 @@ export class InfiniteLiminalWorld {
   }
 
   public getAllLights(): LightAnchor[] {
-    const list: LightAnchor[] = [];
-    for (const cell of this.cells.values()) {
-      for (const l of cell.lights) list.push(l);
-    }
-    return list;
+    if (this.staticWorldCachesDirty) this.rebuildStaticWorldCaches();
+    return this.cachedAllLights;
   }
 
   public getOpenNeighbors(
@@ -4495,6 +4525,7 @@ export class InfiniteLiminalWorld {
       const objSlot = ch.objectives.find((o) => o.dx === relDx && o.dz === relDz);
       if (objSlot) {
         const done = this.completedObjectives.has(objSlot.id);
+        const presentation = CHAPTER_OBJECTIVE_PRESENTATION[objSlot.mechanic];
         const relay = buildObjectiveRelayProp(this.mats, this.geo, done, objSlot.mechanic);
         const rx = relDx < 0 ? -1.45 : relDx > 0 ? 1.45 : 0;
         const rz = -1.65;
@@ -4502,6 +4533,20 @@ export class InfiniteLiminalWorld {
         relay.rotation.y = relDx < 0 ? Math.PI * 0.25 : relDx > 0 ? -Math.PI * 0.25 : 0;
         trackDisposable(relay);
         group.add(relay);
+
+        // Three low-profile floor chevrons point toward the physical objective prop.
+        // Reuse the relay's accent/status material to keep draw calls and disposal simple.
+        const locatorMaterial = relay.userData.ledMat as THREE.Material | undefined;
+        if (locatorMaterial) {
+          for (let i = 0; i < 3; i++) {
+            const chevron = new THREE.Mesh(this.geo.cone, locatorMaterial);
+            chevron.scale.set(0.11, 0.22, 0.08);
+            chevron.rotation.x = -Math.PI * 0.5;
+            chevron.position.set(rx, 0.045, rz + 0.9 + i * 0.34);
+            chevron.renderOrder = 2;
+            group.add(chevron);
+          }
+        }
         this.objectiveMeshes.set(objSlot.id, relay);
         addColliderLocal(rx, rz, 0.85, 0.55, 0, 1.8);
 
@@ -4510,8 +4555,8 @@ export class InfiniteLiminalWorld {
           1.25,
           rz + 0.55,
           'objective_relay',
-          `[SPACE] ${ch.actionVerb} ${ch.objectiveNoun} (${objSlot.wingLabel})`,
-          `${ch.objectiveNoun} restored in ${objSlot.wingLabel}.`,
+          `${CHAPTER_OBJECTIVE_STEPS[objSlot.mechanic][0].label} · ${objSlot.wingLabel}`,
+          `${presentation.description} Located in ${objSlot.wingLabel}.`,
           undefined,
           undefined,
           undefined,
@@ -4525,8 +4570,8 @@ export class InfiniteLiminalWorld {
         lights.push({
           position: new THREE.Vector3(wx + rx, 2.05, wz + rz),
           baseColor: new THREE.Color(done ? 0x34d399 : 0xfbbf24),
-          baseIntensity: 13,
-          distance: 11,
+          baseIntensity: 18,
+          distance: 14,
           flickerSeed: 0,
           flickerRate: 0.6,
           isBroken: false,
@@ -5367,6 +5412,7 @@ export class InfiniteLiminalWorld {
     this.clearAllDynamicPhysics();
     for (const cell of this.cells.values()) this.disposeCell(cell);
     this.cells.clear();
+    this.staticWorldCachesDirty = true;
     this.neuralMats?.dispose();
     this.neuralMats = null;
     if (this.poolReflector) {
