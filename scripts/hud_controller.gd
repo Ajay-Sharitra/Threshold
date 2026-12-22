@@ -12,6 +12,7 @@ var objective_count_label: Label
 var inventory_label: Label
 var mission_label: Label
 var navigation_label: Label
+var fps_label: Label
 var _status_timer: float = 0.0
 
 func _ready() -> void:
@@ -27,6 +28,7 @@ func _ready() -> void:
 	inventory_label = _make_label(root, Vector2(300, 43), Vector2(118, 12), 8, Color("d6e8f0"))
 	mission_label = _make_label(root, Vector2(8, 38), Vector2(265, 48), 8, Color("d7d0b3"))
 	navigation_label = _make_label(root, Vector2(8, 89), Vector2(265, 14), 8, Color("8fe2c4"))
+	fps_label = _make_label(root, Vector2(300, 63), Vector2(118, 12), 8, Color("b3c5ad"))
 	noise_bar = ProgressBar.new()
 	noise_bar.position = Vector2(300, 23)
 	noise_bar.size = Vector2(116, 6)
@@ -106,6 +108,11 @@ func set_predator_state(state_name: String) -> void:
 
 func set_inventory(battery: float, calm_charges: int) -> void:
 	inventory_label.text = "BATTERY %d%%  |  CALM %d" % [roundi(battery), calm_charges]
+
+func set_performance_metrics(fps: int, process_ms: float) -> void:
+	var color := Color("8fe0a8") if fps >= 55 else Color("efca72") if fps >= 35 else Color("f18484")
+	fps_label.add_theme_color_override("font_color", color)
+	fps_label.text = "FPS %d  CPU %.1fms" % [fps, process_ms]
 
 func set_metrics(noise: int, stamina: float, completed: int, total: int, sanity: float = 100.0) -> void:
 	noise_bar.value = clampf(float(noise), 0.0, 100.0)
