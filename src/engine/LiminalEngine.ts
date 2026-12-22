@@ -61,7 +61,7 @@ import {
 import { getFloorSurfaceForBiome, RigidBodyState } from './physicsWorld';
 import { SectorBlueprint } from './sectorBlueprint';
 import { PlayerPushArmsRig, ShoppingCartController } from './shoppingCartSystem';
-import { createMaterialLibrary, MaterialLibrary, setPSXRenderResolution } from './textures';
+import { applyPSXObject3D, createMaterialLibrary, MaterialLibrary, setPSXRenderResolution } from './textures';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
 import { AtmosphericLightingRig } from './lighting';
 import { VhsCamcorderShader } from './vhsShader';
@@ -389,6 +389,9 @@ export class LiminalEngine {
     this.audio.setVolume(initialSettings.audioVolume);
 
     this.anomalies = new AnomalyDirector(this.scene, this.mats);
+    // Hook the live scene graph once. All future chunks, props, anomaly meshes,
+    // cart cargo and lighting objects are converted as they are attached.
+    applyPSXObject3D(this.scene);
     this.anomalies.voice.setEnabled(initialSettings.audioEnabled);
     this.anomalies.voice.setVolume(initialSettings.audioVolume);
     this.anomalies.voice.onWhisperAudioBed = (earSide, dur, harsh) => {
