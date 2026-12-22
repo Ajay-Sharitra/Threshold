@@ -68,6 +68,7 @@ import { AtmosphericLightingRig } from './lighting';
 import { VhsCamcorderShader } from './vhsShader';
 import { LiminalSpatialAudio } from './spatialAudio';
 import { AnomalyDirector } from './anomalySystem';
+import type { PredatorTickOutput } from './predatorIntelligence';
 import { getFootstepAcousticProfile, getStealthNoiseTargetPct } from './stealthAcoustics';
 import {
   requestAutonomousDirectorDecision,
@@ -268,6 +269,9 @@ export class LiminalEngine {
 
   // 60 FPS Adaptive GPU Dynamic Resolution Scaling (keeps full PBR/shadows/lighting intact!)
   private fpsEma = 60;
+  private frameTimeEmaMs = 16.67;
+  private slowFrameStreak = 0;
+  private fastFrameStreak = 0;
   private maxRenderScale = 1.4;
   private currentRenderScale = 1.4;
   private drsCheckAccum = 0;
@@ -312,6 +316,10 @@ export class LiminalEngine {
   private aiWorldSnapshotAccumSec = 0;
   private aiEnvironmentSnapshot: ReturnType<EnvironmentSimulation['getSnapshot']> | null = null;
   private cachedEntityHasLos = false;
+
+  // Predator decisions run at 10 Hz; locomotion and animation stay frame-rate smooth.
+  private predatorAiTickAccumSec = 0;
+  private cachedPredatorTick: PredatorTickOutput | null = null;
 
   // Real-time 3D Threshold / Chapter Exit Door swing-open animation state
   private activeDoorTransition: {
@@ -3803,9 +3811,14 @@ export class LiminalEngine {
       this.lastTimestamp = now;
       this.elapsed += dt;
 
-      // Track smooth FPS & apply gentle GPU Dynamic Resolution Scaling to lock 60 FPS with ZERO visual downgrades
+      // Track both FPS and frame time. The EMA catches sustained GPU pressure while
+      // streak counters react to repeated hitches without chasing one isolated spike.
       const instFps = Math.min(144, 1 / rawDt);
+      const frameMs = Math.min(250, rawDt * 1000);
       this.fpsEma = this.fpsEma * 0.92 + instFps * 0.08;
+      this.frameTimeEmaMs = this.frameTimeEmaMs * 0.88 + frameMs * 0.12;
+      this.slowFrameStreak = frameMs > 20.0 ? Math.min(12, this.slowFrameStreak + 1) : Math.max(0, this.slowFrameStreak - 1);
+      this.fastFrameStreak = frameMs < 15.5 ? Math.min(48, this.fastFrameStreak + 1) : 0;
       this.anomalies.lastFps = Math.round(this.fpsEma);
       this.anomalies.lastRenderScalePct = Math.round(
         (this.currentRenderScale / Math.max(0.1, this.maxRenderScale)) * 100,
@@ -3813,16 +3826,19 @@ export class LiminalEngine {
 
       if (!this.isSoftwareGl && this.settings.adaptiveDrs) {
         this.drsCheckAccum += rawDt;
-        if (this.drsCheckAccum >= 1.25) {
+        if (this.drsCheckAccum >= 0.65) {
           this.drsCheckAccum = 0;
           let nextScale = this.currentRenderScale;
-          const minDrsScale = Math.max(0.55, Number((this.maxRenderScale * 0.72).toFixed(2)));
-          if (this.fpsEma < 53 && nextScale > minDrsScale) {
-            nextScale = Math.max(minDrsScale, Number((nextScale - 0.08).toFixed(2)));
-          } else if (this.fpsEma >= 58.5 && nextScale < this.maxRenderScale) {
-            nextScale = Math.min(this.maxRenderScale, Number((nextScale + 0.06).toFixed(2)));
+          const minDrsScale = Math.max(0.5, Number((this.maxRenderScale * 0.56).toFixed(2)));
+          if ((this.slowFrameStreak >= 3 || this.frameTimeEmaMs > 19.0) && nextScale > minDrsScale) {
+            nextScale = Math.max(minDrsScale, Number((nextScale - 0.1).toFixed(2)));
+            this.slowFrameStreak = 0;
+            this.fastFrameStreak = 0;
+          } else if (this.fastFrameStreak >= 36 && this.frameTimeEmaMs < 15.8 && nextScale < this.maxRenderScale) {
+            nextScale = Math.min(this.maxRenderScale, Number((nextScale + 0.025).toFixed(3)));
+            this.fastFrameStreak = 0;
           }
-          if (Math.abs(nextScale - this.currentRenderScale) >= 0.02) {
+          if (Math.abs(nextScale - this.currentRenderScale) >= 0.015) {
             this.currentRenderScale = nextScale;
             this.renderer.setPixelRatio(nextScale);
             if (this.composer) {
@@ -4398,8 +4414,13 @@ export class LiminalEngine {
             }
           }
 
-          const aiTick = this.anomalies.intelligence.update({
-            dt,
+          this.predatorAiTickAccumSec += dt;
+          let freshAiTick: PredatorTickOutput | null = null;
+          if (!this.cachedPredatorTick || this.predatorAiTickAccumSec >= 0.1) {
+            const aiDt = Math.max(0.001, Math.min(0.2, this.predatorAiTickAccumSec));
+            this.predatorAiTickAccumSec = 0;
+            freshAiTick = this.anomalies.intelligence.update({
+              dt: aiDt,
             elapsed: this.elapsed,
             playerX: this.playerPos.x,
             playerY: this.footY,
@@ -4435,7 +4456,11 @@ export class LiminalEngine {
             getOpenNeighbors: (cx, cz) => this.world.getOpenNeighbors(cx, cz),
             countWallsBetween: (x1, z1, x2, z2) => this.world.countWallsBetween(x1, z1, x2, z2),
             cellSize: CELL_SIZE,
-          });
+            });
+            this.cachedPredatorTick = freshAiTick;
+          }
+          const aiTick = this.cachedPredatorTick!;
+
 
           // Log confirmed sightings & escapes to the Predator Encounter Journal
           if (
@@ -4464,8 +4489,8 @@ export class LiminalEngine {
           this.audio.setSilenceDucking(this.anomalies.intelligence.director.stage === 'SILENCE');
 
           // Execute Constrained Predator Environmental Manipulation Actions
-          const manip = aiTick.manipulation;
-          if (manip.kind !== 'none' && !isObserver) {
+          const manip = freshAiTick?.manipulation;
+          if (manip && manip.kind !== 'none' && !isObserver) {
             const mPos = this.manipulationPosition.set(manip.cellX * CELL_SIZE, this.footY + 1.2, manip.cellZ * CELL_SIZE);
             const mWalls = this.world.countWallsBetween(this.playerPos.x, this.playerPos.z, mPos.x, mPos.z);
             if (manip.kind === 'localized_blackout') {
@@ -4493,8 +4518,8 @@ export class LiminalEngine {
           }
 
           // Execute Contextual Autonomous World Director Events (Visual / Audio / Architectural / Entity)
-          const dirCmd = aiTick.directorCommand;
-          if (dirCmd.kind !== 'none' && !isObserver) {
+          const dirCmd = freshAiTick?.directorCommand;
+          if (dirCmd && dirCmd.kind !== 'none' && !isObserver) {
             const cuePos = this.directorCuePosition.set(
               dirCmd.targetCellX * CELL_SIZE,
               this.footY + 1.4,
