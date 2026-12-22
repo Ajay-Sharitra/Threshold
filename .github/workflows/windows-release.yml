@@ -50,6 +50,24 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
+      - name: Packaged Electron startup smoke test
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "release/win-unpacked/THRESHOLD.exe").Path
+          $process = Start-Process -FilePath $exe -ArgumentList @("--threshold-smoke-test", "--disable-gpu") -WindowStyle Hidden -PassThru
+          $deadline = (Get-Date).AddSeconds(35)
+          while (-not $process.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+            $process.Refresh()
+          }
+          if (-not $process.HasExited) {
+            Stop-Process -Id $process.Id -Force
+            throw "Packaged Electron smoke test timed out after 35 seconds."
+          }
+          if ($process.ExitCode -ne 0) {
+            throw "Packaged Electron smoke test failed with exit code $($process.ExitCode)."
+          }
+
       - name: Verify release outputs
         shell: pwsh
         run: |
