@@ -263,7 +263,7 @@ func _add_psx_post_process() -> void:
 	layer.add_child(rect)
 	add_child(layer)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _game_active and not get_tree().paused and hud:
 		var chapter: Dictionary = CampaignData.get_chapter(CampaignState.current_chapter)
 		var predator_distance := player.global_position.distance_to(predator.global_position)
