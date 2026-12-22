@@ -3952,6 +3952,7 @@ export class LiminalEngine {
           } else {
             this.updateMovement(dt, currentBiome);
             this.world.updateAround(this.playerPos);
+            this.world.processStreamingQueue(1, 1);
 
             // Non-Euclidean Penrose Stair Loop check
             const stairLoop = this.world.checkNonEuclideanStairLoop(this.playerPos, this.footY);
