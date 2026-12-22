@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -96,13 +95,15 @@ function detectSoftwareWebGL(): boolean {
 }
 
 function presetToIntensity(preset: VhsPreset): number {
+  // The 1996 profile is now clean PSX presentation. VHS damage is reserved for
+  // the explicitly degraded preset and anomaly-driven glitch/fracture events.
   switch (preset) {
     case 'degraded':
-      return 1.15;
+      return 0.78;
     case 'cinematic':
-      return 0.18;
+      return 0.04;
     default:
-      return 0.52;
+      return 0.08;
   }
 }
 
@@ -245,7 +246,6 @@ export class LiminalEngine {
   private activeCart: ShoppingCartController | null = null;
   private heldPropBody: RigidBodyState | null = null;
   private cartSteerInput = 0;
-  private envPmremRT: THREE.WebGLRenderTarget | null = null;
 
   private settings: EngineSettings;
   private frameId = 0;
@@ -344,8 +344,9 @@ export class LiminalEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    // PSX presentation uses a restrained palette quantizer, not modern filmic tonemapping.
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     // Cap DPR at 1.4x with adaptive DRS so high-DPI displays & desktop GPUs stay locked at 60 FPS!
     this.maxRenderScale = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.4);
     this.currentRenderScale = this.maxRenderScale;
@@ -364,15 +365,8 @@ export class LiminalEngine {
     container.appendChild(canvas);
 
     this.scene = new THREE.Scene();
-    try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.envPmremRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-      this.scene.environment = this.envPmremRT.texture;
-      this.scene.environmentIntensity = 0.42;
-      pmrem.dispose();
-    } catch {
-      this.envPmremRT = null;
-    }
+    // Deliberately omit the synthetic studio environment: it creates modern PBR
+    // reflections that fight the intended low-poly, matte PSX visual language.
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -485,12 +479,27 @@ export class LiminalEngine {
       this.vhsPass = new ShaderPass(VhsCamcorderShader);
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(initialSettings.vhsPreset);
       this.vhsPass.uniforms.uResolution.value.set(width, height);
-      if (initialSettings.optics) {
+      const psxPixelHeight = 240;
+      const psxPixelWidth = Math.max(
+        160,
+        Math.round(psxPixelHeight * (width / Math.max(1, height))),
+      );
+      this.vhsPass.uniforms.uPixelResolution.value.set(psxPixelWidth, psxPixelHeight);
+      this.vhsPass.uniforms.uColorLevels.value = 32;
+      this.vhsPass.uniforms.uDitherStrength.value = 0.72;
+      if (initialSettings.vhsPreset === 'degraded' && initialSettings.optics) {
+        // VHS damage is an explicit degraded mode, not the default PSX presentation.
         this.vhsPass.uniforms.uGrainScale.value = initialSettings.optics.filmGrain;
         this.vhsPass.uniforms.uChromaticScale.value = initialSettings.optics.chromaticAberration;
         this.vhsPass.uniforms.uVignetteScale.value = initialSettings.optics.vignette;
         this.vhsPass.uniforms.uBloomScale.value = initialSettings.optics.bloom;
         this.vhsPass.uniforms.uDistortionScale.value = initialSettings.optics.lensDistortion;
+      } else {
+        this.vhsPass.uniforms.uGrainScale.value = 0.02;
+        this.vhsPass.uniforms.uChromaticScale.value = 0.0;
+        this.vhsPass.uniforms.uVignetteScale.value = 0.22;
+        this.vhsPass.uniforms.uBloomScale.value = 0.03;
+        this.vhsPass.uniforms.uDistortionScale.value = 0.0;
       }
       this.composer.addPass(this.vhsPass);
 
@@ -618,12 +627,18 @@ export class LiminalEngine {
 
     if (this.vhsPass) {
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(next.vhsPreset);
-      if (next.optics) {
+      if (next.vhsPreset === 'degraded' && next.optics) {
         this.vhsPass.uniforms.uGrainScale.value = next.optics.filmGrain;
         this.vhsPass.uniforms.uChromaticScale.value = next.optics.chromaticAberration;
         this.vhsPass.uniforms.uVignetteScale.value = next.optics.vignette;
         this.vhsPass.uniforms.uBloomScale.value = next.optics.bloom;
         this.vhsPass.uniforms.uDistortionScale.value = next.optics.lensDistortion;
+      } else {
+        this.vhsPass.uniforms.uGrainScale.value = 0.02;
+        this.vhsPass.uniforms.uChromaticScale.value = 0.0;
+        this.vhsPass.uniforms.uVignetteScale.value = 0.22;
+        this.vhsPass.uniforms.uBloomScale.value = 0.03;
+        this.vhsPass.uniforms.uDistortionScale.value = 0.0;
       }
     }
 
@@ -2865,6 +2880,12 @@ export class LiminalEngine {
     }
     if (this.vhsPass) {
       this.vhsPass.uniforms.uResolution.value.set(width, height);
+      const psxPixelHeight = 240;
+      const psxPixelWidth = Math.max(
+        160,
+        Math.round(psxPixelHeight * (width / Math.max(1, height))),
+      );
+      this.vhsPass.uniforms.uPixelResolution.value.set(psxPixelWidth, psxPixelHeight);
     }
     this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
   };
@@ -4372,8 +4393,8 @@ export class LiminalEngine {
           const cw = Math.max(1, canvasRect.width);
           const ch = Math.max(1, canvasRect.height);
 
-          this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-          this.renderer.toneMappingExposure = 1.06;
+          this.renderer.toneMapping = THREE.NoToneMapping;
+          this.renderer.toneMappingExposure = 1.0;
 
           const prevClearColor = this.renderer.getClearColor(_prevClearColor);
           const prevClearAlpha = this.renderer.getClearAlpha();
@@ -4447,7 +4468,7 @@ export class LiminalEngine {
           this.vhsPass.uniforms.uCrimson.value = this.anomalies.crimsonIntensity;
           this.composer.render();
         } else {
-          this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          this.renderer.toneMapping = THREE.NoToneMapping;
           this.renderer.render(this.scene, this.camera);
         }
 
@@ -4491,7 +4512,6 @@ export class LiminalEngine {
 
     this.clearDeployedFlares();
     this.pushArms.dispose();
-    this.envPmremRT?.dispose();
     this.anomalies.dispose();
     this.lighting.dispose();
     this.world.dispose();

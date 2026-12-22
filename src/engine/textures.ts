@@ -207,11 +207,33 @@ function makeTex(
   textures: THREE.Texture[],
   clampY = false,
 ): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(canvas);
+  // PSX texture budget: reduce large generated canvases with point sampling.
+  // This intentionally creates authored low-resolution texture detail rather than blurring
+  // high-resolution PBR maps down at display time.
+  const maxDimension = 128;
+  let textureCanvas = canvas;
+  const largestSide = Math.max(canvas.width, canvas.height);
+  if (largestSide > maxDimension) {
+    const scale = maxDimension / largestSide;
+    const reduced = document.createElement('canvas');
+    reduced.width = Math.max(1, Math.round(canvas.width * scale));
+    reduced.height = Math.max(1, Math.round(canvas.height * scale));
+    const reducedContext = reduced.getContext('2d');
+    if (reducedContext) {
+      reducedContext.imageSmoothingEnabled = false;
+      reducedContext.drawImage(canvas, 0, 0, reduced.width, reduced.height);
+      textureCanvas = reduced;
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(textureCanvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = clampY ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.repeat.set(rx, ry);
-  tex.anisotropy = aniso;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestMipmapNearestFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 1;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   textures.push(tex);
@@ -1406,6 +1428,20 @@ export function createMaterialLibrary(
   const materials: THREE.Material[] = [];
   const track = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
+
+    // THRESHOLD PSX conversion: authored library surfaces use flat, matte lighting.
+    // Keep base-colour/emissive maps and transparency, but remove modern PBR reflections.
+    const standard = m as THREE.MeshStandardMaterial;
+    if (standard.isMeshStandardMaterial && !standard.transparent) {
+      standard.flatShading = true;
+      standard.roughness = 1;
+      standard.metalness = 0;
+      standard.envMapIntensity = 0;
+      standard.normalMap = null;
+      standard.roughnessMap = null;
+      standard.metalnessMap = null;
+      standard.needsUpdate = true;
+    }
     return m;
   };
 
