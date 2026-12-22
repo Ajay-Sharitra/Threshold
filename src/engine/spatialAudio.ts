@@ -2,7 +2,28 @@ import * as THREE from 'three';
 import { AcousticSurface, AudioBusVolumes, BiomeType } from './types';
 import { BIOME_FOOTSTEP_SURFACE } from './stealthAcoustics';
 import type { ChapterObjectiveMechanic } from './gameCampaign';
+
 import { DEFAULT_AUDIO_BUSES } from './saveManager';
+
+interface FootstepSurfaceTimbre {
+  duration: number;
+  frequency: number;
+  spread: number;
+  q: number;
+  peak: number;
+  reverb: boolean;
+}
+
+/** Immutable DSP presets reused by every footstep; never allocate a material table per step. */
+const FOOTSTEP_SURFACE_TIMBRE: Record<AcousticSurface, FootstepSurfaceTimbre> = {
+  carpet: { duration: 0.065, frequency: 220, spread: 45, q: 0.85, peak: 0.095, reverb: false },
+  tile: { duration: 0.078, frequency: 1080, spread: 230, q: 2.2, peak: 0.14, reverb: true },
+  metal: { duration: 0.115, frequency: 1960, spread: 300, q: 3.1, peak: 0.15, reverb: true },
+  concrete: { duration: 0.082, frequency: 610, spread: 125, q: 1.7, peak: 0.12, reverb: true },
+  stone: { duration: 0.09, frequency: 760, spread: 160, q: 1.9, peak: 0.125, reverb: true },
+  water: { duration: 0.17, frequency: 1450, spread: 420, q: 1.2, peak: 0.18, reverb: true },
+};
+
 
 /**
  * Zero-Lag, High-Impact Cinematic Psychological Horror 3D Audio Engine.
@@ -1150,18 +1171,7 @@ export class LiminalSpatialAudio {
     const surface: AcousticSurface = inWater
       ? 'water'
       : surfaceOverride ?? BIOME_FOOTSTEP_SURFACE[biome];
-    const surfaceTimbre: Record<
-      AcousticSurface,
-      { duration: number; frequency: number; spread: number; q: number; peak: number; reverb: boolean }
-    > = {
-      carpet: { duration: 0.065, frequency: 220, spread: 45, q: 0.85, peak: 0.095, reverb: false },
-      tile: { duration: 0.078, frequency: 1080, spread: 230, q: 2.2, peak: 0.14, reverb: true },
-      metal: { duration: 0.115, frequency: 1960, spread: 300, q: 3.1, peak: 0.15, reverb: true },
-      concrete: { duration: 0.082, frequency: 610, spread: 125, q: 1.7, peak: 0.12, reverb: true },
-      stone: { duration: 0.09, frequency: 760, spread: 160, q: 1.9, peak: 0.125, reverb: true },
-      water: { duration: 0.17, frequency: 1450, spread: 420, q: 1.2, peak: 0.18, reverb: true },
-    };
-    const timbre = surfaceTimbre[surface];
+    const timbre = FOOTSTEP_SURFACE_TIMBRE[surface];
     const duration = timbre.duration;
 
     const src = this.ctx.createBufferSource();
