@@ -12,6 +12,8 @@
     "clean": "rm -rf dist release server.js",
     "lint": "tsc --noEmit",
     "validate:stealth": "tsx src/engine/stealthAcousticsValidationTest.ts",
+    "validate:campaign": "tsx src/engine/campaignObjectiveValidationTest.ts",
+    "validate:performance": "tsx src/engine/physicsBroadphaseValidationTest.ts",
     "desktop:dev": "THRESHOLD_DEV_URL=http://localhost:3000 npx electron .",
     "build:win-zip": "node scripts/build-win-zip.mjs",
     "dist:win": "npm run build && npm run package:win",
