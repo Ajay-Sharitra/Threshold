@@ -7,6 +7,7 @@ var status_label: Label
 var predator_label: Label
 var noise_bar: ProgressBar
 var stamina_bar: ProgressBar
+var sanity_bar: ProgressBar
 var objective_count_label: Label
 var inventory_label: Label
 var mission_label: Label
@@ -39,6 +40,12 @@ func _ready() -> void:
 	stamina_bar.value = 100
 	stamina_bar.show_percentage = false
 	root.add_child(stamina_bar)
+	sanity_bar = ProgressBar.new()
+	sanity_bar.position = Vector2(300, 53)
+	sanity_bar.size = Vector2(116, 6)
+	sanity_bar.max_value = 100
+	sanity_bar.show_percentage = false
+	root.add_child(sanity_bar)
 
 	var crosshair := _make_label(root, Vector2(206, 112), Vector2(14, 16), 13, Color("f7f0d3"))
 	crosshair.text = "+"
@@ -100,9 +107,10 @@ func set_predator_state(state_name: String) -> void:
 func set_inventory(battery: float, calm_charges: int) -> void:
 	inventory_label.text = "BATTERY %d%%  |  CALM %d" % [roundi(battery), calm_charges]
 
-func set_metrics(noise: int, stamina: float, completed: int, total: int) -> void:
+func set_metrics(noise: int, stamina: float, completed: int, total: int, sanity: float = 100.0) -> void:
 	noise_bar.value = clampf(float(noise), 0.0, 100.0)
 	stamina_bar.value = clampf(stamina, 0.0, 100.0)
+	sanity_bar.value = clampf(sanity, 0.0, 100.0)
 	objective_count_label.text = "OBJECTIVES %d/%d" % [completed, total]
 
 func _process(delta: float) -> void:
