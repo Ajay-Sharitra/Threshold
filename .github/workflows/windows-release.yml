@@ -48,6 +48,9 @@ jobs:
       - name: Campaign objective variety validation
         run: npm run validate:campaign
 
+      - name: Physics broadphase performance validation
+        run: npm run validate:performance
+
       - name: Vite production build
         run: npm run build
 
