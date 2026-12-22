@@ -4619,11 +4619,20 @@ export class InfiniteLiminalWorld {
           }
         }
         this.objectiveMeshes.set(objSlot.id, relay);
-        addColliderLocal(rx, rz, 0.85, 0.55, 0, 1.8);
+        const objectiveWidth =
+          objSlot.mechanic === 'mirror_alignment' ? 1.28 :
+            objSlot.mechanic === 'water_purification' ? 1.08 : 0.85;
+        const objectiveDepth =
+          objSlot.mechanic === 'water_purification' ? 0.86 :
+            objSlot.mechanic === 'mirror_alignment' ? 0.72 : 0.55;
+        addColliderLocal(rx, rz, objectiveWidth, objectiveDepth, 0, 1.8);
 
+        const objectiveInteractHeight =
+          objSlot.mechanic === 'mirror_alignment' ? 0.92 :
+            objSlot.mechanic === 'water_purification' ? 1.05 : 1.25;
         const objItem = addInteractableLocal(
           rx,
-          1.25,
+          objectiveInteractHeight,
           rz + 0.55,
           'objective_relay',
           `${CHAPTER_OBJECTIVE_STEPS[objSlot.mechanic][0].label} · ${objSlot.wingLabel}`,
