@@ -8,6 +8,7 @@ var audio_director: AudioDirector
 var _paused: bool = false
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup_input_map()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_setup_environment()
@@ -115,7 +116,7 @@ func _add_psx_post_process() -> void:
 func _process(_delta: float) -> void:
 	if hud:
 		var chapter: Dictionary = CampaignData.get_chapter(CampaignState.current_chapter)
-		hud.set_metrics(CampaignState.completed_count(), player.stamina, CampaignState.completed_count(), chapter.objectives.size())
+		hud.set_metrics(player.noise_value, player.stamina, CampaignState.completed_count(), chapter.objectives.size())
 	if Input.is_action_just_pressed("pause"):
 		_toggle_pause()
 
