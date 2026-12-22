@@ -1,23 +1,23 @@
 {
-  "name": "threshold",
+  "name": "threshold-legacy-reference",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.0-legacy",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
-    "dev": "tsx server.ts",
-    "start": "NODE_ENV=production tsx server.ts",
-    "build": "vite build",
-    "preview": "vite preview",
-    "clean": "rm -rf dist release server.js",
-    "lint": "tsc --noEmit",
-    "validate:stealth": "tsx src/engine/stealthAcousticsValidationTest.ts",
-    "validate:campaign": "tsx src/engine/campaignObjectiveValidationTest.ts",
-    "validate:performance": "tsx src/engine/physicsBroadphaseValidationTest.ts",
-    "desktop:dev": "THRESHOLD_DEV_URL=http://localhost:3000 npx electron .",
-    "build:win-zip": "node scripts/build-win-zip.mjs",
-    "dist:win": "npm run build && npm run package:win",
-    "package:win": "electron-builder --win --x64 --config electron-builder.json --publish never"
+    "legacy:dev": "tsx server.ts",
+    "legacy:start": "NODE_ENV=production tsx server.ts",
+    "legacy:build": "vite build",
+    "legacy:preview": "vite preview",
+    "legacy:clean": "rm -rf dist release server.js",
+    "legacy:lint": "tsc --noEmit",
+    "legacy:validate:stealth": "tsx src/engine/stealthAcousticsValidationTest.ts",
+    "legacy:validate:campaign": "tsx src/engine/campaignObjectiveValidationTest.ts",
+    "legacy:validate:performance": "tsx src/engine/physicsBroadphaseValidationTest.ts",
+    "legacy:desktop:dev": "THRESHOLD_DEV_URL=http://localhost:3000 npx electron .",
+    "legacy:build:win-zip": "node scripts/build-win-zip.mjs",
+    "legacy:dist:win": "npm run build && npm run package:win",
+    "legacy:package:win": "electron-builder --win --x64 --config electron-builder.json --publish never"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -46,6 +46,6 @@
     "electron": "45.8.2",
     "electron-builder": "26.18.1"
   },
-  "description": "THRESHOLD is a procedural PSX-inspired survival-horror game.",
+  "description": "Legacy React/Three.js/Electron reference package. The active THRESHOLD game runtime and Windows release are native Godot 4.8.",
   "author": "Ajay Sharitra"
 }
