@@ -45,20 +45,22 @@ func _run_validation() -> void:
 			var side := "north" if current.y < prior.y else "south" if current.y > prior.y else "east" if current.x > prior.x else "west"
 			_check(failures, World.edge_is_open(prior, side, 94127), "Predator route crosses only a real open doorway")
 
-	var objective := Objective.new()
-	objective.configure("test_water", "water_purification", "TEST ROOM", false)
-	root.add_child(objective)
-	_check(failures, objective.try_input("interact"), "Water pump accepts the filter replacement action")
-	_check(failures, objective.try_input("forward"), "Water pump accepts repeated priming action")
-	_check(failures, objective.try_input("forward"), "Water pump accepts second priming action")
-	_check(failures, objective.try_input("forward"), "Water pump accepts third priming action")
-	_check(failures, objective.try_input("right"), "Water pump accepts bypass action")
-	_check(failures, objective.try_input("confirm"), "Water pump accepts clean-flow verification")
-	_check(failures, objective.completed, "Water pump completes only after all procedure stages")
-	objective.free()
+	for mechanic_variant in Data.OBJECTIVE_STEPS.keys():
+		var mechanic := String(mechanic_variant)
+		var objective := Objective.new()
+		objective.configure("test_" + mechanic, mechanic, "TEST ROOM", false)
+		root.add_child(objective)
+		_check(failures, objective.try_input("wrong_input"), "%s consumes incorrect input without breaking focus" % mechanic)
+		for step in Data.get_steps(mechanic):
+			var required_input := String(step.input)
+			var repeat_count := int(step.get("count", 1))
+			for repeat_index in range(repeat_count):
+				_check(failures, objective.try_input(required_input), "%s accepts stage %s input" % [mechanic, step.label])
+		_check(failures, objective.completed, "%s completes only after all authored stages" % mechanic)
+		objective.free()
 
 	if failures.is_empty():
-		print("[PASS] Godot THRESHOLD validation: six chapters, eight unique mechanics, six acoustic surfaces, symmetric room doors and multi-stage objective flow.")
+		print("[PASS] Godot THRESHOLD validation: six chapters, eight complete objective sequences, six acoustic surfaces, symmetric doors and Predator navigation.")
 		quit(0)
 	else:
 		for failure in failures:
