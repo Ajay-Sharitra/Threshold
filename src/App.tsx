@@ -56,6 +56,7 @@ import { MissionBriefingModal } from './components/MissionBriefingModal';
 import { SectorLoadingOverlay } from './components/SectorLoadingOverlay';
 
 const SETTINGS_STORAGE_KEY = 'threshold_settings_v1';
+const PERFORMANCE_SETTINGS_MIGRATION_KEY = 'threshold_perf_profile_migrated_v1';
 
 export interface DesktopZipStatus {
   ready: boolean;
@@ -104,6 +105,7 @@ function loadPersistedSettings(saveData: PersistentSaveData): EngineSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) {
+      window.localStorage.setItem(PERFORMANCE_SETTINGS_MIGRATION_KEY, '1');
       return {
         ...INITIAL_SETTINGS,
         menuBackdrop: resolveMenuBackdropForProgress('auto', saveData),
@@ -111,6 +113,17 @@ function loadPersistedSettings(saveData: PersistentSaveData): EngineSettings {
     }
     const parsed = JSON.parse(raw) as Partial<EngineSettings>;
     const normalized = normalizeSettings(parsed, INITIAL_SETTINGS);
+
+    // One-time migration: previous builds persisted High/Cinematic settings and
+    // shadows, which are too aggressive for the common 8 GB / midrange GPU profile.
+    // Start the upgraded build in a stable baseline; players can raise quality manually.
+    if (window.localStorage.getItem(PERFORMANCE_SETTINGS_MIGRATION_KEY) !== '1') {
+      normalized.graphicsQuality = 'medium';
+      normalized.shadowsEnabled = false;
+      normalized.renderScalePct = Math.min(normalized.renderScalePct || 85, 85);
+      window.localStorage.setItem(PERFORMANCE_SETTINGS_MIGRATION_KEY, '1');
+    }
+
     return {
       ...normalized,
       autoWalk: false,
