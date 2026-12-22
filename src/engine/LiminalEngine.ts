@@ -3762,24 +3762,9 @@ export class LiminalEngine {
   }
 
   private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    const poll = () => {
-      if (this.disposed) {
-        if (sync) gl.deleteSync(sync);
-        return;
-      }
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        // Avoid imposing an 80 ms software-renderer cap after the GPU fence signals.
-        this.frameId = requestAnimationFrame(cb);
-      }
-    };
-    this.frameId = window.setTimeout(poll, 5);
+    // Software WebGL executes synchronously on the CPU. Polling a GPU fence every 5 ms
+    // adds timer wakeups and frame jitter without freeing useful GPU work.
+    if (!this.disposed) this.frameId = requestAnimationFrame(cb);
   }
 
   private startLoop(): void {
@@ -4696,11 +4681,7 @@ export class LiminalEngine {
       }
     };
 
-    if (this.isSoftwareGl) {
-      this.frameId = window.setTimeout(tick, 16);
-    } else {
-      this.frameId = requestAnimationFrame(tick);
-    }
+    this.frameId = requestAnimationFrame(tick);
   }
 
   public dispose(): void {
