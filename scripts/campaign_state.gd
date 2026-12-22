@@ -12,6 +12,15 @@ var chapter_started_at: int = 0
 func _ready() -> void:
 	load_progress()
 
+func begin_new_game() -> void:
+	current_chapter = 0
+	highest_unlocked_chapter = 0
+	completed_objectives.clear()
+	total_clears = 0
+	best_clear_time = 0.0
+	chapter_started_at = Time.get_ticks_msec()
+	save_progress()
+
 func start_chapter(index: int) -> void:
 	current_chapter = clampi(index, 0, CampaignData.CHAPTERS.size() - 1)
 	completed_objectives.clear()
