@@ -17,7 +17,9 @@
     "desktop:dev": "THRESHOLD_DEV_URL=http://localhost:3000 npx electron .",
     "build:win-zip": "node scripts/build-win-zip.mjs",
     "dist:win": "npm run build && npm run package:win",
-    "package:win": "electron-builder --win --x64 --config electron-builder.json --publish never"
+    "package:win": "electron-builder --win --x64 --config electron-builder.json --publish never",
+    "validate:story": "tsx src/engine/storyCampaignValidationTest.ts",
+    "validate:frame-budget": "tsx src/engine/runtimeBudgetValidationTest.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
