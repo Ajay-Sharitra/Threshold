@@ -46,6 +46,7 @@ func _ready() -> void:
 	player.objective_prompt_changed.connect(hud.set_objective_prompt)
 	player.interaction_feedback.connect(hud.set_status)
 	player.stealth_changed.connect(_on_stealth_changed)
+	player.inventory_changed.connect(hud.set_inventory)
 	predator.state_changed.connect(hud.set_predator_state)
 	predator.player_caught.connect(_on_player_caught)
 	hud.set_status(String(CampaignData.get_chapter(CampaignState.current_chapter).briefing), 8.0)
@@ -62,6 +63,7 @@ func _setup_input_map() -> void:
 	_bind_key("interact", KEY_E)
 	_bind_key("confirm", KEY_SPACE)
 	_bind_key("flashlight", KEY_F)
+	_bind_key("calm_item", KEY_Q)
 	_bind_key("pause", KEY_ESCAPE)
 
 func _bind_key(action_name: String, keycode: Key) -> void:
