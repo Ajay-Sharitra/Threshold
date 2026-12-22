@@ -37,8 +37,8 @@ import {
   ViewportRect,
 } from './types';
 import { DynamicNavObstacle } from './navigationMesh';
-import { CAMPAIGN_CHAPTERS } from './gameCampaign';
-import type { ChapterObjectiveMechanic } from './gameCampaign';
+import { CAMPAIGN_CHAPTERS, CHAPTER_OBJECTIVE_STEPS } from './gameCampaign';
+import type { CampaignObjectiveInput } from './gameCampaign';
 import {
   DEFAULT_CUSTOM_NIGHTMARE,
   DESCENT_BIOME_SEQUENCE,
@@ -84,45 +84,6 @@ const _holdPos = new THREE.Vector3();
 
 const EYE_HEIGHT = 1.66;
 const BASE_FOV = 72;
-
-type CampaignObjectiveInput = 'interact' | 'confirm' | 'left' | 'right' | 'forward';
-
-interface CampaignObjectiveStep {
-  label: string;
-  input: CampaignObjectiveInput;
-  repetitions?: number;
-}
-
-const CAMPAIGN_OBJECTIVE_STEPS: Record<ChapterObjectiveMechanic, readonly CampaignObjectiveStep[]> = {
-  circuit_breaker: [
-    { label: 'Seat the replacement fuse [E]', input: 'interact' },
-    { label: 'Pull the breaker handle [SPACE]', input: 'confirm' },
-  ],
-  pressure_valve: [
-    { label: 'Unlock the bypass wheel [E]', input: 'interact' },
-    { label: 'Turn the wheel clockwise [D]', input: 'right', repetitions: 3 },
-    { label: 'Seat the pressure lock [E]', input: 'interact' },
-  ],
-  pa_override: [
-    { label: 'Power the PA tuner [E]', input: 'interact' },
-    { label: 'Tune the carrier frequency left [A]', input: 'left' },
-    { label: 'Tune the carrier frequency right [D]', input: 'right' },
-    { label: 'Confirm the broadcast [SPACE]', input: 'confirm' },
-  ],
-  memory_tape: [
-    { label: 'Release the cassette latch [E]', input: 'interact' },
-    { label: 'Retrieve the memory tape [SPACE]', input: 'confirm' },
-  ],
-  shutter_panel: [
-    { label: 'Unlock the service rail [E]', input: 'interact' },
-    { label: 'Crank the shutter upward [W]', input: 'forward', repetitions: 3 },
-    { label: 'Lock the service access [SPACE]', input: 'confirm' },
-  ],
-  neural_anchor: [
-    { label: 'Expose the containment core [E]', input: 'interact' },
-    { label: 'Sever the neural tether [SPACE]', input: 'confirm', repetitions: 2 },
-  ],
-};
 
 function detectSoftwareWebGL(): boolean {
   const probeCanvas = document.createElement('canvas');
@@ -2193,7 +2154,7 @@ export class LiminalEngine {
     const chapter = this.world.getCurrentChapter();
     const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
     const mechanic = slot?.mechanic ?? 'circuit_breaker';
-    const step = CAMPAIGN_OBJECTIVE_STEPS[mechanic][Math.max(0, item.objectiveStep ?? 0)];
+    const step = CHAPTER_OBJECTIVE_STEPS[mechanic][Math.max(0, item.objectiveStep ?? 0)];
     if (!step || step.input !== input) return false;
 
     this.performCampaignObjectiveAction(item, input);
@@ -2208,7 +2169,7 @@ export class LiminalEngine {
     const chapter = this.world.getCurrentChapter();
     const slot = chapter.objectives.find((objective) => objective.id === item.objectiveId);
     const mechanic = slot?.mechanic ?? 'circuit_breaker';
-    const steps = CAMPAIGN_OBJECTIVE_STEPS[mechanic];
+    const steps = CHAPTER_OBJECTIVE_STEPS[mechanic];
     const stepIndex = Math.max(0, item.objectiveStep ?? 0);
     const step = steps[stepIndex];
     if (!step) return;
