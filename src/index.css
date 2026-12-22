@@ -157,3 +157,139 @@
     animation: none;
   }
 }
+
+
+/* THRESHOLD — authored, full-screen 2.39:1 story cinematics */
+.story-cutscene {
+  isolation: isolate;
+  background: #030405;
+  color: #e5e2d9;
+}
+.story-cutscene__world {
+  background:
+    radial-gradient(ellipse at 50% 44%, rgba(67, 68, 65, 0.2), transparent 48%),
+    linear-gradient(180deg, #090b0e 0%, #17191a 52%, #050608 100%);
+  animation: story-world-drift 18s ease-in-out infinite alternate;
+}
+.story-cutscene__atmosphere {
+  inset: -4%;
+  opacity: 0.8;
+  transform: scale(1.04);
+  animation: story-shot-drift 16s ease-in-out infinite alternate;
+}
+.story-cutscene__atmosphere::before,
+.story-cutscene__atmosphere::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+}
+.story-cutscene__atmosphere::before {
+  background: radial-gradient(ellipse at 50% 46%, transparent 17%, rgba(0, 0, 0, 0.16) 68%, rgba(0, 0, 0, 0.92) 115%);
+}
+.story-cutscene__atmosphere::after {
+  opacity: 0.34;
+  background-image:
+    linear-gradient(rgba(220, 213, 190, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(220, 213, 190, 0.045) 1px, transparent 1px);
+  background-size: 74px 74px;
+  mask-image: linear-gradient(transparent, black 18%, black 80%, transparent);
+}
+.story-shot--fluorescent {
+  background:
+    linear-gradient(180deg, transparent 0 31%, rgba(210, 218, 184, 0.11) 31.2%, transparent 31.8% 66%, rgba(210, 218, 184, 0.08) 66.2%, transparent 66.8%),
+    repeating-linear-gradient(90deg, transparent 0 12%, rgba(190, 199, 176, 0.035) 12.2% 12.5%, transparent 12.8% 24%),
+    radial-gradient(ellipse at 50% 35%, rgba(190, 197, 162, 0.24), transparent 55%),
+    linear-gradient(180deg, #20241c, #090b0a 78%);
+}
+.story-shot--water {
+  background:
+    repeating-linear-gradient(176deg, transparent 0 16px, rgba(137, 181, 190, 0.1) 17px, transparent 19px 34px),
+    radial-gradient(ellipse at 48% 56%, rgba(64, 132, 147, 0.32), transparent 46%),
+    linear-gradient(180deg, #14242a, #071014 74%);
+  animation-duration: 11s;
+}
+.story-shot--school {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 9%, rgba(183, 135, 73, 0.12) 9.2% 9.7%, transparent 10% 18%),
+    linear-gradient(180deg, transparent 0 62%, rgba(179, 132, 76, 0.11) 62.5%, transparent 63%),
+    radial-gradient(ellipse at 50% 32%, rgba(145, 112, 65, 0.23), transparent 54%),
+    linear-gradient(180deg, #282116, #0b0a08 74%);
+}
+.story-shot--house {
+  background:
+    linear-gradient(90deg, transparent 0 22%, rgba(162, 130, 88, 0.09) 22.2% 22.8%, transparent 23% 77%, rgba(162, 130, 88, 0.09) 77.2% 77.8%, transparent 78%),
+    radial-gradient(ellipse at 50% 38%, rgba(173, 120, 71, 0.2), transparent 45%),
+    linear-gradient(180deg, #241b16, #090807 78%);
+}
+.story-shot--mall {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 66px, rgba(198, 188, 163, 0.08) 67px, transparent 69px),
+    repeating-linear-gradient(90deg, transparent 0 115px, rgba(198, 188, 163, 0.06) 116px, transparent 118px),
+    radial-gradient(ellipse at 50% 35%, rgba(153, 128, 91, 0.2), transparent 52%),
+    linear-gradient(180deg, #25211c, #090909 74%);
+}
+.story-shot--neural {
+  background:
+    repeating-radial-gradient(ellipse at 50% 46%, transparent 0 48px, rgba(171, 67, 57, 0.09) 50px 52px, transparent 54px 82px),
+    radial-gradient(ellipse at 50% 45%, rgba(140, 36, 35, 0.26), transparent 50%),
+    linear-gradient(180deg, #1b1113, #070708 76%);
+  animation-duration: 22s;
+}
+.story-shot--signal {
+  background:
+    repeating-linear-gradient(0deg, rgba(205, 211, 201, 0.035) 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, transparent 0 49.8%, rgba(190, 179, 148, 0.18) 50%, transparent 50.2%),
+    radial-gradient(ellipse at 50% 50%, rgba(171, 151, 110, 0.17), transparent 35%),
+    #090b0d;
+  animation: story-signal-flicker 5.6s steps(2, end) infinite;
+}
+.story-cutscene__scanlines {
+  z-index: 2;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 3px, rgba(0, 0, 0, 0.17) 4px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.22), transparent 18% 82%, rgba(0, 0, 0, 0.22));
+  opacity: 0.54;
+  mix-blend-mode: multiply;
+}
+.story-cutscene__letterbox {
+  z-index: 3;
+  height: clamp(22px, 5.5vh, 64px);
+  background: #020304;
+  box-shadow: 0 0 26px rgba(0, 0, 0, 0.6);
+}
+.story-cutscene__letterbox--top {
+  border-bottom: 1px solid rgba(214, 184, 122, 0.1);
+}
+.story-cutscene__letterbox--bottom {
+  border-top: 1px solid rgba(214, 184, 122, 0.1);
+}
+.story-cutscene__cursor {
+  color: #d6b87a;
+  animation: story-cursor-blink 0.72s steps(2, end) infinite;
+}
+@keyframes story-world-drift {
+  from { transform: scale(1.02) translate3d(-0.35%, 0, 0); }
+  to { transform: scale(1.08) translate3d(0.35%, -0.25%, 0); }
+}
+@keyframes story-shot-drift {
+  from { transform: scale(1.02) translate3d(0.35%, 0.1%, 0); }
+  to { transform: scale(1.1) translate3d(-0.45%, -0.3%, 0); }
+}
+@keyframes story-signal-flicker {
+  0%, 91%, 94%, 100% { opacity: 0.72; }
+  92% { opacity: 0.94; }
+  93% { opacity: 0.58; }
+}
+@keyframes story-cursor-blink {
+  0%, 48% { opacity: 1; }
+  49%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .story-cutscene__world,
+  .story-cutscene__atmosphere,
+  .story-shot--signal,
+  .story-cutscene__cursor {
+    animation: none;
+  }
+}
