@@ -41,7 +41,7 @@ func _run_validation() -> void:
 		for index in range(1, route.size()):
 			var prior: Vector2i = route[index - 1]
 			var current: Vector2i = route[index]
-			_check(failures, prior.manhattan_distance(current) == 1, "Predator route advances through adjacent rooms")
+			_check(failures, absi(prior.x - current.x) + absi(prior.y - current.y) == 1, "Predator route advances through adjacent rooms")
 			var side := "north" if current.y < prior.y else "south" if current.y > prior.y else "east" if current.x > prior.x else "west"
 			_check(failures, World.edge_is_open(prior, side, 94127), "Predator route crosses only a real open doorway")
 
