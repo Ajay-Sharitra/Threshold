@@ -14,6 +14,7 @@ var _master_volume: float = 0.78
 var _resolution_index: int = 0
 var environment_ref: Environment
 var _heartbeat_timer: float = 0.0
+var _fps_refresh_timer: float = 0.0
 const SETTINGS_PATH := "user://threshold_settings.cfg"
 
 func _ready() -> void:
@@ -284,6 +285,10 @@ func _process(delta: float) -> void:
 		hud.set_metrics(player.noise_value, player.stamina, CampaignState.completed_count(), chapter.objectives.size(), player.sanity)
 		hud.set_mission_tracker(chapter, CampaignState.completed_objectives)
 		hud.set_navigation_hint(player.global_transform.basis, player.global_position, world.get_next_objective_target(player.global_position))
+		_fps_refresh_timer -= delta
+		if _fps_refresh_timer <= 0.0:
+			_fps_refresh_timer = 0.25
+			hud.set_performance_metrics(Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 	if Input.is_action_just_pressed("pause"):
 		if _pause_menu_open:
 			_resume_game()
