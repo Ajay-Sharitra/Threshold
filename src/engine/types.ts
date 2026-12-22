@@ -1019,6 +1019,8 @@ export interface InteractableItem {
   portalLookPos?: THREE.Vector3;
   doorKey?: string;
   objectiveId?: string;
+  /** Number of completed steps in a multi-stage campaign objective interaction. */
+  objectiveStep?: number;
   missionNodeId?: string;
   supplyId?: string;
   /** Optional biome association for comfort props whose dialogue dynamically shifts 4:1 into trauma */
