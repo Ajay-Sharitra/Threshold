@@ -203,6 +203,10 @@ func _build_room_dressing(root: Node3D, cell: Vector2i) -> void:
 		pickup.configure("battery" if rng.randf() < 0.62 else "calm")
 		pickup.position = Vector3(rng.randf_range(-5.0, 5.0), 0, rng.randf_range(-3.0, 5.5))
 		root.add_child(pickup)
+	if CampaignData.get_chapter(chapter_index).biome == "mall" and rng.randf() > 0.70:
+		var cart := ShoppingCart.new()
+		cart.position = Vector3(rng.randf_range(-4.5, 4.5), 0.1, rng.randf_range(-4.0, 4.0))
+		root.add_child(cart)
 	# Occasional divider wall creates rooms-within-rooms, while its centre gap remains navigable.
 	if rng.randf() > 0.62:
 		_add_static_box(root, "LowPartition", Vector3(rng.randf_range(-1.0, 1.0), 1.15, rng.randf_range(-2.0, 2.0)), Vector3(5.2, 2.3, 0.22), wall_material)
