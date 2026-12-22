@@ -12,6 +12,8 @@ var _pause_menu_open: bool = false
 var _mouse_sensitivity: float = 0.0021
 var _master_volume: float = 0.78
 var _resolution_index: int = 0
+var environment_ref: Environment
+var _heartbeat_timer: float = 0.0
 const SETTINGS_PATH := "user://threshold_settings.cfg"
 
 func _ready() -> void:
@@ -225,6 +227,7 @@ func _setup_environment() -> void:
 	var world_environment := WorldEnvironment.new()
 	world_environment.name = "BackroomsWorldEnvironment"
 	var environment := Environment.new()
+	environment_ref = environment
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color("1c1d1b")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -263,7 +266,22 @@ func _add_psx_post_process() -> void:
 func _process(_delta: float) -> void:
 	if _game_active and not get_tree().paused and hud:
 		var chapter: Dictionary = CampaignData.get_chapter(CampaignState.current_chapter)
-		hud.set_metrics(player.noise_value, player.stamina, CampaignState.completed_count(), chapter.objectives.size())
+		var predator_distance := player.global_position.distance_to(predator.global_position)
+		if predator.get_state_label() == "CHASE":
+			player.sanity = maxf(0.0, player.sanity - 8.0 * delta)
+		elif predator_distance < 10.0:
+			player.sanity = maxf(0.0, player.sanity - 2.8 * delta)
+		else:
+			player.sanity = minf(100.0, player.sanity + 0.35 * delta)
+		var fear_mix := 1.0 - player.sanity / 100.0
+		if environment_ref:
+			environment_ref.adjustment_saturation = lerpf(0.92, 0.36, fear_mix)
+			environment_ref.adjustment_contrast = lerpf(1.12, 1.42, fear_mix)
+		_heartbeat_timer -= delta
+		if player.sanity < 52.0 and _heartbeat_timer <= 0.0:
+			audio_director.play_sanity_heartbeat(player.global_position)
+			_heartbeat_timer = lerpf(2.8, 0.9, clampf((52.0 - player.sanity) / 52.0, 0.0, 1.0))
+		hud.set_metrics(player.noise_value, player.stamina, CampaignState.completed_count(), chapter.objectives.size(), player.sanity)
 		hud.set_mission_tracker(chapter, CampaignState.completed_objectives)
 		hud.set_navigation_hint(player.global_transform.basis, player.global_position, world.get_next_objective_target(player.global_position))
 	if Input.is_action_just_pressed("pause"):
@@ -278,7 +296,7 @@ func _on_player_noise(source_position: Vector3, loudness: float, _radius: float,
 func _on_stealth_changed(noise: int, stamina: float) -> void:
 	if hud:
 		var chapter: Dictionary = CampaignData.get_chapter(CampaignState.current_chapter)
-		hud.set_metrics(noise, stamina, CampaignState.completed_count(), chapter.objectives.size())
+		hud.set_metrics(noise, stamina, CampaignState.completed_count(), chapter.objectives.size(), player.sanity)
 
 func _on_objective_spawned(objective: ObjectiveController) -> void:
 	objective.interaction_feedback.connect(_on_interaction_feedback)
