@@ -1443,7 +1443,7 @@ export function createMaterialLibrary(
 
     // THRESHOLD PSX conversion: authored library surfaces use flat, matte lighting.
     // Keep base-colour/emissive maps and transparency, but remove modern PBR reflections.
-    const standard = m as THREE.MeshStandardMaterial;
+    const standard = m as unknown as THREE.MeshStandardMaterial;
     if (standard.isMeshStandardMaterial && !standard.transparent) {
       standard.flatShading = true;
 
