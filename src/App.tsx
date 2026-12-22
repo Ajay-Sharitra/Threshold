@@ -105,6 +105,7 @@ function loadPersistedSettings(saveData: PersistentSaveData): EngineSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) {
+      window.localStorage.setItem(SETTINGS_PERFORMANCE_MIGRATION_KEY, '1');
       return {
         ...INITIAL_SETTINGS,
         menuBackdrop: resolveMenuBackdropForProgress('auto', saveData),
