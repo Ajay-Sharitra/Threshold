@@ -10,3 +10,7 @@ coverage/
 release/
 server.js
 package-lock.json
+
+# Godot editor/import cache
+.godot/
+*.translation
