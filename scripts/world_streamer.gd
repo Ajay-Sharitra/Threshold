@@ -10,6 +10,7 @@ const ROOM_HEIGHT: float = 4.4
 const STREAM_BUILD_BUDGET: int = 1
 
 var player_ref: Node3D
+var campaign_state: Node
 var chapter_index: int = 0
 var world_seed: int = 94127
 var center_cell: Vector2i = Vector2i(999999, 999999)
@@ -34,8 +35,9 @@ const BIOME_PALETTES: Dictionary = {
 func _ready() -> void:
 	_create_materials()
 
-func configure(player: Node3D, chapter: int, seed_value: int = 94127) -> void:
+func configure(player: Node3D, chapter: int, seed_value: int = 94127, state: Node = null) -> void:
 	player_ref = player
+	campaign_state = state
 	chapter_index = clampi(chapter, 0, CampaignData.CHAPTERS.size() - 1)
 	world_seed = seed_value + chapter_index * 7919
 	_create_materials()
@@ -105,7 +107,7 @@ func _build_cell(cell: Vector2i) -> void:
 	_build_walls(root, cell)
 	_build_room_dressing(root, cell)
 	_build_light(root)
-	if CampaignState.current_chapter < CampaignData.CHAPTERS.size():
+	if chapter_index < CampaignData.CHAPTERS.size():
 		_build_campaign_landmarks(root, cell)
 
 func _build_walls(root: Node3D, cell: Vector2i) -> void:
@@ -239,7 +241,7 @@ func _build_campaign_landmarks(root: Node3D, cell: Vector2i) -> void:
 	for slot in chapter.objectives:
 		if slot.cell == cell:
 			var objective := ObjectiveController.new()
-			objective.configure(String(slot.id), String(slot.mechanic), String(slot.wing))
+			objective.configure(String(slot.id), String(slot.mechanic), String(slot.wing), true, campaign_state)
 			objective.position = Vector3(-6.35 if cell.x <= 0 else 6.35, 0, -5.4)
 			objective.objective_prompt_changed.connect(_on_objective_prompt)
 			objective.interaction_feedback.connect(_on_interaction_feedback)
@@ -249,7 +251,7 @@ func _build_campaign_landmarks(root: Node3D, cell: Vector2i) -> void:
 	var exit_cell: Vector2i = chapter.exit_cell
 	if cell == exit_cell:
 		var gate := ExitGate.new()
-		gate.configure(String(chapter.exit_name), chapter_index)
+		gate.configure(String(chapter.exit_name), chapter_index, campaign_state)
 		gate.position = Vector3(0, 0, -7.2)
 		gate.chapter_exit_requested.connect(_on_exit_requested)
 		root.add_child(gate)
