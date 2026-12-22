@@ -2,8 +2,8 @@
  * THRESHOLD — Native Hardware-Accelerated Windows Desktop (.EXE) Shell
  *
  * Performance & 60 FPS Graphics Architecture:
- * - Forces hardware GPU rasterization, zero-copy texture uploads, and ignores software GPU blocklists
- *   so Three.js ACES Filmic PBR lighting & shadows stay locked at a silky 60 FPS without reducing visuals.
+ * - Enables hardware GPU rasterization and zero-copy texture uploads for the PSX low-resolution
+ *   framebuffer, point-sampled textures, palette quantization and projected-vertex snapping.
  * - Provides an opt-in native Folder Dialog (`threshold:pick-memory-folder`) that reads ONLY the folder
  *   explicitly chosen by the player (never covertly scans C:\ or system drives), streaming local
  *   image/audio/text artifacts directly to RAM with zero external uploads.
