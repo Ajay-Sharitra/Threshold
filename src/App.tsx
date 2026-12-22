@@ -56,6 +56,7 @@ import { MissionBriefingModal } from './components/MissionBriefingModal';
 import { SectorLoadingOverlay } from './components/SectorLoadingOverlay';
 
 const SETTINGS_STORAGE_KEY = 'threshold_settings_v1';
+const SETTINGS_PERFORMANCE_MIGRATION_KEY = 'threshold_stable_frame_pacing_v1';
 
 export interface DesktopZipStatus {
   ready: boolean;
@@ -111,8 +112,28 @@ function loadPersistedSettings(saveData: PersistentSaveData): EngineSettings {
     }
     const parsed = JSON.parse(raw) as Partial<EngineSettings>;
     const normalized = normalizeSettings(parsed, INITIAL_SETTINGS);
+    const hasAppliedFramePacingMigration =
+      window.localStorage.getItem(SETTINGS_PERFORMANCE_MIGRATION_KEY) === '1';
+
+    // One-time migration for installations that carry the old high-cost defaults.
+    // Preserve the user's audio, controls, camera and accessibility choices.
+    const stableSettings: EngineSettings = hasAppliedFramePacingMigration
+      ? normalized
+      : {
+          ...normalized,
+          graphicsQuality: 'medium',
+          renderScalePct: 90,
+          shadowsEnabled: false,
+          adaptiveDrs: true,
+        };
+
+    if (!hasAppliedFramePacingMigration) {
+      window.localStorage.setItem(SETTINGS_PERFORMANCE_MIGRATION_KEY, '1');
+      persistSettings(stableSettings);
+    }
+
     return {
-      ...normalized,
+      ...stableSettings,
       autoWalk: false,
       menuBackdrop: resolveMenuBackdropForProgress(parsed.menuBackdrop, saveData),
     };
