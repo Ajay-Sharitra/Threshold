@@ -42,6 +42,9 @@ jobs:
       - name: Windows high-performance GPU preference validation
         run: npm run validate:gpu-preference
 
+      - name: Jolt Physics WASM runtime validation
+        run: npm run validate:jolt
+
       - name: TypeScript validation
         run: npm run lint
 
