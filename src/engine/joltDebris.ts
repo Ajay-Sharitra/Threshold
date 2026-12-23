@@ -73,8 +73,8 @@ export class JoltDebrisSimulation {
       return;
     }
 
-    const cellX = Math.floor(playerPos.x / 8);
-    const cellZ = Math.floor(playerPos.z / 8);
+    const cellX = Math.round(playerPos.x / 8);
+    const cellZ = Math.round(playerPos.z / 8);
     if (
       cellX !== this.activeCellX ||
       cellZ !== this.activeCellZ ||
