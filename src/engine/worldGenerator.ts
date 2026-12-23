@@ -209,6 +209,129 @@ export interface CellRecord {
   qualityScore?: RoomSpatialQualityScore;
 }
 
+/**
+ * Small, seeded story props make generated rooms look occupied rather than like
+ * clean architectural blockouts. All meshes reuse the world geometry cache and
+ * per-cell materials are released with the cell.
+ */
+function attachAmbientSetDressing(
+  group: THREE.Group,
+  geo: PropGeometryCache,
+  rng: SeededRandom,
+  ceilingHeight: number,
+  disposableMaterials: THREE.Material[],
+  corrupted: boolean,
+): void {
+  if (!rng.chance(corrupted ? 0.92 : 0.72)) return;
+
+  const timber = new THREE.MeshStandardMaterial({
+    color: corrupted ? 0x30231e : 0x594737,
+    roughness: 0.96,
+    metalness: 0.02,
+  });
+  const rubber = new THREE.MeshStandardMaterial({
+    color: 0x17191b,
+    roughness: 0.92,
+    metalness: 0.08,
+  });
+  const paper = new THREE.MeshStandardMaterial({
+    color: corrupted ? 0x9a8170 : 0xb6ad92,
+    roughness: 0.98,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  const wet = new THREE.MeshStandardMaterial({
+    color: 0x263a3b,
+    roughness: 0.22,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide,
+  });
+  const rust = new THREE.MeshStandardMaterial({
+    color: corrupted ? 0x51231e : 0x48443d,
+    roughness: 0.8,
+    metalness: 0.22,
+  });
+  disposableMaterials.push(timber, rubber, paper, wet, rust);
+
+  const sideX = rng.chance(0.5) ? -1 : 1;
+  const sideZ = rng.chance(0.5) ? -1 : 1;
+  const anchorX = sideX * rng.range(2.45, 3.25);
+  const anchorZ = sideZ * rng.range(2.35, 3.2);
+
+  // A crushed delivery crate with broken corner braces and a torn shipping label.
+  const crate = new THREE.Group();
+  const crateBody = new THREE.Mesh(geo.box, timber);
+  crateBody.scale.set(0.76, 0.48, 0.62);
+  crateBody.position.y = 0.25;
+  crateBody.castShadow = true;
+  crate.add(crateBody);
+  for (const x of [-0.24, 0.24]) {
+    const slat = new THREE.Mesh(geo.box, rust);
+    slat.scale.set(0.055, 0.51, 0.64);
+    slat.position.set(x, 0.25, 0);
+    crate.add(slat);
+  }
+  const label = new THREE.Mesh(geo.plane, paper);
+  label.scale.set(0.27, 0.16, 1);
+  label.position.set(0.08, 0.27, 0.315);
+  crate.add(label);
+  crate.position.set(anchorX, 0, anchorZ);
+  crate.rotation.y = rng.range(-0.34, 0.34);
+  group.add(crate);
+
+  // A discarded clipboard and paper slips, slightly offset rather than tiled.
+  for (let i = 0; i < 3; i++) {
+    const sheet = new THREE.Mesh(geo.plane, paper);
+    sheet.rotation.x = -Math.PI * 0.5;
+    sheet.rotation.z = rng.range(-0.65, 0.65);
+    sheet.scale.set(rng.range(0.22, 0.36), rng.range(0.16, 0.27), 1);
+    sheet.position.set(
+      anchorX - sideX * rng.range(0.25, 0.85),
+      0.022 + i * 0.001,
+      anchorZ + sideZ * rng.range(0.2, 0.65),
+    );
+    group.add(sheet);
+  }
+
+  // Electrical cable loop and a detached metal conduit section.
+  const cableCoil = new THREE.Mesh(geo.torus, rubber);
+  cableCoil.rotation.x = Math.PI * 0.5;
+  cableCoil.rotation.z = rng.range(-0.18, 0.18);
+  cableCoil.scale.set(0.52, 0.52, 0.7);
+  cableCoil.position.set(anchorX - sideX * 0.75, 0.075, anchorZ);
+  group.add(cableCoil);
+
+  const conduit = new THREE.Mesh(geo.cyl8, rust);
+  conduit.rotation.x = Math.PI * 0.5;
+  conduit.rotation.z = rng.range(-0.12, 0.12);
+  conduit.scale.set(0.065, 1.15, 0.065);
+  conduit.position.set(anchorX, 0.08, anchorZ - sideZ * 0.72);
+  conduit.castShadow = true;
+  group.add(conduit);
+
+  // Shallow contaminated puddle with a broken reflection, not a large walk-blocking hazard.
+  if (rng.chance(0.65)) {
+    const puddle = new THREE.Mesh(geo.plane, wet);
+    puddle.rotation.x = -Math.PI * 0.5;
+    puddle.rotation.z = rng.range(-0.5, 0.5);
+    puddle.scale.set(rng.range(0.45, 0.9), rng.range(0.24, 0.5), 1);
+    puddle.position.set(-anchorX * 0.54, 0.014, -anchorZ * 0.48);
+    group.add(puddle);
+  }
+
+  // One damaged ceiling panel hangs low enough to catch the flashlight beam.
+  if (rng.chance(0.38)) {
+    const panel = new THREE.Mesh(geo.box, rust);
+    panel.scale.set(0.92, 0.075, 0.58);
+    panel.position.set(-sideX * 2.15, Math.max(ceilingHeight - 0.22, 2.25), sideZ * 2.45);
+    panel.rotation.set(rng.range(-0.22, 0.22), rng.range(-0.3, 0.3), rng.range(-0.18, 0.18));
+    panel.castShadow = true;
+    group.add(panel);
+  }
+}
+
 function createVolumetricShaftMaterial(colorHex: number, opacity: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -4990,6 +5113,10 @@ export class InfiniteLiminalWorld {
         upperFloors,
         disposableMaterials,
       );
+    }
+
+    if (!isTransitionTunnel) {
+      attachAmbientSetDressing(group, this.geo, rng, height, disposableMaterials, corrupted);
     }
 
     return {
