@@ -60,6 +60,7 @@ import {
   refreshMissionActiveStates,
 } from './missionGenerator';
 import { getFloorSurfaceForBiome, RigidBodyState } from './physicsWorld';
+import { JoltDebrisSimulation } from './joltDebris';
 import { SectorBlueprint } from './sectorBlueprint';
 import { PlayerPushArmsRig, ShoppingCartController } from './shoppingCartSystem';
 import { applyPSXObject3D, createMaterialLibrary, MaterialLibrary, setPSXRenderResolution } from './textures';
@@ -249,6 +250,7 @@ export class LiminalEngine {
 
   private readonly mats: MaterialLibrary;
   private readonly world: InfiniteLiminalWorld;
+  private readonly joltDebris: JoltDebrisSimulation;
   private readonly lighting: AtmosphericLightingRig;
   private readonly audio: LiminalSpatialAudio;
   private readonly anomalies: AnomalyDirector;
@@ -441,6 +443,7 @@ export class LiminalEngine {
     this.world.biomePreference = initialSettings.biomePreference;
     this.scene.add(this.world.root);
     this.world.updateAround(this.playerPos, true);
+    this.joltDebris = new JoltDebrisSimulation(this.world.root);
 
     this.lighting = new AtmosphericLightingRig(this.scene, this.renderer, this.isSoftwareGl);
     this.audio = new LiminalSpatialAudio();
@@ -4193,6 +4196,9 @@ export class LiminalEngine {
             this.world,
             this.audio,
           );
+          // Jolt owns a bounded set of ambient loose debris; player/carts remain
+          // on the existing world solver to avoid double-integrating any body.
+          this.joltDebris.update(dt, this.playerPos, this.footY);
 
           // Autonomous Gemini 4 Hydrogen Director & On-The-Go Level Synthesizer Loop
           if (this.anomalies.godMode || this.anomalies.aiPhase >= 1) {
@@ -4774,6 +4780,7 @@ export class LiminalEngine {
 
     this.clearDeployedFlares();
     this.pushArms.dispose();
+    this.joltDebris.dispose();
     this.anomalies.dispose();
     this.lighting.dispose();
     this.world.dispose();

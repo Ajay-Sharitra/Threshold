@@ -1048,6 +1048,31 @@ export function buildPursuerEntity(mats: MaterialLibrary, geo: PropGeometryCache
     lens.position.z = 0.004;
     goggle.add(lens);
 
+    // A dim ember-like iris buried behind the smoked lens. It catches the
+    // flashlight in close encounters without turning the creature into a neon prop.
+    const eyeEmberMat = new THREE.MeshBasicMaterial({
+      color: 0x641014,
+      transparent: true,
+      opacity: 0.82,
+      toneMapped: false,
+    });
+    const eyePinMat = new THREE.MeshBasicMaterial({
+      color: 0xd17a66,
+      toneMapped: false,
+    });
+    const ember = new THREE.Mesh(geo.sphere, eyeEmberMat);
+    ember.scale.set(0.026, 0.026, 0.012);
+    ember.position.set(side * -0.012, -0.006, 0.039);
+    goggle.add(ember);
+    const pin = new THREE.Mesh(geo.sphere, eyePinMat);
+    pin.scale.set(0.008, 0.008, 0.004);
+    pin.position.set(side * -0.02, 0.025, 0.047);
+    goggle.add(pin);
+    const eyeGlows = group.userData.eyeGlows as THREE.Mesh[] | undefined;
+    group.userData.eyeGlows = [...(eyeGlows ?? []), ember];
+    const disposableMats = group.userData.disposableMats as THREE.Material[] | undefined;
+    group.userData.disposableMats = [...(disposableMats ?? []), eyeEmberMat, eyePinMat];
+
     headPivot.add(goggle);
   }
 
@@ -1063,6 +1088,16 @@ export function buildPursuerEntity(mats: MaterialLibrary, geo: PropGeometryCache
   nozzleTip.position.set(0, -0.165, 0.22);
   nozzleTip.rotation.x = 0.14;
   headPivot.add(nozzleTip);
+
+  // Three recessed respirator vents make the face read as a fabricated mask,
+  // rather than a smooth generic cone.
+  for (let i = -1; i <= 1; i++) {
+    const vent = new THREE.Mesh(geo.cyl8, mats.darkSteel);
+    vent.scale.set(0.012, 0.042, 0.012);
+    vent.position.set(i * 0.027, -0.155, 0.266);
+    vent.rotation.z = Math.PI * 0.5;
+    headPivot.add(vent);
+  }
 
   torsoPivot.add(headPivot);
 

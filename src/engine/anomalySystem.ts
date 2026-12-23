@@ -212,6 +212,12 @@ export class AnomalyDirector {
   // The Reference Gas-Mask Restraint Predator Entity + God-Mode Mirror Stalker Doppelganger
   private readonly stalker: THREE.Group;
   private readonly mirrorStalker: THREE.Group;
+  private readonly jumpscareStalker: THREE.Group;
+  private readonly jumpscareLight: THREE.PointLight;
+  private readonly jumpscareAnchor = new THREE.Vector3();
+  private jumpscareStartedAt = 0;
+  private nextJumpscareAt = 48;
+  private jumpscareCount = 0;
 
   // Environmental Anomaly Props
   private readonly beaconGroup: THREE.Group;
@@ -303,6 +309,8 @@ export class AnomalyDirector {
     scene.add(this.stalker);
     const pGeos = this.stalker.userData.disposableGeos as THREE.BufferGeometry[] | undefined;
     if (pGeos) this.extraGeo.push(...pGeos);
+    const pMats = this.stalker.userData.disposableMats as THREE.Material[] | undefined;
+    if (pMats) this.extraMat.push(...pMats);
 
     // 2. Overhead Industrial Alarm Beacons
     this.beaconGroup = new THREE.Group();
@@ -338,6 +346,22 @@ export class AnomalyDirector {
     this.mirrorStalker.scale.set(0.92, 1.18, 0.92);
     this.mirrorStalker.visible = false;
     scene.add(this.mirrorStalker);
+    const mirrorGeos = this.mirrorStalker.userData.disposableGeos as THREE.BufferGeometry[] | undefined;
+    if (mirrorGeos) this.extraGeo.push(...mirrorGeos);
+    const mirrorMats = this.mirrorStalker.userData.disposableMats as THREE.Material[] | undefined;
+    if (mirrorMats) this.extraMat.push(...mirrorMats);
+
+    // A separate apparition rig allows brief close-range scares without hijacking
+    // the Predator's distant stalking/navigation state machine.
+    this.jumpscareStalker = buildPursuerEntity(mats, this.geo);
+    this.jumpscareStalker.visible = false;
+    scene.add(this.jumpscareStalker);
+    const scareGeos = this.jumpscareStalker.userData.disposableGeos as THREE.BufferGeometry[] | undefined;
+    if (scareGeos) this.extraGeo.push(...scareGeos);
+    const scareMats = this.jumpscareStalker.userData.disposableMats as THREE.Material[] | undefined;
+    if (scareMats) this.extraMat.push(...scareMats);
+    this.jumpscareLight = new THREE.PointLight(0xffb8a0, 0, 5.2, 2.0);
+    scene.add(this.jumpscareLight);
 
     // 7. 3D Memory Artifact Wall Projection Frame (projects opted-in user photos, text excerpts & file evidence!)
     this.memoryFrameGroup = new THREE.Group();
@@ -1293,6 +1317,128 @@ export class AnomalyDirector {
     return this.active;
   }
 
+  /**
+   * Short, authored close-range apparition: the creature flashes into the
+   * flashlight cone, lunges once, then disappears. It is intentionally gated
+   * by dread/AI phase and a long cooldown so the scare remains surprising.
+   */
+  private updateJumpscare(
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    footY: number,
+    cameraForward: THREE.Vector3,
+    world: InfiniteLiminalWorld,
+    audio: LiminalSpatialAudio,
+  ): void {
+    if (this.jumpscareStalker.visible) {
+      const age = elapsed - this.jumpscareStartedAt;
+      if (age >= 0.72) {
+        this.jumpscareStalker.visible = false;
+        this.jumpscareStalker.scale.setScalar(1);
+        this.jumpscareLight.intensity = 0;
+        this.nextJumpscareAt = elapsed + 39 + Math.random() * 18;
+        return;
+      }
+
+      const reveal = THREE.MathUtils.clamp(age / 0.095, 0, 1);
+      const fade = age < 0.38 ? 1 : THREE.MathUtils.clamp((0.72 - age) / 0.34, 0, 1);
+      const scale = (0.08 + reveal * 1.12) * fade;
+      this.jumpscareStalker.scale.setScalar(scale);
+      this.jumpscareStalker.position.copy(this.jumpscareAnchor);
+      this.jumpscareStalker.position.y = footY;
+      this.jumpscareStalker.position.x += Math.sin(age * 37) * 0.035;
+      this.jumpscareStalker.rotation.z = Math.sin(age * 31) * 0.028;
+      const headPivot = this.jumpscareStalker.userData.headPivot as THREE.Group | undefined;
+      if (headPivot) headPivot.rotation.z = -0.1 + Math.sin(age * 46) * 0.12;
+
+      this.jumpscareLight.position.set(
+        this.jumpscareAnchor.x,
+        footY + 1.35,
+        this.jumpscareAnchor.z,
+      );
+      this.jumpscareLight.intensity =
+        age < 0.09 ? 26 : age < 0.34 ? 12 : 12 * fade;
+      if (age < 0.19) {
+        this.cameraShake = Math.max(this.cameraShake, 0.2 * (1 - age / 0.19));
+      }
+      return;
+    }
+
+    if (
+      elapsed < this.nextJumpscareAt ||
+      this.aiPhase < 1 ||
+      this.dread01 < 0.4 ||
+      this.entityState !== 'hidden' ||
+      this.stalker.visible ||
+      this.mirrorStalker.visible ||
+      this.active
+    ) {
+      return;
+    }
+
+    const forwardX = cameraForward.x;
+    const forwardZ = cameraForward.z;
+    const forwardLength = Math.hypot(forwardX, forwardZ);
+    if (forwardLength < 0.1) return;
+
+    const fx = forwardX / forwardLength;
+    const fz = forwardZ / forwardLength;
+    const rightX = -fz;
+    const rightZ = fx;
+    const side = this.jumpscareCount % 2 === 0 ? 1 : -1;
+    const offsets = [0.18 * side, -0.22 * side, 0.48 * side, -0.48 * side];
+    let found = false;
+
+    for (const offset of offsets) {
+      const targetX = playerPos.x + fx * 2.65 + rightX * offset;
+      const targetZ = playerPos.z + fz * 2.65 + rightZ * offset;
+      const targetFloor = world.getFloorHeightAt(targetX, targetZ, footY);
+      _probe.set(targetX, targetFloor, targetZ);
+      world.resolveCollision(_probe, targetFloor, 0.38);
+      const dist = Math.hypot(_probe.x - playerPos.x, _probe.z - playerPos.z);
+      if (dist < 1.65 || dist > 3.8) continue;
+      if (!world.hasLineOfSight(_probe.x, _probe.z, playerPos.x, playerPos.z, targetFloor)) continue;
+      this.jumpscareAnchor.copy(_probe);
+      found = true;
+      break;
+    }
+
+    if (!found) {
+      // Avoid retrying every rendered frame when the player is facing a blocked wall.
+      this.nextJumpscareAt = elapsed + 2.5;
+      return;
+    }
+
+    this.jumpscareStalker.position.copy(this.jumpscareAnchor);
+    this.jumpscareStalker.lookAt(playerPos.x, footY + 1.28, playerPos.z);
+    this.jumpscareStalker.visible = true;
+    this.jumpscareStalker.scale.setScalar(0.08);
+    this.jumpscareStartedAt = elapsed;
+    this.jumpscareCount++;
+    this.jumpscareLight.position.set(
+      this.jumpscareAnchor.x,
+      footY + 1.35,
+      this.jumpscareAnchor.z,
+    );
+    this.jumpscareLight.intensity = 26;
+    this.glitchPulse = Math.max(this.glitchPulse, 0.64);
+    this.fracturePulse = Math.max(this.fracturePulse, 0.32);
+    this.cameraShake = Math.max(this.cameraShake, 0.22);
+    audio.playPhantomAttackFeint(playerPos, cameraForward);
+    this.onStalkerNotice?.('IT IS RIGHT THERE.', true);
+    this.pushThought(
+      elapsed,
+      'stalker',
+      'Close-range apparition',
+      `A full-scale Predator manifestation appeared at ${Math.hypot(
+        this.jumpscareAnchor.x - playerPos.x,
+        this.jumpscareAnchor.z - playerPos.z,
+      ).toFixed(1)}m before dissolving.`,
+      Math.round(this.jumpscareAnchor.x / CELL_SIZE),
+      Math.round(this.jumpscareAnchor.z / CELL_SIZE),
+    );
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -1514,6 +1660,7 @@ export class AnomalyDirector {
 
     // 1. Always run the subtle Wolf-Predator AI (>= 10m watch, approach-flee, LOS-break vanish, phantom feints)
     this.updateStalkerAI(dt, elapsed, playerPos, footY, cameraForward, biome, world, audio);
+    this.updateJumpscare(elapsed, playerPos, footY, cameraForward, world, audio);
 
     // 1a. Live Trail & Enemy Target Tracking for the AI Mind Visualizer
     this.trailSampleTimer += dt;
@@ -3390,6 +3537,8 @@ export class AnomalyDirector {
   }
 
   public dispose(): void {
+    this.jumpscareStalker.removeFromParent();
+    this.jumpscareLight.removeFromParent();
     this.voice.dispose();
     this.brain.saveMemory();
     this.neuralNet.saveWeights();
