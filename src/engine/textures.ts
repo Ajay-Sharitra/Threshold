@@ -1330,12 +1330,38 @@ function genMonsterTextures(aniso: number, textures: THREE.Texture[]) {
     shCtx.fillStyle = hg;
     shCtx.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  // Stitch seams & leather wear grain
-  sCtx.strokeStyle = 'rgba(15,10,6,0.55)';
+  // Stitch seams, rubbed folds, repair patches and long abrasion marks.
+  sCtx.strokeStyle = 'rgba(15,10,6,0.7)';
   sCtx.lineWidth = 2;
   for (let y = 32; y < size; y += 64) {
     sCtx.beginPath(); sCtx.moveTo(0, y); sCtx.lineTo(size, y); sCtx.stroke();
   }
+  sCtx.setLineDash([3, 5]);
+  sCtx.strokeStyle = 'rgba(171,137,99,0.62)';
+  sCtx.lineWidth = 1.25;
+  for (const x of [28, 91, 168, 228]) {
+    sCtx.beginPath(); sCtx.moveTo(x, 18); sCtx.lineTo(x + rng.range(-5, 5), 238); sCtx.stroke();
+  }
+  sCtx.setLineDash([]);
+  for (let i = 0; i < 42; i++) {
+    const x = rng.range(8, size - 8);
+    const y = rng.range(8, size - 8);
+    const length = rng.range(5, 26);
+    sCtx.strokeStyle = rng.chance(0.5)
+      ? 'rgba(8,6,5,0.62)'
+      : 'rgba(126,91,64,0.44)';
+    sCtx.lineWidth = rng.range(0.7, 2.1);
+    sCtx.beginPath();
+    sCtx.moveTo(x, y);
+    sCtx.lineTo(x + rng.range(-4, 4), y + length);
+    sCtx.stroke();
+  }
+  // Old stitched-on repair patch and salt-stained seams.
+  sCtx.fillStyle = 'rgba(11,8,7,0.42)';
+  sCtx.fillRect(174, 62, 48, 34);
+  sCtx.strokeStyle = 'rgba(151,119,84,0.5)';
+  sCtx.lineWidth = 1;
+  sCtx.strokeRect(176, 64, 44, 30);
 
   // 2. Lumpy weathered gray-taupe organic leather gas-mask hood
   const [cHood, hCtx] = createCanvas(size);
@@ -1361,6 +1387,42 @@ function genMonsterTextures(aniso: number, textures: THREE.Texture[]) {
     hhCtx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
+  // Old surgical seam scars and coarse hand stitching across the hood.
+  hCtx.strokeStyle = 'rgba(24,20,18,0.7)';
+  hCtx.lineWidth = 2.2;
+  hCtx.beginPath();
+  hCtx.moveTo(36, 18);
+  hCtx.bezierCurveTo(71, 70, 61, 142, 34, 232);
+  hCtx.stroke();
+  hCtx.beginPath();
+  hCtx.moveTo(208, 24);
+  hCtx.bezierCurveTo(176, 78, 198, 148, 224, 238);
+  hCtx.stroke();
+  hCtx.setLineDash([2, 5]);
+  hCtx.strokeStyle = 'rgba(186,160,131,0.58)';
+  hCtx.lineWidth = 1.4;
+  hCtx.beginPath();
+  hCtx.moveTo(40, 24);
+  hCtx.bezierCurveTo(77, 78, 66, 145, 39, 226);
+  hCtx.stroke();
+  hCtx.beginPath();
+  hCtx.moveTo(204, 30);
+  hCtx.bezierCurveTo(178, 82, 197, 148, 219, 229);
+  hCtx.stroke();
+  hCtx.setLineDash([]);
+  for (let i = 0; i < 34; i++) {
+    const x = rng.range(12, size - 12);
+    const y = rng.range(12, size - 12);
+    hCtx.strokeStyle = rng.chance(0.55)
+      ? 'rgba(18,14,12,0.5)'
+      : 'rgba(145,121,96,0.32)';
+    hCtx.lineWidth = rng.range(1, 2.4);
+    hCtx.beginPath();
+    hCtx.moveTo(x, y);
+    hCtx.lineTo(x + rng.range(-7, 7), y + rng.range(4, 18));
+    hCtx.stroke();
+  }
+
   // 3. Mottled rusted oxidized steel restraint band
   const [cRust, rCtx] = createCanvas(size);
   const [cRustH, rhCtx] = createCanvas(size);
@@ -1377,6 +1439,21 @@ function genMonsterTextures(aniso: number, textures: THREE.Texture[]) {
     g.addColorStop(1, 'rgba(0,0,0,0)');
     rCtx.fillStyle = g;
     rCtx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // Oxide pitting, dried streaks and bright chipped edges around the restraint steel.
+  for (let i = 0; i < 58; i++) {
+    const x = rng.range(0, size);
+    const y = rng.range(0, size);
+    const streak = rng.range(8, 54);
+    rCtx.strokeStyle = rng.chance(0.55)
+      ? 'rgba(35,17,11,0.45)'
+      : 'rgba(178,111,67,0.32)';
+    rCtx.lineWidth = rng.range(1, 4);
+    rCtx.beginPath();
+    rCtx.moveTo(x, y);
+    rCtx.lineTo(x + rng.range(-3, 3), y + streak);
+    rCtx.stroke();
   }
 
   // 4. Corrugated black rubber breathing hose normal map
