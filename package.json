@@ -20,7 +20,8 @@
     "package:win": "electron-builder --win --x64 --config electron-builder.json --publish never",
     "validate:story": "tsx src/engine/storyCampaignValidationTest.ts",
     "validate:frame-budget": "tsx src/engine/runtimeBudgetValidationTest.ts",
-    "validate:gpu-preference": "node electron/gpu-preference-validation.cjs"
+    "validate:gpu-preference": "node electron/gpu-preference-validation.cjs",
+    "validate:jolt": "node scripts/validate-jolt-physics.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -34,6 +35,7 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "three": "^0.187.0",
+    "jolt-physics": "^1.1.2",
     "vite": "^8.3.0"
   },
   "devDependencies": {
