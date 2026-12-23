@@ -12,6 +12,7 @@ const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const { ensureHighPerformanceGpuPreference } = require('./gpu-preference.cjs');
 
 const SMOKE_TEST = process.argv.includes('--threshold-smoke-test');
 
@@ -21,6 +22,11 @@ app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-webgl');
 app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
+// Use Chromium's Direct3D 11 ANGLE backend on Windows. Windows' per-app High
+// performance preference below selects the discrete adapter (normally NVIDIA).
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('use-angle', 'd3d11');
+}
 
 const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac']);
@@ -322,6 +328,25 @@ ipcMain.handle('threshold:pick-memory-folder', async () => {
 });
 
 app.whenReady().then(() => {
+  // Windows chooses hybrid-graphics adapters from the per-executable preference
+  // at process launch. Register High performance once, then relaunch before
+  // creating Chromium's GPU process so the NVIDIA adapter is selected.
+  const gpuRelaunchFlag = '--threshold-gpu-preference-relaunch';
+  if (process.platform === 'win32' && app.isPackaged && !SMOKE_TEST && !process.argv.includes(gpuRelaunchFlag)) {
+    const gpuPreference = ensureHighPerformanceGpuPreference(process.execPath);
+    if (gpuPreference.applied && gpuPreference.changed) {
+      console.info('[THRESHOLD GPU] High-performance GPU preference registered. Restarting once to apply it.');
+      app.relaunch({ args: [...process.argv.slice(1), gpuRelaunchFlag] });
+      app.exit(0);
+      return;
+    }
+    if (!gpuPreference.applied) {
+      console.warn('[THRESHOLD GPU] Could not register Windows high-performance GPU preference:', gpuPreference.error);
+    } else {
+      console.info('[THRESHOLD GPU] Windows high-performance GPU preference already active.');
+    }
+  }
+
   void createWindow().catch((error) => {
     console.error('[THRESHOLD] Window startup failed:', error);
     if (SMOKE_TEST) app.exit(1);
