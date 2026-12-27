@@ -581,13 +581,9 @@ export class LiminalEngine {
   }
 
   private computePSXComposerPixelRatio(): number {
-    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
-    // Render the full scene at the active display resolution; only the optional
-    // surveillance feed remains deliberately low-resolution.
-    const drsRatio = this.maxRenderScale > 0.001
-      ? THREE.MathUtils.clamp(this.currentRenderScale / this.maxRenderScale, 0.55, 1.0)
-      : 1.0;
-    return THREE.MathUtils.clamp(drsRatio, 0.55, 1.0);
+    // Match the composer's target resolution to the renderer's actual DPR/DRS scale.
+    // The low-resolution treatment is isolated to the surveillance monitor feed.
+    return THREE.MathUtils.clamp(this.currentRenderScale, 0.5, 2.0);
   }
 
   /**
@@ -3100,8 +3096,6 @@ export class LiminalEngine {
     if (this.disposed) return;
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
-    setPSXRenderResolution(width, height);
-
     this.camera.aspect = width / Math.max(1, height);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
@@ -3111,11 +3105,6 @@ export class LiminalEngine {
     }
     if (this.vhsPass) {
       this.vhsPass.uniforms.uResolution.value.set(width, height);
-      const psxPixelHeight = 240;
-      const psxPixelWidth = Math.max(
-        160,
-        Math.round(psxPixelHeight * (width / Math.max(1, height))),
-      );
       this.vhsPass.uniforms.uPixelResolution.value.set(width, height);
     }
     this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
