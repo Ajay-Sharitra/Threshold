@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   AiMindTelemetry,
   AiOverrideCommand,
@@ -63,7 +65,7 @@ import { getFloorSurfaceForBiome, RigidBodyState } from './physicsWorld';
 import { JoltDebrisSimulation } from './joltDebris';
 import { SectorBlueprint } from './sectorBlueprint';
 import { PlayerPushArmsRig, ShoppingCartController } from './shoppingCartSystem';
-import { applyPSXObject3D, createMaterialLibrary, MaterialLibrary, setPSXRenderResolution } from './textures';
+import { createMaterialLibrary, MaterialLibrary } from './textures';
 import { CELL_SIZE, InfiniteLiminalWorld } from './worldGenerator';
 import { AtmosphericLightingRig } from './lighting';
 import { VhsCamcorderShader } from './vhsShader';
@@ -377,7 +379,7 @@ export class LiminalEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    // PSX presentation uses a restrained palette quantizer, not modern filmic tonemapping.
+    // Full-resolution cinematic rendering; the final shader applies an ACES-fitted filmic curve.
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     // Cap DPR at 1.4x with adaptive DRS so high-DPI displays & desktop GPUs stay locked at 60 FPS!
@@ -403,7 +405,6 @@ export class LiminalEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    setPSXRenderResolution(width, height);
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, width / Math.max(1, height), 0.12, 95);
     this.camera.position.copy(this.playerPos);
     this.camera.add(this.pushArms.root);
@@ -451,9 +452,6 @@ export class LiminalEngine {
     this.audio.setVolume(initialSettings.audioVolume);
 
     this.anomalies = new AnomalyDirector(this.scene, this.mats);
-    // Hook the live scene graph once. All future chunks, props, anomaly meshes,
-    // cart cargo and lighting objects are converted as they are attached.
-    applyPSXObject3D(this.scene);
     this.anomalies.voice.setEnabled(initialSettings.audioEnabled);
     this.anomalies.voice.setVolume(initialSettings.audioVolume);
     this.anomalies.voice.onWhisperAudioBed = (earSide, dur, harsh) => {
@@ -542,17 +540,21 @@ export class LiminalEngine {
       this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
 
+      const ssaoPass = new SSAOPass(this.scene, this.camera, width, height);
+      ssaoPass.kernelRadius = this.isSoftwareGl ? 5 : 10;
+      ssaoPass.minDistance = 0.004;
+      ssaoPass.maxDistance = 0.16;
+      this.composer.addPass(ssaoPass);
+
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.34, 0.9);
+      this.composer.addPass(bloomPass);
+
       this.vhsPass = new ShaderPass(VhsCamcorderShader);
       this.vhsPass.uniforms.uIntensity.value = presetToIntensity(initialSettings.vhsPreset);
       this.vhsPass.uniforms.uResolution.value.set(width, height);
-      const psxPixelHeight = 240;
-      const psxPixelWidth = Math.max(
-        160,
-        Math.round(psxPixelHeight * (width / Math.max(1, height))),
-      );
-      this.vhsPass.uniforms.uPixelResolution.value.set(psxPixelWidth, psxPixelHeight);
-      this.vhsPass.uniforms.uColorLevels.value = 32;
-      this.vhsPass.uniforms.uDitherStrength.value = 0.72;
+      this.vhsPass.uniforms.uPixelResolution.value.set(width, height);
+      this.vhsPass.uniforms.uColorLevels.value = 256;
+      this.vhsPass.uniforms.uDitherStrength.value = 0.025;
       if (initialSettings.vhsPreset === 'degraded' && initialSettings.optics) {
         // VHS damage is an explicit degraded mode, not the default PSX presentation.
         this.vhsPass.uniforms.uGrainScale.value = initialSettings.optics.filmGrain;
@@ -561,10 +563,10 @@ export class LiminalEngine {
         this.vhsPass.uniforms.uBloomScale.value = initialSettings.optics.bloom;
         this.vhsPass.uniforms.uDistortionScale.value = initialSettings.optics.lensDistortion;
       } else {
-        this.vhsPass.uniforms.uGrainScale.value = 0.02;
+        this.vhsPass.uniforms.uGrainScale.value = 0.035;
         this.vhsPass.uniforms.uChromaticScale.value = 0.0;
-        this.vhsPass.uniforms.uVignetteScale.value = 0.22;
-        this.vhsPass.uniforms.uBloomScale.value = 0.03;
+        this.vhsPass.uniforms.uVignetteScale.value = 0.12;
+        this.vhsPass.uniforms.uBloomScale.value = 0.12;
         this.vhsPass.uniforms.uDistortionScale.value = 0.0;
       }
       this.composer.addPass(this.vhsPass);
@@ -580,12 +582,12 @@ export class LiminalEngine {
 
   private computePSXComposerPixelRatio(): number {
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
-    // Keep the 3D scene render target at 240 virtual scanlines. The final shader
-    // pass upscales that buffer to the native Electron/browser drawing buffer.
+    // Render the full scene at the active display resolution; only the optional
+    // surveillance feed remains deliberately low-resolution.
     const drsRatio = this.maxRenderScale > 0.001
       ? THREE.MathUtils.clamp(this.currentRenderScale / this.maxRenderScale, 0.55, 1.0)
       : 1.0;
-    return THREE.MathUtils.clamp((240 / height) * drsRatio, 0.16, 1.0);
+    return THREE.MathUtils.clamp(drsRatio, 0.55, 1.0);
   }
 
   /**
@@ -3114,7 +3116,7 @@ export class LiminalEngine {
         160,
         Math.round(psxPixelHeight * (width / Math.max(1, height))),
       );
-      this.vhsPass.uniforms.uPixelResolution.value.set(psxPixelWidth, psxPixelHeight);
+      this.vhsPass.uniforms.uPixelResolution.value.set(width, height);
     }
     this.applyDisplayAndGraphicsSettings(this.settings, undefined, false);
   };
@@ -4732,7 +4734,7 @@ export class LiminalEngine {
           this.renderer.setViewport(0, 0, cw, ch);
           this.renderer.setClearColor(prevClearColor, prevClearAlpha);
         } else if (this.vhsPass && this.composer) {
-          // Single-pass ACES Filmic + Alien: Isolation grading + God-Mode Reality Fracture & Crimson Lockdown
+          // Full-resolution SSAO + HDR bloom + ACES filmic output + anomaly optics
           this.renderer.toneMapping = THREE.NoToneMapping;
           this.vhsPass.uniforms.uTime.value = this.elapsed;
           this.vhsPass.uniforms.uGlitch.value = this.anomalies.glitchPulse;
