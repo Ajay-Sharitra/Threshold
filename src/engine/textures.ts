@@ -320,10 +320,8 @@ function makeTex(
   textures: THREE.Texture[],
   clampY = false,
 ): THREE.CanvasTexture {
-  // PSX texture budget: reduce large generated canvases with point sampling.
-  // This intentionally creates authored low-resolution texture detail rather than blurring
-  // high-resolution PBR maps down at display time.
-  const maxDimension = 128;
+  // Preserve authored 512px procedural maps for crisp close-range PBR detail.
+  const maxDimension = 512;
   let textureCanvas = canvas;
   const largestSide = Math.max(canvas.width, canvas.height);
   if (largestSide > maxDimension) {
@@ -333,7 +331,7 @@ function makeTex(
     reduced.height = Math.max(1, Math.round(canvas.height * scale));
     const reducedContext = reduced.getContext('2d');
     if (reducedContext) {
-      reducedContext.imageSmoothingEnabled = false;
+      reducedContext.imageSmoothingEnabled = true;
       reducedContext.drawImage(canvas, 0, 0, reduced.width, reduced.height);
       textureCanvas = reduced;
     }
@@ -343,10 +341,10 @@ function makeTex(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = clampY ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.repeat.set(rx, ry);
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestMipmapNearestFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = 1;
+  tex.anisotropy = aniso;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   textures.push(tex);
@@ -1618,8 +1616,6 @@ export function createMaterialLibrary(
   const materials: THREE.Material[] = [];
   const track = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
-
-    applyPSXMaterial(m);
     return m;
   };
 
