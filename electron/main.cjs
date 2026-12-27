@@ -15,6 +15,7 @@ const http = require('http');
 const { ensureHighPerformanceGpuPreference } = require('./gpu-preference.cjs');
 
 const SMOKE_TEST = process.argv.includes('--threshold-smoke-test');
+const CAPTURE_TEST = process.argv.includes('--threshold-capture');
 
 // Force full GPU acceleration for stable 60 FPS at full graphics fidelity
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -237,6 +238,24 @@ async function createWindow() {
     await win.loadURL(`http://127.0.0.1:${started.port}/`);
   }
 
+  if (CAPTURE_TEST) {
+    try {
+      // Capture the real packaged THRESHOLD renderer after the application UI has mounted.
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      const screenshotPath = path.join(process.cwd(), 'release', 'THRESHOLD-visual-check.png');
+      fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+      const screenshot = await win.webContents.capturePage();
+      fs.writeFileSync(screenshotPath, screenshot.toPNG());
+      console.log('[THRESHOLD VISUAL CAPTURE] Saved', screenshotPath);
+      if (staticServer) staticServer.close();
+      app.exit(0);
+    } catch (error) {
+      console.error('[THRESHOLD VISUAL CAPTURE] FAIL', error);
+      if (staticServer) staticServer.close();
+      app.exit(1);
+    }
+  }
+
   if (SMOKE_TEST) {
     try {
       const result = await win.webContents.executeJavaScript(`(async () => {
@@ -332,7 +351,7 @@ app.whenReady().then(() => {
   // at process launch. Register High performance once, then relaunch before
   // creating Chromium's GPU process so the NVIDIA adapter is selected.
   const gpuRelaunchFlag = '--threshold-gpu-preference-relaunch';
-  if (process.platform === 'win32' && app.isPackaged && !SMOKE_TEST && !process.argv.includes(gpuRelaunchFlag)) {
+  if (process.platform === 'win32' && app.isPackaged && !SMOKE_TEST && !CAPTURE_TEST && !process.argv.includes(gpuRelaunchFlag)) {
     const gpuPreference = ensureHighPerformanceGpuPreference(process.execPath);
     if (gpuPreference.applied && gpuPreference.changed) {
       console.info('[THRESHOLD GPU] High-performance GPU preference registered. Restarting once to apply it.');

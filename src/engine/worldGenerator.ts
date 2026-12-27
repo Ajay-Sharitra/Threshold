@@ -5119,6 +5119,48 @@ export class InfiniteLiminalWorld {
       attachAmbientSetDressing(group, this.geo, rng, height, disposableMaterials, corrupted);
     }
 
+    // GPU-instanced carpet grit: small, non-colliding fibers and debris flecks
+    // add per-room surface breakup without creating dozens of individual draw calls.
+    if (isBackrooms && !isTransitionTunnel) {
+      const gritMaterial = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 1,
+        metalness: 0,
+        vertexColors: true,
+      });
+      disposableMaterials.push(gritMaterial);
+      const gritCount = 84;
+      const grit = new THREE.InstancedMesh(this.geo.box, gritMaterial, gritCount);
+      const transform = new THREE.Object3D();
+      const tint = new THREE.Color();
+      for (let i = 0; i < gritCount; i++) {
+        transform.position.set(
+          rng.range(-CELL_SIZE * 0.47, CELL_SIZE * 0.47),
+          0.014 + rng.range(0, 0.004),
+          rng.range(-CELL_SIZE * 0.47, CELL_SIZE * 0.47),
+        );
+        transform.rotation.set(0, rng.range(0, Math.PI), 0);
+        transform.scale.set(
+          rng.range(0.018, 0.062),
+          0.003,
+          rng.range(0.012, 0.042),
+        );
+        transform.updateMatrix();
+        grit.setMatrixAt(i, transform.matrix);
+        tint.setRGB(
+          rng.range(0.34, 0.62),
+          rng.range(0.29, 0.52),
+          rng.range(0.20, 0.38),
+        );
+        grit.setColorAt(i, tint);
+      }
+      grit.instanceMatrix.needsUpdate = true;
+      if (grit.instanceColor) grit.instanceColor.needsUpdate = true;
+      grit.computeBoundingSphere();
+      grit.frustumCulled = true;
+      group.add(grit);
+    }
+
     return {
       key,
       cx,
