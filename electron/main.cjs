@@ -17,7 +17,16 @@ const { ensureHighPerformanceGpuPreference } = require('./gpu-preference.cjs');
 const SMOKE_TEST = process.argv.includes('--threshold-smoke-test');
 const CAPTURE_TEST = process.argv.includes('--threshold-capture');
 
-// Force full GPU acceleration for stable 60 FPS at full graphics fidelity
+// Keep the production game on the selected hardware GPU. The CI visual-capture
+// path uses SwiftShader because hosted Windows runners can expose a headless
+// D3D device that reports WebGL support but produces black capture frames.
+if (CAPTURE_TEST) {
+  app.commandLine.appendSwitch('use-gl', 'angle');
+  app.commandLine.appendSwitch('use-angle', 'swiftshader');
+  app.commandLine.appendSwitch('enable-webgl');
+} else {
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+}
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
@@ -240,13 +249,58 @@ async function createWindow() {
 
   if (CAPTURE_TEST) {
     try {
-      // Capture the real packaged THRESHOLD renderer after the application UI has mounted.
-      await new Promise((resolve) => setTimeout(resolve, 5000));
+      // A fixed delay is not a render test: React can mount while the WebGL
+      // scene is still blank. Wait for the real renderer surface before capture.
+      win.show();
+      win.focus();
+      await win.webContents.executeJavaScript(`(async () => {
+        const deadline = Date.now() + 20000;
+        while (Date.now() < deadline) {
+          const root = document.getElementById('root');
+          const canvases = [...document.querySelectorAll('canvas')];
+          const readyCanvas = canvases.find((canvas) => canvas.width > 320 && canvas.height > 200);
+          if (document.readyState === 'complete' && root?.childElementCount > 0 && readyCanvas) {
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return { ready: true, canvasCount: canvases.length, width: readyCanvas.width, height: readyCanvas.height };
+          }
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        return { ready: false, canvasCount: document.querySelectorAll('canvas').length };
+      })()`, true).then((state) => {
+        if (!state.ready) throw new Error('Renderer canvas did not become ready: ' + JSON.stringify(state));
+        console.log('[THRESHOLD VISUAL CAPTURE] Renderer ready', JSON.stringify(state));
+      });
+
       const screenshotPath = path.join(process.cwd(), 'release', 'THRESHOLD-visual-check.png');
       fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
-      const screenshot = await win.webContents.capturePage();
+      let screenshot = null;
+      let lastMetrics = null;
+      // Validate actual captured pixels; never upload an all-black "successful" PNG.
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        const candidate = await win.webContents.capturePage();
+        const size = candidate.getSize();
+        const bitmap = candidate.toBitmap();
+        const stride = Math.max(4, Math.floor((size.width * size.height) / 12000)) * 4;
+        let lit = 0;
+        let sampled = 0;
+        const colors = new Set();
+        for (let offset = 0; offset + 3 < bitmap.length; offset += stride) {
+          const b = bitmap[offset], g = bitmap[offset + 1], r = bitmap[offset + 2];
+          if (r > 24 || g > 24 || b > 24) lit += 1;
+          colors.add((r >> 4) + ':' + (g >> 4) + ':' + (b >> 4));
+          sampled += 1;
+        }
+        const litRatio = sampled ? lit / sampled : 0;
+        lastMetrics = { width: size.width, height: size.height, litRatio, colorBuckets: colors.size, bytes: candidate.toPNG().length };
+        if (size.width >= 1000 && size.height >= 600 && litRatio > 0.015 && colors.size > 8) {
+          screenshot = candidate;
+          break;
+        }
+      }
+      if (!screenshot) throw new Error('Captured frame is blank or invalid: ' + JSON.stringify(lastMetrics));
       fs.writeFileSync(screenshotPath, screenshot.toPNG());
-      console.log('[THRESHOLD VISUAL CAPTURE] Saved', screenshotPath);
+      console.log('[THRESHOLD VISUAL CAPTURE] PASS', JSON.stringify(lastMetrics), screenshotPath);
       if (staticServer) staticServer.close();
       app.exit(0);
     } catch (error) {
