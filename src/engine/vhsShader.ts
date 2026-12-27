@@ -15,10 +15,10 @@ export const VhsCamcorderShader = {
     uCrimson: { value: 0.0 }, // 0..1 Emergency crimson lockdown wash
     uExposure: { value: 1.12 },
     uResolution: { value: new THREE.Vector2(1280, 720) },
-    // Fixed PSX-era pixel grid; 426x240 preserves a 16:9 presentation without stretching.
-    uPixelResolution: { value: new THREE.Vector2(426, 240) },
-    uColorLevels: { value: 32 },
-    uDitherStrength: { value: 0.72 },
+    // Native-resolution sampling for cinematic rendering; surveillance feeds override this per-frame.
+    uPixelResolution: { value: new THREE.Vector2(1920, 1080) },
+    uColorLevels: { value: 256 },
+    uDitherStrength: { value: 0.025 },
     // Configurable Cinematic Optics (0..1+)
     uGrainScale: { value: 0.45 },
     uChromaticScale: { value: 0.45 },
@@ -100,7 +100,7 @@ export const VhsCamcorderShader = {
     }
 
     void main() {
-      vec2 pixelGrid = max(uPixelResolution, vec2(160.0, 120.0));
+      vec2 pixelGrid = max(uPixelResolution, vec2(320.0, 180.0));
       vec2 pixelCoord = floor(vUv * pixelGrid);
       vec2 pixelUv = (pixelCoord + 0.5) / pixelGrid;
       float fx = clamp(uIntensity, 0.0, 1.4);
@@ -171,9 +171,9 @@ export const VhsCamcorderShader = {
       vec3 detail = clamp(hdr - avgNbr, vec3(-0.18), vec3(0.18));
       hdr += detail * (0.22 * (1.0 - 0.4 * vhsAmt));
 
-      // PSX palette conversion: preserve the scene's restrained values instead of
-      // applying a modern filmic highlight roll-off before colour quantization.
-      vec3 col = clamp(max(hdr, vec3(0.0)) * uExposure, 0.0, 1.0);
+      // ACES-fitted filmic tone mapping preserves highlight detail in fluorescent fixtures.
+      vec3 exposed = max(hdr, vec3(0.0)) * uExposure;
+      vec3 col = clamp((exposed * (2.51 * exposed + 0.03)) / (exposed * (2.43 * exposed + 0.59) + 0.14), 0.0, 1.0);
 
       // Alien: Isolation cinematic shadow/highlight split grade
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -216,11 +216,9 @@ export const VhsCamcorderShader = {
       float vigAmt = clamp(0.68 * clamp(uVignetteScale, 0.0, 1.4) + 0.12 * vhsAmt + 0.16 * crimson, 0.0, 0.92);
       col *= mix(1.0, vig, vigAmt);
 
-      // Quantize the final display palette to a restrained 5-bit-per-channel look.
-      // Ordered dithering breaks up banding without adding VHS-style random noise.
-      float levels = max(2.0, uColorLevels);
-      float dither = (orderedDither4x4(pixelCoord) - 0.5) * uDitherStrength;
-      col = floor(clamp(col + dither / (levels - 1.0), 0.0, 1.0) * (levels - 1.0) + 0.5) / (levels - 1.0);
+      // Subtle 8-bit-safe dithering only; no palette quantization or retro pixel reduction.
+      float dither = (orderedDither4x4(gl_FragCoord.xy) - 0.5) * uDitherStrength / 255.0;
+      col = clamp(col + dither, 0.0, 1.0);
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
