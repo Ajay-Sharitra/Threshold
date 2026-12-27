@@ -34,7 +34,7 @@ app.commandLine.appendSwitch('enable-webgl');
 app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
 // Use Chromium's Direct3D 11 ANGLE backend on Windows. Windows' per-app High
 // performance preference below selects the discrete adapter (normally NVIDIA).
-if (process.platform === 'win32') {
+if (process.platform === 'win32' && !CAPTURE_TEST) {
   app.commandLine.appendSwitch('use-angle', 'd3d11');
 }
 
