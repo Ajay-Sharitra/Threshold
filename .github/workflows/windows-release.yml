@@ -89,6 +89,24 @@ jobs:
             throw "Packaged Electron smoke test failed with exit code $($process.ExitCode)."
           }
 
+      - name: Capture packaged THRESHOLD visual screenshot
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "release/win-unpacked/THRESHOLD.exe").Path
+          $process = Start-Process -FilePath $exe -ArgumentList @("--threshold-capture") -WindowStyle Normal -PassThru
+          $deadline = (Get-Date).AddSeconds(25)
+          while (-not $process.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+            $process.Refresh()
+          }
+          if (-not $process.HasExited) {
+            Stop-Process -Id $process.Id -Force
+            throw "Visual screenshot capture timed out."
+          }
+          if ($process.ExitCode -ne 0 -or -not (Test-Path "release/THRESHOLD-visual-check.png")) {
+            throw "Packaged game screenshot capture failed."
+          }
+
       - name: Verify release outputs
         shell: pwsh
         run: |
@@ -107,6 +125,7 @@ jobs:
           path: |
             release/*.exe
             release/*.blockmap
+            release/THRESHOLD-visual-check.png
           if-no-files-found: error
           retention-days: 30
 
